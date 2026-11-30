@@ -8,7 +8,7 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Forgot password**: emailed reset link → "Set a new password" screen.
 - **Roles**: `admin` and `encoder`, stored in `profiles`. Only admins can delete items.
 - **Master Dashboard**: all items with who added them and when.
-- **Supply In**: add a new item (the dashboard's "Add item" button leads here).
+- **Supply In**: one "Add item" form for all stock arriving (item name, quantity, optional supplier and note). Typing a name suggests existing items: an existing item gets the quantity added, a new name creates the item (with an optional product code). Every delivery, including a new item's first stock, is an `in` movement in `stock_movements`, and the trigger raises the quantity. The page lists deliveries received, newest first; they also appear in the audit log.
 - **Navigation**: Master Dashboard · Supply In · Supply Out · Departments and Audit Log (admins only).
 - **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at 10 or fewer units.
 - **Audit log**: a database trigger records every add, edit and delete on items with the date and time, the user, the action, and the values before and after. Entries can't be edited or deleted. The admin-only page filters by date range, user and item, and shows the newest 500 entries.
@@ -24,7 +24,6 @@ From a business-owner review of the app. These are optional jobs, not commitment
 ### 1. Movements are the only way quantities change
 
 - `PATCH /api/items/:id` stops accepting `quantity` (today any signed-in user can overwrite it with no movement behind it).
-- A new item's opening quantity is recorded as an `in` movement, so item history starts from zero and always adds up.
 
 ### 2. Item history and correcting a mistaken release
 

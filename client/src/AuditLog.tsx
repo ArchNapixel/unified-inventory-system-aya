@@ -5,7 +5,7 @@ const LIMIT = 500 // matches the server's cap
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity' },
-  stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier', reference: 'Reference', note: 'Note' },
+  stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier',note: 'Note' },
   departments: { name: 'Name', code: 'Code', active: 'Active' },
 }
 const actions = {

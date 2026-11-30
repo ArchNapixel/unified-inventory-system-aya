@@ -92,13 +92,6 @@ app.get('/api/items', async (_req, res) => {
   send(res, await db.from('items').select(itemColumns).order('created_at', { ascending: false }))
 })
 
-app.post('/api/items', async (req, res) => {
-  const { name, product_code, quantity } = req.body ?? {}
-  if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' })
-  const row = { name: name.trim(), product_code: typeof product_code === 'string' && product_code.trim() || null, quantity: Number(quantity) || 0, created_by: res.locals.userId }
-  send(res, await db.from('items').insert(row).setHeader(...actor(res)).select(itemColumns).single())
-})
-
 app.patch('/api/items/:id', async (req, res) => {
   const { name, product_code, quantity } = req.body ?? {}
   send(res, await db.from('items').update({ name, product_code, quantity }).setHeader(...actor(res)).eq('id', req.params.id).select().single())
@@ -117,14 +110,28 @@ app.get('/api/supply-in', async (_req, res) => {
   send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(500))
 })
 
-// Restock an existing item; the stock_movements trigger adds the quantity.
+// Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code) creates one.
+// Either way the quantity is recorded as an `in` movement, and the stock_movements trigger adds it.
+// Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, quantity, supplier, reference, note } = req.body ?? {}
+  const { item_id, name, product_code, quantity, supplier, note } = req.body ?? {}
   const qty = Number(quantity)
-  if (typeof item_id !== 'string' || !item_id) return res.status(400).json({ error: 'Choose an item.' })
   if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
-  const row = { item_id, direction: 'in', quantity: qty, supplier: text(supplier), reference: text(reference), note: text(note), created_by: res.locals.userId }
-  send(res, await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single())
+  let itemId = typeof item_id === 'string' && item_id ? item_id : null
+  if (!itemId) {
+    if (!text(name)) return res.status(400).json({ error: 'Enter the item name.' })
+    // ponytail: not one transaction; if the movement below fails, the new item stays at 0 stock (harmless, can be restocked or deleted).
+    const created = await db.from('items').insert({ name: text(name), product_code: text(product_code), created_by: res.locals.userId }).setHeader(...actor(res)).select('id').single()
+    if (created.error) return send(res, created)
+    itemId = created.data.id
+  }
+  const row = { item_id: itemId, direction: 'in', quantity: qty, supplier: text(supplier), note: text(note), created_by: res.locals.userId }
+  const movement = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
+  if (movement.error) return send(res, movement)
+  // Read the item after the insert so its quantity includes this delivery.
+  const item = await db.from('items').select(itemColumns).eq('id', itemId).single()
+  if (item.error) return send(res, item)
+  res.json({ item: item.data, movement: movement.data })
 })
 
 // ponytail: newest 500 only; add paging when history outgrows that.

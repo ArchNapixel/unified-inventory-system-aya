@@ -86,8 +86,7 @@ create table stock_movements (
   quantity integer not null check (quantity > 0),
   department_id uuid references departments(id) on delete restrict,
   note text,
-  supplier text,   -- stock in only
-  reference text,  -- stock in only: delivery receipt / invoice number
+  supplier text,  -- stock in only
   created_by uuid references profiles(id),
   created_at timestamptz not null default now(),
   constraint stock_movements_out_needs_department check (direction <> 'out' or department_id is not null)

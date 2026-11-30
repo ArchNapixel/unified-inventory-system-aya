@@ -16,7 +16,6 @@ export type Movement = {
   department_id: string | null
   note: string | null
   supplier: string | null
-  reference: string | null
   created_at: string
   item: { name: string; product_code: string | null } | null
   department: { name: string; code: string | null } | null
