@@ -27,14 +27,16 @@ export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 
 type Props = {
   items: Item[] | null
   empty: ReactNode
-  // Row actions, shown only when given (admins).
+  // Row actions, shown only when given (Edit and Delete for admins).
+  onHistory?: (item: Item) => void
   onEdit?: (item: Item) => void
   onDelete?: (item: Item) => void
 }
 
-export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
+export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }: Props) {
   const cell = 'px-3 py-2'
-  const columns = 7 + (onEdit || onDelete ? 1 : 0)
+  const actions = !!(onHistory || onEdit || onDelete)
+  const columns = 7 + (actions ? 1 : 0)
 
   return (
     <div className="overflow-x-auto border border-navy-900 bg-white">
@@ -48,7 +50,7 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
             <th className={`${cell} text-right font-bold`}>Price</th>
             <th className={`${cell} font-bold`}>Added by</th>
             <th className={`${cell} font-bold`}>Date added</th>
-            {(onEdit || onDelete) && <th className={cell}><span className="sr-only">Actions</span></th>}
+            {actions && <th className={cell}><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>
         <tbody>
@@ -70,9 +72,10 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>
                   {at.toLocaleDateString('en-CA')}
                 </td>
-                {(onEdit || onDelete) && (
+                {actions && (
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <div className="-my-2 flex justify-end gap-2">
+                      {onHistory && <button onClick={() => onHistory(i)} className={`${rowButton} text-blue-700`}>History</button>}
                       {onEdit && <button onClick={() => onEdit(i)} className={`${rowButton} text-blue-700`}>Edit</button>}
                       {onDelete && <button onClick={() => onDelete(i)} className={`${rowButton} text-red-700`}>Delete</button>}
                     </div>

@@ -23,6 +23,7 @@ function friendly({ message, code, details }: DbError) {
   if (deptCode) return `Department code ${deptCode[1]} is already used.`
   if (code === '23503' && details?.includes('referenced from table "stock_movements"')) return 'This item has stock history and can’t be deleted.'
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
+  if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
   return message
 }
 
@@ -167,15 +168,50 @@ app.delete('/api/items/:id', async (req, res) => {
 
 const movementColumns = '*, item:items(name, product_code, unit, price), department:departments(name, code), recorded_by:profiles(username)'
 
-// Every stock movement, in and out, for Overall Inventory.
+// Adds `reversal` to each movement: who undid it, when and why (the reversal's note), or null.
+// ponytail: loads every reversal, since they're rare corrections; filter by id if they ever number in the thousands.
+async function withReversals(result: { data: { id: string }[] | null; error: DbError | null }) {
+  if (result.error) return result
+  const reversals = await db.from('stock_movements').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
+  if (reversals.error) return reversals
+  const byId = new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r]))
+  return { data: result.data!.map((m) => ({ ...m, reversal: byId.get(m.id) ?? null })), error: null }
+}
+
+// Every stock movement, in and out, reversals included, for Overall Inventory.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/movements', async (_req, res) => {
-  send(res, await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(await historyLimit()))
+  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
+// One item's full history, newest first, for its History view. No limit, so the running balance is always right.
+app.get('/api/items/:id/movements', async (req, res) => {
+  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).eq('item_id', req.params.id).order('created_at', { ascending: false })))
+})
+
+// Admins undo a delivery or release with a reversal: an opposite movement for the same item, quantity and department
+// (the fill_reversal trigger copies them), with the reason as its note. Returns the reversal.
+app.post('/api/movements/:id/reverse', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can reverse entries.' })
+  const reason = text(req.body?.reason)
+  if (!reason) return res.status(400).json({ error: 'Enter the reason for reversing this entry.' })
+  const { data: original } = await db.from('stock_movements').select('reverses, item:items(name, quantity, unit)').eq('id', req.params.id).maybeSingle()
+  if (!original) return res.status(400).json({ error: 'That entry no longer exists. Refresh the page and try again.' })
+  if (original.reverses) return res.status(400).json({ error: 'A reversal can’t be reversed. Record a new delivery or release instead.' })
+  const row = { reverses: req.params.id, note: reason, created_by: res.locals.userId }
+  const result = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
+  // 23514: the item's quantity would go below 0, i.e. some of this delivery has already been released.
+  if (result.error?.code === '23514') {
+    const item = original.item as unknown as { name: string; quantity: number; unit: string } | null
+    return res.status(400).json({ error: `Only ${n(item?.quantity ?? 0)} ${item?.unit ?? ''} of ${item?.name ?? 'this item'} left in stock, so this delivery can’t be reversed. Reverse the releases that used it first.` })
+  }
+  send(res, result)
+})
+
+// Deliveries only; reversals show as a tag on the delivery they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
-  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(await historyLimit()))
+  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).eq('direction', 'in').is('reverses', null).order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
 // Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code, unit) creates one.
@@ -205,12 +241,13 @@ app.post('/api/supply-in', async (req, res) => {
   res.json({ item: item.data, movement: movement.data })
 })
 
+// Releases only; reversals show as a tag on the release they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 // Optional ?department=<id> narrows to one department's deliveries.
 app.get('/api/supply-out', async (req, res) => {
-  let query = db.from('stock_movements').select(movementColumns).eq('direction', 'out')
+  let query = db.from('stock_movements').select(movementColumns).eq('direction', 'out').is('reverses', null)
   if (typeof req.query.department === 'string') query = query.eq('department_id', req.query.department)
-  send(res, await query.order('created_at', { ascending: false }).limit(await historyLimit()))
+  send(res, await withReversals(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
 // The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.

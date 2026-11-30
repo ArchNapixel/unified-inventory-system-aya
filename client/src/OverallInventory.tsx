@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
 import ItemTable, { AddItemButton, UnitList } from './ItemTable'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
+import ItemHistory from './ItemHistory'
+import { MovementNote } from './Reversal'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 // All items plus every stock movement. Admins can add, edit and delete items; encoders only view.
@@ -12,13 +14,16 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
   const moveFilter = useFilters({ q: '', direction: '', place: '', user: '', from: '', to: '' })
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
+  const [historyOf, setHistoryOf] = useState<Item | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
-  useEffect(() => {
+  // Reloaded after a reversal in an item's History, so quantities and movements stay current.
+  function load() {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
-  }, [])
+  }
+  useEffect(load, [])
 
   async function remove(item: Item) {
     setDeleting(null)
@@ -50,7 +55,8 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
   const showUnpriced = () => itemFilter.setFilters((x) => ({ ...x, price: x.price === 'none' ? '' : 'none' }))
 
   const m = moveFilter.filters
-  const place = (x: Movement) => (x.direction === 'in' ? x.supplier : x.department?.name)
+  // Supplier for deliveries; department for releases and reversed releases.
+  const place = (x: Movement) => x.department?.name ?? x.supplier
   const shownMoves = movements && movements.filter((x) =>
     matches(m.q, x.item?.name, x.item?.product_code, x.note)
     && (!m.direction || x.direction === m.direction)
@@ -97,6 +103,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         />
         <ItemTable
           items={itemPage.rows ?? null}
+          onHistory={setHistoryOf}
           onEdit={isAdmin ? setEditing : undefined}
           onDelete={isAdmin ? setDeleting : undefined}
           empty={items?.length
@@ -143,7 +150,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
                       </span> <span className="text-slate-500">{m.item?.unit}</span>
                     </td>
                     <td className={cell}>{place(m) ?? '—'}</td>
-                    <td className={`${cell} max-w-56 truncate text-slate-600`} title={m.note ?? undefined}>{m.note ?? '—'}</td>
+                    <td className={`${cell} max-w-56 truncate text-slate-600`} title={m.note ?? undefined}><MovementNote m={m} /></td>
                     <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   </tr>
                 )
@@ -164,6 +171,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
       <Modal open={!!editing} onClose={() => setEditing(null)} title="Edit item" description="Change the item’s details and price. The new price applies everywhere, including every department.">
         {editing && <EditItemForm item={editing} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
+      <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
       <ConfirmDelete name={deleting?.name} noun="item" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
   )

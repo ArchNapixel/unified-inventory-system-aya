@@ -4,6 +4,7 @@ import { AddItemButton, UnitList } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
+import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog } from './Reversal'
 
 // The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
 const close = () => { if (location.hash === '#/supply-in/new') location.hash = '#/supply-in' }
@@ -15,6 +16,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
   const [items, setItems] = useState<Item[] | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  const [reversing, setReversing] = useState<Movement | null>(null)
 
   useEffect(() => {
     api<Movement[]>('/supply-in').then(setMovements, (e) => setError(e.message))
@@ -30,6 +32,13 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
     close()
   }
 
+  function onReversed(original: Movement) {
+    setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
+    setItems((list) => list?.map((i) => (i.id === original.item_id ? { ...i, quantity: i.quantity - original.quantity } : i)) ?? null)
+    setDone(`Reversed the ${describe(original)}. The stock is out of the central inventory.`)
+    setReversing(null)
+  }
+
   const filter = useFilters({ q: '', place: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const shown = movements?.filter((x) =>
@@ -39,6 +48,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
     && inDateRange(x.created_at, f.from, f.to))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
+  const columns = isAdmin ? 8 : 7
 
   return (
     <section>
@@ -69,6 +79,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
               {['Date & time', 'Item', 'Product code', 'Qty in', 'Supplier', 'Note', 'Recorded by'].map((h) => (
                 <th key={h} className={`${cell} font-bold ${h === 'Qty in' ? 'text-right' : ''}`}>{h}</th>
               ))}
+              {isAdmin && <th className={cell}><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -83,16 +94,17 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
                   <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                   <td className={cell}>{m.supplier ?? '—'}</td>
-                  <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
+                  <td className={`${cell} text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
+                  {isAdmin && <td className={`${cell} text-right`}>{canReverse(m) && <ReverseButton onClick={() => setReversing(m)} />}</td>}
                 </tr>
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add item</a> when stock arrives.</>}</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add item</a> when stock arrives.</>}</td></tr>
             )}
             {!movements && !error && (
-              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
@@ -102,6 +114,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
       <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Pick an existing item to add to it, or type a new name to create one.">
         <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} />
       </Modal>
+      <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
     </section>
   )
 }

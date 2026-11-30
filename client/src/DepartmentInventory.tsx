@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, plural, settings, type Department, type Movement } from './api'
 import { Price } from './ItemTable'
+import { MovementNote } from './Reversal'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 type StockRow = {
@@ -157,7 +158,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-3 py-2 font-semibold">{m.item?.name ?? '—'}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
-                    <td className="px-3 py-2 text-slate-600">{m.note ?? '—'}</td>
+                    <td className="px-3 py-2 text-slate-600"><MovementNote m={m} /></td>
                     <td className="px-3 py-2">{m.recorded_by?.username ?? '—'}</td>
                   </tr>
                 )

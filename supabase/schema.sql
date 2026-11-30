@@ -92,9 +92,13 @@ create table stock_movements (
   department_id uuid references departments(id) on delete restrict,
   note text,
   supplier text,  -- stock in only
+  -- Set on a reversal: the movement it undoes. Unique, so an entry can be reversed only once. note = the reason.
+  reverses uuid unique references stock_movements(id) on delete restrict,
   created_by uuid references profiles(id),
   created_at timestamptz not null default now(),
-  constraint stock_movements_out_needs_department check (direction <> 'out' or department_id is not null)
+  -- Reversing a delivery is an `out` with no department.
+  constraint stock_movements_out_needs_department check (direction <> 'out' or department_id is not null or reverses is not null),
+  constraint stock_movements_reversal_needs_reason check (reverses is null or coalesce(trim(note), '') <> '')
 );
 create index stock_movements_item_idx on stock_movements (item_id);
 create index stock_movements_department_idx on stock_movements (department_id);
@@ -111,13 +115,33 @@ begin
   return null;
 end $$;
 
+-- A reversal copies the item, quantity and department from the movement it undoes and flips the direction,
+-- so nothing can record a reversal that doesn't exactly cancel the original. Reversals can't be reversed.
+create function fill_reversal() returns trigger language plpgsql as $$
+declare
+  original stock_movements;
+begin
+  if new.reverses is null then return new; end if;
+  select * into original from stock_movements where id = new.reverses;
+  if not found then raise exception 'The entry to reverse no longer exists.'; end if;
+  if original.reverses is not null then raise exception 'A reversal can''t be reversed.'; end if;
+  new.item_id := original.item_id;
+  new.quantity := original.quantity;
+  new.department_id := original.department_id;
+  new.direction := case original.direction when 'in' then 'out' else 'in' end;
+  new.supplier := null;
+  return new;
+end $$;
+
+create trigger stock_movements_fill_reversal before insert on stock_movements
+  for each row execute function fill_reversal();
 create trigger stock_movements_apply after insert on stock_movements
   for each row execute function apply_stock_movement();
 create trigger stock_movements_audit after insert or update or delete on stock_movements
   for each row execute function log_change();
 
--- Each department's stock: everything released to it, per item. A view, so it always matches the movement history.
--- When departments start recording usage, subtract it here.
+-- Each department's stock: everything released to it, per item, leaving out reversed releases.
+-- A view, so it always matches the movement history. When departments start recording usage, subtract it here.
 -- security_invoker: the view obeys the underlying tables' RLS, so only the server can read it.
 create view department_stock with (security_invoker = true) as
   select
@@ -126,8 +150,9 @@ create view department_stock with (security_invoker = true) as
     sum(quantity)::int as quantity,
     count(*)::int as deliveries,
     max(created_at) as last_received_at
-  from stock_movements
-  where direction = 'out'
+  from stock_movements m
+  where direction = 'out' and department_id is not null
+    and not exists (select 1 from stock_movements r where r.reverses = m.id)
   group by department_id, item_id;
 
 -- App settings: business values (thresholds, limits, lists, defaults, currency) that admins change on the Settings page.

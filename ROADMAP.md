@@ -23,16 +23,13 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Pricing** (the master inventory's main purpose): the owner (admin) sets each item's selling price per unit; encoders can see prices but not change them. One price per item: changing it updates it everywhere, including every department's page. Unpriced items show a "Needs price" tag, the dashboard tells admins how many need a price (with a filter), and unpriced items can't be released. Price changes are recorded in the audit log.
 - **Units**: every item has a unit (pcs, box, ream, pack, …; any unit can be typed), shown with every quantity.
 - **Unit suggestions**: when adding a new item on Supply In, the Unit box fills in from the most similar saved item (2+ shared words), else a built-in starter list of common names across business types (bond paper → ream, rice → kg, cement → bag, …), else the default unit. A grey hint says where the guess came from. Saving an item with a different unit teaches it; typing a unit stops the guess. No setup.
+- **Item history**: a History button on every Overall Inventory item opens all of its deliveries, releases and reversals, newest first, with the stock left after each (worked back from today's quantity, so it always matches). Searchable, date-filtered and paged.
+- **Reversals** (admins only): a mistaken delivery or release is undone with a Reverse button (Supply In, Supply Out, item History) and a required reason, never edited or deleted. The reversal is an opposite movement: a database trigger copies the item, quantity and department from the original, each entry can be reversed once, and a reversal can't be reversed. The original shows a "Reversed" tag with the reason; Supply In/Out list only originals, Overall Inventory and History show both. Reversed releases leave the department's stock and delivery count. A delivery whose stock was already released can't be reversed until those releases are. No time limit.
 - **Edit items** (admins only): name, product code, unit and price from the dashboard. Quantity can't be edited; stock changes only through Supply In and Supply Out movements.
 
 ## Next (optional, in priority order)
 
 From a business-owner review of the app. These are optional jobs, not commitments: pick them up in any order, but this is the order that unblocks day-to-day use soonest.
-
-### 1. Item history and correcting a mistaken release
-
-- Each item gets a history view on the dashboard: every stock in and stock out, with a running total.
-- Correcting a mistaken release: record a correcting (reversal) movement rather than editing or deleting the old one, so the history always adds up.
 
 ### 2. Stay signed in, and a searchable item picker
 

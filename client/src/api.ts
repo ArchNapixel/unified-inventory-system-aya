@@ -18,10 +18,13 @@ export type Movement = {
   department_id: string | null
   note: string | null
   supplier: string | null
+  reverses: string | null // set on a reversal: the movement it undoes; its note is the reason
   created_at: string
   item: { name: string; product_code: string | null; unit: string; price: number | null } | null
   department: { name: string; code: string | null } | null
   recorded_by: { username: string } | null
+  // Who undid this movement, when and why (null = not reversed). Missing on a just-created reversal.
+  reversal?: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
 export type Department = {

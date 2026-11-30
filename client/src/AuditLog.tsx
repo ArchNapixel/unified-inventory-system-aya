@@ -5,7 +5,7 @@ import { dayStart, FilterBar, Pager, useFilters, usePage } from './Filters'
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity', unit: 'Unit', price: 'Price' },
-  stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier',note: 'Note' },
+  stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier', note: 'Note' },
   departments: { name: 'Name', code: 'Code', active: 'Active' },
   settings: {
     low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', recent_deliveries: 'Recent deliveries',
@@ -22,8 +22,11 @@ const movementActions = {
   in: { label: 'Stock in', className: 'border-blue-700 bg-blue-50 text-blue-800' },
 }
 
+const reversal = { label: 'Reversal', className: 'border-amber-700 bg-amber-50 text-amber-800' }
+
 const badge = (e: AuditEntry) =>
-  e.table_name === 'stock_movements' && e.action === 'insert' ? movementActions[e.after?.direction === 'in' ? 'in' : 'out'] : actions[e.action]
+  e.table_name !== 'stock_movements' || e.action !== 'insert' ? actions[e.action]
+    : e.after?.reverses ? reversal : movementActions[e.after?.direction === 'in' ? 'in' : 'out']
 
 const show = (v: unknown) =>
   v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString('en-US') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : Array.isArray(v) ? v.join(', ') : String(v)
