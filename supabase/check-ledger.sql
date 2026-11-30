@@ -173,13 +173,15 @@ begin
     -- Sales record the price that applies at the department: its own price, else the normal one.
     declare
       sold uuid;
+      other uuid;
     begin
+      -- Ids go in variables first: a function in a where clause runs once per row checked.
       sold := record_sale(dept, box, 2, 'sale', null, null);
       assert (select price from stock_lines where entry_id = sold) = 450, 'a box sale records the normal price, 450';
-      assert (select price from stock_lines where entry_id = record_sale(dept, pc, 30, 'sale', null, null)) = 12,
-        'a pc sale records the department price, 12';
-      assert (select price from stock_lines where entry_id = record_sale(dept, pc, 5, 'use', 'cleaning', null)) is null,
-        'using stock records no price';
+      other := record_sale(dept, pc, 30, 'sale', null, null);
+      assert (select price from stock_lines where entry_id = other) = 12, 'a pc sale records the department price, 12';
+      other := record_sale(dept, pc, 5, 'use', 'cleaning', null);
+      assert (select price from stock_lines where entry_id = other) is null, 'using stock records no price';
       select quantity into box_at from stock_balances where unit_id = box and department_id = dept;
       select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
       assert box_at = 10 and pc_at = 115, 'selling 2 box and 30 pc and using 5 pc leaves 10 box and 115 pc';
