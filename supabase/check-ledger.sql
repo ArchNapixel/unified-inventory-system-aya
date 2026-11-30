@@ -102,6 +102,75 @@ begin
   assert (select b.quantity from stock_balances b join item_units u on u.id = b.unit_id
           where u.item_id = pen and u.name = 'kg' and b.department_id is null) = 2.5, 'receiving 2.5 kg adds a kg unit with 2.5';
 
+  -- Opening packs at the department (it holds 15 box from the release above).
+  declare
+    pc uuid;
+    short uuid;
+    box_at numeric;
+    pc_at numeric;
+  begin
+    -- The first opening must say what a box holds.
+    begin
+      perform open_pack(dept, box, 1, null, null, null, null, null, null);
+      raise exception 'opening without contents should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Enter what 1 box holds%' then raise; end if;
+    end;
+
+    -- First opening: saves "1 box = 50 pc" and adds the pc unit.
+    perform open_pack(dept, box, 1, 'pc', 50, false, null, null, null);
+    select id into pc from item_units where item_id = pen and name = 'pc';
+    assert pc is not null, 'the first opening adds a pc unit';
+    assert (select contains = 50 and contains_unit_id = pc from item_units where id = box), 'the first opening saves 1 box = 50 pc';
+
+    -- Later openings use the saved contents, whatever else is passed.
+    perform open_pack(dept, box, 2, 'ignored', 999, false, null, null, null);
+    select quantity into box_at from stock_balances where unit_id = box and department_id = dept;
+    select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
+    assert box_at = 12 and pc_at = 150, 'opening 3 box in total leaves 12 box and 150 pc';
+
+    -- A short box needs a note, and records the count actually found.
+    begin
+      perform open_pack(dept, box, 1, null, null, null, 48, '  ', null);
+      raise exception 'a short box without a note should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Add a note%' then raise; end if;
+    end;
+    short := open_pack(dept, box, 1, null, null, null, 48, 'two pens missing', null);
+    select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
+    assert pc_at = 198, 'a short box adds the 48 found, not 50';
+
+    -- Not enough boxes at the department.
+    begin
+      perform open_pack(dept, box, 12, null, null, null, null, null, null);
+      raise exception 'opening more boxes than the department has should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Not enough stock%' then raise; end if;
+    end;
+
+    -- A pc can't hold a box, since a box already holds pcs.
+    begin
+      perform open_pack(dept, pc, 1, 'box', 2, false, null, null, null);
+      raise exception 'a loop (pc holds box) should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'box already holds pc%' then raise; end if;
+    end;
+
+    -- Reversing an opening puts the box back and takes the pieces away.
+    perform reverse_entry(short, 'opened the wrong box', null);
+    select quantity into box_at from stock_balances where unit_id = box and department_id = dept;
+    select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
+    assert box_at = 12 and pc_at = 150, 'reversing the short-box opening returns 1 box and removes 48 pc';
+
+    -- One department price per unit.
+    insert into department_prices (department_id, unit_id, price) values (dept, pc, 12);
+    begin
+      insert into department_prices (department_id, unit_id, price) values (dept, pc, 13);
+      raise exception 'a second price for the same unit and department should fail';
+    exception when unique_violation then null;
+    end;
+  end;
+
   raise notice 'ledger check passed';
 end $$;
 

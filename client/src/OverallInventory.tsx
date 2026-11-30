@@ -267,7 +267,7 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
         </table>
       </div>
       <p className="mb-6 text-sm text-slate-500">
-        A unit is added when stock first arrives in it. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released.
+        A unit is added when stock first arrives in it, or when a department first opens a bigger one. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released.
       </p>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}

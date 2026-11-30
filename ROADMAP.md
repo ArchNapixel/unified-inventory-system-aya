@@ -27,6 +27,9 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Unit suggestions**: when adding a new item on Supply In, the Unit box fills in from the most similar saved item (2+ shared words), else a built-in starter list of common names across business types (bond paper → ream, rice → kg, cement → bag, …), else the default unit. A grey hint says where the guess came from. Saving an item with a different unit teaches it; typing a unit stops the guess. No setup.
 - **Item history**: a History button on every Overall Inventory item opens all of its deliveries, releases and reversals, newest first, with the stock left after each (worked back from today's quantity, so it always matches). Searchable, date-filtered and paged.
 - **Reversals** (admins only): a mistaken delivery or release is undone with a Reverse button (Supply In, Supply Out, item History) and a required reason, never edited or deleted. The reversal is an opposite movement: a database trigger copies the item, quantity and department from the original, each entry can be reversed once, and a reversal can't be reversed. The original shows a "Reversed" tag with the reason; Supply In/Out list only originals, Overall Inventory and History show both. Reversed releases leave the department's stock and delivery count. A delivery whose stock was already released can't be reversed until those releases are. No time limit.
+- **Opening packs** (department staff and admins): an Open button on every row of a department page turns packs into the smaller unit they hold (−1 box, +50 pc) as one `open` ledger entry (`open_pack`). The first opening of a unit asks what 1 holds ("1 box = 50 pc"), saves it on the item and adds the smaller unit if missing (no price yet); later openings use it. A short or damaged box records the count actually found, with a required note. Admins can change the contents later in Edit item; past openings keep the counts they recorded. Openings can be reversed by admins while the pieces are still there.
+- **Department prices** (admins only): Set price on a department page gives a unit its own price at that department (`department_prices`); empty goes back to the normal price. The department page shows the price that applies there; releases still need the normal price.
+- **Department history**: a department page's History tab lists everything that changed its stock (deliveries from central, openings, reversals). Central lists (Overall Inventory, Supply In/Out, item History) show central activity only.
 - **Edit items** (admins only): name, product code, and per unit its price, what it contains and whether it allows decimals. Stock can't be edited; it changes only through deliveries, releases and reversals.
 
 ## Next (optional, in priority order)
@@ -60,7 +63,7 @@ From a business-owner review of the app. These are optional jobs, not commitment
 
 The departments are the client's businesses, each running its own minor inventory inside this app. Their staff can sign in and view their department; next they act on it.
 
-- Opening packs at a department (−1 box, +50 pc; pieces per box asked the first time, with an actual count for short boxes), the admin's per-department price override, and recording what each business sells or uses (new ledger entry kinds).
+- Recording what each business sells or uses (a new ledger entry kind; sales use the department price).
 - Confirm receipt of a release, so stock lost in transit shows up.
 
 ### 8. Stock-count adjustments

@@ -5,9 +5,14 @@ const own = 'd1'
 const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/settings', true],
   ['GET', '/api/departments', true],
-  ['GET', '/api/supply-out', true],
   ['GET', '/api/departments/d1/stock', true],
+  ['GET', '/api/departments/d1/history', true],
+  ['POST', '/api/departments/d1/open', true],
   ['GET', '/api/departments/d2/stock', false], // another department
+  ['GET', '/api/departments/d2/history', false],
+  ['POST', '/api/departments/d2/open', false],
+  ['PUT', '/api/departments/d1/prices/u1', false], // department prices are admin-only
+  ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],
   ['GET', '/api/items', false], // central inventory
   ['GET', '/api/movements', false],

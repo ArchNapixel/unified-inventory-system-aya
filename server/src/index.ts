@@ -254,14 +254,19 @@ function toMovement({ lines, ...entry }: Entry) {
   }
 }
 
-// Shapes entries as movements and adds `reversal` to each: who undid it, when and why, or null.
+// Who undid each entry, when and why, by the id of the entry undone.
 // ponytail: loads every reversal, since they're rare corrections; filter by id if they ever number in the thousands.
+async function reversalsById() {
+  const reversals = await db.from('stock_entries').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
+  return reversals.error ? reversals : { data: new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r])), error: null }
+}
+
+// Shapes entries as movements and adds `reversal` to each (null = not reversed).
 async function movements(result: { data: unknown; error: DbError | null }): Promise<{ data: Movement[] | null; error: DbError | null }> {
   if (result.error) return { data: null, error: result.error }
-  const reversals = await db.from('stock_entries').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
-  if (reversals.error) return { data: null, error: reversals.error }
-  const byId = new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r]))
-  return { data: (result.data as Entry[]).map((e) => ({ ...toMovement(e), reversal: byId.get(e.id) ?? null })), error: null }
+  const byId = await reversalsById()
+  if (byId.error) return { data: null, error: byId.error }
+  return { data: (result.data as Entry[]).map((e) => ({ ...toMovement(e), reversal: byId.data.get(e.id) ?? null })), error: null }
 }
 const entries = () => db.from('stock_entries').select(entryColumns)
 const movement = async (id: string) => {
@@ -269,15 +274,19 @@ const movement = async (id: string) => {
   return result.error ? { data: null, error: result.error } : { data: result.data![0], error: null }
 }
 
-// Every entry, reversals included, for Overall Inventory.
+// The central inventory's own activity: entries with a line there (and only those lines). Openings and other
+// changes inside a department show on that department's History instead.
+const centralEntries = () => entries().is('lines.department_id', null)
+
+// Every central entry, reversals included, for Overall Inventory.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/movements', async (_req, res) => {
-  send(res, await movements(await entries().order('created_at', { ascending: false }).limit(await historyLimit())))
+  send(res, await movements(await centralEntries().order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// One item's full history, newest first, for its History view. No limit, so the running balance is always right.
+// One item's full central history, newest first, for its History view. No limit, so the running balance is always right.
 app.get('/api/items/:id/movements', async (req, res) => {
-  send(res, await movements(await entries().eq('lines.item_id', req.params.id).order('created_at', { ascending: false })))
+  send(res, await movements(await centralEntries().eq('lines.item_id', req.params.id).order('created_at', { ascending: false })))
 })
 
 // Admins undo a delivery or release with a reversal (reverse_entry flips the original's lines); `reason` is required.
@@ -346,6 +355,32 @@ app.post('/api/supply-out', async (req, res) => {
   send(res, await movement(data))
 })
 
+// A department opens packs of one unit into the smaller unit they hold (−1 box, +50 pc): admins for any department,
+// its own staff for theirs. The first opening of a unit also says what it holds (`inner_unit`, `contains`); later
+// ones use the saved contents. `actual` is the count found in a short box, with a `note`. open_pack checks the rest.
+// Registered before the admin-only guard on /api/departments below.
+app.post('/api/departments/:id/open', async (req, res) => {
+  const { role, department } = res.locals
+  if (role !== 'admin' && !(role === 'department' && department === req.params.id))
+    return res.status(403).json({ error: 'Only admins and the department’s own staff can open packs.' })
+  const { unit_id, count, inner_unit, contains, actual, note } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose what to open.' })
+  const n = Number(count)
+  if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter how many to open.' })
+  const optional = (v: unknown) => (v === '' || v === null || v === undefined ? null : Number(v))
+  const holds = optional(contains)
+  if (holds !== null && !(Number.isFinite(holds) && holds > 0)) return res.status(400).json({ error: 'Enter how many 1 holds, above 0.' })
+  const found = optional(actual)
+  if (found !== null && !(Number.isFinite(found) && found >= 0)) return res.status(400).json({ error: 'Enter the count found, 0 or more.' })
+  const inner = text(inner_unit)
+  const decimals = !!inner && (await getSettings()).decimal_units.some((u) => u.toLowerCase() === inner.toLowerCase())
+  const { data, error } = await db.rpc('open_pack', {
+    p_department_id: req.params.id, p_unit_id: unit_id, p_count: n, p_inner_unit: inner, p_contains: holds,
+    p_inner_decimals: decimals, p_actual: found, p_note: text(note), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
 // `!created_by`: departments and profiles are also linked the other way (a department's staff).
 const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
 
@@ -362,13 +397,17 @@ app.get('/api/departments', async (_req, res) => {
   send(res, await query.order('name'))
 })
 
-// One department's mini inventory: its stock per item and unit (from stock_balances), with each unit's price,
+// One department's mini inventory: its stock per item and unit (from stock_balances), with the price that applies
+// there (its department price, else the unit's normal price), what the unit holds (for opening), the item's units,
 // how many releases brought it (reversed ones left out) and when the last one arrived.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, item:items(id, name, product_code), unit:item_units(name, price)')
+    .select('item_id, unit_id, quantity, item:items(id, name, product_code, units:item_units(id, name, decimals)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
+  const prices = await db.from('department_prices').select('unit_id, price').eq('department_id', req.params.id)
+  if (prices.error) return send(res, prices)
+  const departmentPrice = new Map(prices.data.map((p) => [p.unit_id, Number(p.price)]))
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
     .eq('department_id', req.params.id).eq('entry.kind', 'release')
   if (released.error) return send(res, released)
@@ -384,13 +423,45 @@ app.get('/api/departments/:id/stock', async (req, res) => {
       last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
     })
   }
-  type Row = { item_id: string; unit_id: string; quantity: number; item: object | null; unit: { name: string; price: number | null } }
-  res.json((stock.data as unknown as Row[]).map(({ item, unit, ...r }) => ({
-    ...r,
-    quantity: Number(r.quantity),
-    ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
-    item: item && { ...item, unit: unit.name, price: unit.price === null ? null : Number(unit.price) },
-  })))
+  type Row = {
+    item_id: string; unit_id: string; quantity: number; item: object | null
+    unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
+  }
+  res.json((stock.data as unknown as Row[]).map(({ unit, ...r }) => {
+    const normal = unit.price === null ? null : Number(unit.price)
+    const own = departmentPrice.get(r.unit_id) ?? null
+    return {
+      ...r,
+      quantity: Number(r.quantity),
+      ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
+      unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: own ?? normal, normal_price: normal, department_price: own },
+    }
+  }))
+})
+
+// Everything that changed one department's stock, newest first: deliveries from central, openings and reversals,
+// each with only its lines at this department.
+// ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
+app.get('/api/departments/:id/history', async (req, res) => {
+  const result = await db.from('stock_entries')
+    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, unit_id, item:items(name, product_code), unit:item_units(name))')
+    .eq('lines.department_id', req.params.id)
+    .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
+  if (result.error) return send(res, result)
+  const byId = await reversalsById()
+  if (byId.error) return send(res, byId)
+  res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })), reversal: byId.data.get(e.id) ?? null })))
+})
+
+// Admins set a unit's price at one department; an empty `price` goes back to the unit's normal price.
+app.put('/api/departments/:id/prices/:unitId', async (req, res) => {
+  const p = priceField(req.body?.price)
+  if (p.error) return res.status(400).json({ error: p.error })
+  const row = { department_id: req.params.id, unit_id: req.params.unitId }
+  const result = p.price === null
+    ? await db.from('department_prices').delete().setHeader(...actor(res)).match(row)
+    : await db.from('department_prices').upsert({ ...row, price: p.price }, { onConflict: 'department_id,unit_id' }).setHeader(...actor(res))
+  send(res, { data: result.error ? null : { price: p.price }, error: result.error })
 })
 
 // Validates name/code/active from the body; returns only the fields that were sent.
@@ -429,9 +500,9 @@ app.use('/api/audit-log', (_req, res, next) => {
 })
 
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
-// table (one audited table), action (insert/update/delete, or in/out/reverse for stock entries; insert excludes them,
+// table (one audited table), action (insert/update/delete, or in/out/reverse/open for stock entries; insert excludes them,
 // as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
-const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'settings']
+const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'department_prices', 'settings']
 const stockTables = ['stock_entries', 'stock_movements']
 const entryKinds = { in: 'receive', out: 'release' } as const
 
@@ -464,6 +535,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
+  else if (action === 'open') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', 'open')
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''

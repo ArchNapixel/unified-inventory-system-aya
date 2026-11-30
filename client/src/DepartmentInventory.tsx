@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { api, plural, settings, type Department, type Movement } from './api'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, currencySymbol, money, plural, post, settings, type Department } from './api'
 import { Price } from './ItemTable'
-import { MovementNote } from './Reversal'
+import { canReverse, MovementNote, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
+import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // One row per item and unit: a department can hold boxes and loose pieces of the same item.
 type StockRow = {
@@ -11,44 +12,86 @@ type StockRow = {
   unit_id: string
   quantity: number
   deliveries: number
-  last_received_at: string
-  item: { id: string; name: string; product_code: string | null; unit: string; price: number | null } | null
+  last_received_at: string | null // null: the stock came from opening packs, not a delivery
+  item: { id: string; name: string; product_code: string | null; units: { id: string; name: string; decimals: boolean }[] } | null
+  unit: {
+    name: string
+    price: number | null // what applies here: the department price, else the normal price
+    normal_price: number | null
+    department_price: number | null
+    contains: number | null // "1 box = 50 pc"; null = not known until the first opening
+    contains_unit_id: string | null
+    decimals: boolean
+  }
+}
+
+// Something that changed this department's stock, with only its lines here.
+type HistoryEntry = {
+  id: string
+  kind: 'release' | 'open' | 'reverse' | 'receive'
+  note: string | null
+  reverses: string | null
+  created_at: string
+  recorded_by: { username: string } | null
+  lines: { id: number; quantity: number; unit_id: string; item: { name: string; product_code: string | null } | null; unit: { name: string } | null }[]
+  reversal: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery' }
+// "−1 box · +50 pc"
+const changes = (e: HistoryEntry) => e.lines.map((l) => `${l.quantity < 0 ? '−' : '+'}${qty(Math.abs(l.quantity))} ${l.unit?.name ?? ''}`).join(' · ')
 
-// `staff`: shown to the department's own staff, without links to pages only admins and encoders have.
+// `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
+// can both open packs; only admins set department prices and reverse entries.
 export default function DepartmentInventory({ id, staff = false }: { id: string; staff?: boolean }) {
+  const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
-  const [deliveries, setDeliveries] = useState<Movement[] | null>(null)
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null)
+  const [opening, setOpening] = useState<StockRow | null>(null)
+  const [pricing, setPricing] = useState<StockRow | null>(null)
+  const [reversing, setReversing] = useState<HistoryEntry | null>(null)
   const filter = useFilters({ q: '', stock: '', price: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const [error, setError] = useState('')
+  const [done, setDone] = useState('')
 
-  useEffect(() => {
+  // Stock and history change together (an opening touches both), so they're always reloaded together.
+  function load() {
     const fail = (e: Error) => setError(e.message)
-    api<Department[]>('/departments').then((list) => setDepartment(list.find((d) => d.id === id) ?? null), fail)
     api<StockRow[]>(`/departments/${id}/stock`).then(
-      (rows) => setStock(rows.sort((a, b) => (a.item?.name ?? '').localeCompare(b.item?.name ?? ''))),
+      (rows) => setStock(rows.sort((a, b) => (a.item?.name ?? '').localeCompare(b.item?.name ?? '') || a.unit.name.localeCompare(b.unit.name))),
       fail,
     )
-    api<Movement[]>(`/supply-out?department=${id}`).then((m) => setDeliveries(m.slice(0, settings.recent_deliveries)), fail)
-  }, [id])
+    api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, fail)
+  }
+  useEffect(() => {
+    api<Department[]>('/departments').then((list) => setDepartment(list.find((d) => d.id === id) ?? null), (e) => setError(e.message))
+    load()
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  function changed(message: string) {
+    setOpening(null)
+    setPricing(null)
+    setReversing(null)
+    setError('')
+    setDone(message)
+    load()
+  }
 
   const low = settings.low_stock_level
   const shown = stock?.filter((r) =>
     matches(f.q, r.item?.name, r.item?.product_code)
     && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
-    && (!f.price || (f.price === 'none') === (r.item?.price == null))
-    && inDateRange(r.last_received_at, f.from, f.to))
+    && (!f.price || (f.price === 'none') === (r.unit.price === null))
+    && inDateRange(r.last_received_at ?? '', f.from, f.to))
   const itemCount = new Set(stock?.map((r) => r.item_id)).size
   const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
-  const lastDelivery = stock?.reduce<string | null>((max, r) => (!max || r.last_received_at > max ? r.last_received_at : max), null)
+  const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const page = usePage(shown, f)
-  const deliveryPage = usePage(deliveries, null)
-  const [tab, setTab] = useState<'stock' | 'deliveries'>('stock')
+  const historyPage = usePage(history, null)
+  const [tab, setTab] = useState<'stock' | 'history'>('stock')
   const cell = 'px-3 py-2'
 
   if (department === null) {
@@ -81,8 +124,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       </dl>
 
       <div className="mb-3">
-        <Tabs tabs={[['stock', 'Stock'], ['deliveries', 'Recent deliveries']]} active={tab} onChange={setTab} />
+        <Tabs tabs={[['stock', 'Stock'], ['history', 'History']]} active={tab} onChange={setTab} />
       </div>
+
+      <Toast message={done} onClose={() => setDone('')} />
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {tab === 'stock' && (<>
       <FilterBar
@@ -95,8 +141,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         ]}
       />
 
-      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
-
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
@@ -107,6 +151,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               <th className={`${cell} text-right font-bold`}>Price</th>
               <th className={`${cell} text-right font-bold`}>Deliveries</th>
               <th className={`${cell} font-bold`}>Last received</th>
+              <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -118,17 +163,26 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   {r.quantity <= settings.low_stock_level && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.item?.unit}</span>
+                  <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
                 </td>
-                {/* Always the item's current price, so the owner's changes show here right away. */}
-                <td className={`${cell} text-right`}>{r.item && <Price price={r.item.price} unit={r.item.unit} />}</td>
+                {/* Always the current price, so the owner's changes show here right away. Admins see when it's this department's own. */}
+                <td className={`${cell} text-right`}>
+                  <Price price={r.unit.price} unit={r.unit.name} />
+                  {isAdmin && r.unit.department_price !== null && <span className="mt-0.5 block text-xs text-slate-500">{name} price</span>}
+                </td>
                 <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString('en-US')}</td>
-                <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{day(r.last_received_at)}</td>
+                <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{r.last_received_at ? day(r.last_received_at) : '—'}</td>
+                <td className={`${cell} text-right whitespace-nowrap`}>
+                  <div className="-my-2 flex justify-end gap-2">
+                    <button onClick={() => setOpening(r)} className={`${rowButton} text-blue-700`}>Open</button>
+                    {isAdmin && <button onClick={() => setPricing(r)} className={`${rowButton} text-blue-700`}>Set price</button>}
+                  </div>
+                </td>
               </tr>
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                   {stock?.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
@@ -136,36 +190,37 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
-      {stock && <Pager pager={page} total={stock.length} noun={['item', 'items']} />}
+      {stock && <Pager pager={page} total={stock.length} noun={['row', 'rows']} />}
       </>)}
 
-      {tab === 'deliveries' && (<>
-      {deliveries?.length === 0 ? (
-        <p className="text-sm text-slate-500">None yet.</p>
+      {tab === 'history' && (<>
+      {history?.length === 0 ? (
+        <p className="text-sm text-slate-500">Nothing yet. Deliveries from central and opened packs show up here.</p>
       ) : (
         <div className="overflow-x-auto border border-navy-100 bg-white">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-navy-100 bg-navy-50 text-slate-600">
               <tr>
-                {['Date & time', 'Item', 'Qty', 'Note', 'Recorded by'].map((h) => (
-                  <th key={h} className={`px-3 py-2 font-semibold ${h === 'Qty' ? 'text-right' : ''}`}>{h}</th>
-                ))}
+                {['Date & time', 'What', 'Item', 'Change', 'Note', 'By'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
+                {isAdmin && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
             <tbody>
-              {deliveryPage.rows?.map((m) => {
-                const at = new Date(m.created_at)
+              {historyPage.rows?.map((e) => {
+                const at = new Date(e.created_at)
                 return (
-                  <tr key={m.id} className="border-t border-navy-50">
-                    <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td className="px-3 py-2 font-semibold">{m.item?.name ?? '—'}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
-                    <td className="px-3 py-2 text-slate-600"><MovementNote m={m} /></td>
-                    <td className="px-3 py-2">{m.recorded_by?.username ?? '—'}</td>
+                  <tr key={e.id} className="border-t border-navy-50">
+                    <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(e.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}</td>
+                    <td className="px-3 py-2 font-semibold">{e.lines[0]?.item?.name ?? '—'}</td>
+                    <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}</td>
+                    <td className="px-3 py-2 text-slate-600"><MovementNote m={e} /></td>
+                    <td className="px-3 py-2">{e.recorded_by?.username ?? '—'}</td>
+                    {isAdmin && <td className="px-3 py-2 text-right">{canReverse(e) && <ReverseButton onClick={() => setReversing(e)} />}</td>}
                   </tr>
                 )
               })}
@@ -173,9 +228,146 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           </table>
         </div>
       )}
-      {deliveries && <Pager pager={deliveryPage} total={deliveries.length} noun={['delivery', 'deliveries']} />}
-      {deliveries?.length === settings.recent_deliveries && <p className="text-sm text-slate-500">The latest {settings.recent_deliveries.toLocaleString('en-US')} are shown.{!staff && <> <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></>}</p>}
+      {history && <Pager pager={historyPage} total={history.length} noun={['entry', 'entries']} />}
+      {history?.length === settings.history_limit && <p className="text-sm text-slate-500">The latest {settings.history_limit.toLocaleString('en-US')} are shown.</p>}
       </>)}
+
+      <Modal open={!!opening} onClose={() => setOpening(null)} title={`Open ${opening?.unit.name ?? ''}`} description={`${opening?.item?.name ?? ''} · ${qty(opening?.quantity ?? 0)} ${opening?.unit.name ?? ''} at ${name}`}>
+        {opening && <OpenForm departmentId={id} departmentName={name} row={opening} onDone={changed} onCancel={() => setOpening(null)} />}
+      </Modal>
+      <Modal open={!!pricing} onClose={() => setPricing(null)} title={`Price per ${pricing?.unit.name ?? ''} at ${name}`} description={`${pricing?.item?.name ?? ''}. Applies only here; other departments keep the normal price.`}>
+        {pricing && <PriceForm departmentId={id} departmentName={name} row={pricing} onDone={changed} onCancel={() => setPricing(null)} />}
+      </Modal>
+      <ReverseEntryDialog
+        entry={reversing && { id: reversing.id, created_at: reversing.created_at, noun: reversing.kind === 'open' ? 'opening' : 'delivery', summary: `${what[reversing.kind].toLowerCase()} of ${reversing.lines[0]?.item?.name ?? 'an item'} (${changes(reversing)})` }}
+        description={reversing?.kind === 'open'
+          ? 'The packs come back and the pieces are taken away, if they’re all still here. Both entries stay in the history.'
+          : 'The stock returns to the central inventory. Both entries stay in the history.'}
+        onClose={() => setReversing(null)}
+        onReversed={() => changed(`Reversed the ${reversing?.kind === 'open' ? 'opening' : 'delivery'}.`)}
+      />
     </section>
+  )
+}
+
+type FormProps = { departmentId: string; departmentName: string; row: StockRow; onDone: (message: string) => void; onCancel: () => void }
+
+// Opening packs. The first time a unit is opened it asks what 1 holds; afterwards it uses the saved contents and asks
+// only how many to open, with the count actually found for a short box (a note is then required).
+function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
+  const { unit, item } = row
+  const known = unit.contains_unit_id !== null
+  const savedInner = item?.units.find((u) => u.id === unit.contains_unit_id)?.name
+  const [count, setCount] = useState('1')
+  const [contains, setContains] = useState('')
+  const [inner, setInner] = useState('pc')
+  const [actual, setActual] = useState<string | null>(null) // null until typed: then the expected count shows
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const holds = known ? unit.contains ?? 0 : Number(contains) || 0
+  const innerName = known ? savedInner ?? '' : inner.trim()
+  const expected = (Number(count) || 0) * holds
+  const found = actual === null ? expected : Number(actual) || 0
+  const differs = actual !== null && found !== expected
+  // Decimals for the pieces: the existing unit's setting, or Settings' list for a new unit.
+  const innerUnit = item?.units.find((u) => u.name.toLowerCase() === innerName.toLowerCase())
+  const innerDecimals = innerUnit ? innerUnit.decimals : settings.decimal_units.some((u) => u.toLowerCase() === innerName.toLowerCase())
+
+  async function open(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    const form = Object.fromEntries(new FormData(e.currentTarget))
+    try {
+      await post(`/departments/${departmentId}/open`, { ...form, unit_id: row.unit_id, actual: actual === null ? '' : actual })
+      onDone(`Opened ${qty(Number(count))} ${unit.name} of ${item?.name ?? 'the item'}: +${qty(found)} ${innerName} at ${departmentName}.`)
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={open}>
+      {known ? (
+        <p className="mb-4 text-sm">1 {unit.name} = <span className="font-bold tabular-nums">{qty(holds)}</span> {innerName}</p>
+      ) : (
+        <div className="mb-4">
+          <p className="mb-2 text-sm text-slate-600">First time opening this {unit.name}. What does 1 {unit.name} hold?</p>
+          <div className="grid grid-cols-2 gap-4">
+            <label className="block text-sm font-semibold">
+              How many
+              <input name="contains" type="number" required min={0.001} step="any" inputMode="decimal" value={contains} onChange={(e) => setContains(e.target.value)} autoFocus className={field} />
+            </label>
+            <label className="block text-sm font-semibold">
+              Of what unit
+              <input name="inner_unit" required list="inner-units" autoComplete="off" value={inner} onChange={(e) => setInner(e.target.value)} className={field} />
+              <datalist id="inner-units">
+                {[...new Set([...(item?.units.filter((u) => u.id !== row.unit_id).map((u) => u.name) ?? []), ...settings.units])].map((u) => <option key={u} value={u} />)}
+              </datalist>
+            </label>
+          </div>
+        </div>
+      )}
+      <div className="mb-4 grid grid-cols-2 gap-4">
+        <label className="block text-sm font-semibold">
+          {unit.name} to open
+          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus={known} className={field} />
+        </label>
+        <label className="block text-sm font-semibold">
+          {innerName || 'Pieces'} actually inside
+          <input type="number" min={0} step={innerDecimals ? 'any' : 1} value={actual ?? (holds ? String(expected) : '')} onChange={(e) => setActual(e.target.value)} className={field} />
+        </label>
+      </div>
+      <label className="mb-4 block text-sm font-semibold">
+        Note {differs ? <span className="font-normal text-amber-800">(required: the count differs from {qty(expected)})</span> : <span className="font-normal text-slate-400">(optional)</span>}
+        <input name="note" required={differs} placeholder={differs ? 'e.g. two pens missing' : undefined} className={field} />
+      </label>
+      {holds > 0 && innerName && <p className="mb-5 text-sm text-slate-600">{departmentName} gets <span className="font-bold tabular-nums">{qty(found)}</span> {innerName}.</p>}
+
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button disabled={busy} className={primaryButton}>{busy ? 'Opening…' : `Open ${qty(Number(count) || 0)} ${unit.name}`}</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+// Admins set this unit's price at this department; empty goes back to the normal price.
+function PriceForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    const price = new FormData(e.currentTarget).get('price')
+    try {
+      await api(`/departments/${departmentId}/prices/${row.unit_id}`, { method: 'PUT', body: JSON.stringify({ price }) })
+      onDone(price ? `Set ${row.item?.name ?? 'the item'} to ${money(Number(price))} per ${row.unit.name} at ${departmentName}.` : `${row.item?.name ?? 'The item'} uses the normal price at ${departmentName} again.`)
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={save}>
+      <label className="mb-2 block text-sm font-semibold">
+        Price per {row.unit.name} ({currencySymbol()})
+        <input name="price" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={row.unit.department_price ?? ''} autoFocus className={field} />
+      </label>
+      <p className="mb-6 text-sm text-slate-500">
+        Normal price: {row.unit.normal_price === null ? 'not set yet' : money(row.unit.normal_price)}. Leave empty to use it.
+      </p>
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save price'}</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
+      </div>
+    </form>
   )
 }
