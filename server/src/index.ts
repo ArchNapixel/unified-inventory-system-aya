@@ -400,7 +400,10 @@ app.post('/api/departments/:id/sales', async (req, res) => {
 })
 
 // `!created_by`: departments and profiles are also linked the other way (a department's staff).
+// `releases` counts releases only (every query adds `releasesOnly`), not openings, sales or use. A department with any
+// entry has a release, so a count of 0 still means it can be deleted.
 const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
+const releasesOnly = ['releases.kind', 'release'] as const
 
 // Everyone can list departments (encoders pick from them); only admins change them.
 app.use('/api/departments', (req, res, next) => {
@@ -410,7 +413,7 @@ app.use('/api/departments', (req, res, next) => {
 
 // Department staff get only their own department.
 app.get('/api/departments', async (_req, res) => {
-  let query = db.from('departments').select(departmentColumns)
+  let query = db.from('departments').select(departmentColumns).eq(...releasesOnly)
   if (res.locals.role === 'department') query = query.eq('id', res.locals.department)
   send(res, await query.order('name'))
 })
@@ -497,13 +500,13 @@ function departmentFields(body: Record<string, unknown>) {
 app.post('/api/departments', async (req, res) => {
   const fields = departmentFields({ name: '', ...req.body })
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  send(res, await db.from('departments').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select(departmentColumns).single())
+  send(res, await db.from('departments').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select(departmentColumns).eq(...releasesOnly).single())
 })
 
 app.patch('/api/departments/:id', async (req, res) => {
   const fields = departmentFields(req.body ?? {})
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  send(res, await db.from('departments').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(departmentColumns).single())
+  send(res, await db.from('departments').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(departmentColumns).eq(...releasesOnly).single())
 })
 
 app.delete('/api/departments/:id', async (req, res) => {
