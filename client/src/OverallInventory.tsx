@@ -207,7 +207,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
         {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <Modal open={open === 'add'} onClose={closeForm} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
-        <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} onCancel={closeForm} />
+        <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
       </Modal>
       <Modal open={open === 'release'} onClose={closeForm} title="Release stock" description="Record stock going to a department. Central’s quantity goes down right away.">
         <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} onCancel={closeForm} />

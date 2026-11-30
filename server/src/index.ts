@@ -328,22 +328,25 @@ app.get('/api/supply-in', async (_req, res) => {
 
 // Stock arriving at the central inventory, in the bulk unit it came in (box, case, sack). `item_id` restocks an
 // existing item, otherwise `name` (+ optional product_code) creates one. A unit the item doesn't have yet is added;
-// it allows decimals when its name is in Settings' decimal units. Only admins can price a new unit.
+// it allows decimals when its name is in Settings' decimal units. `contains` + `inner_unit` say what 1 of the unit
+// holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, unit, price, quantity, supplier, note } = req.body ?? {}
+  const { item_id, name, product_code, unit, contains, inner_unit, quantity, supplier, note } = req.body ?? {}
   const itemId = text(item_id)
   if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
   const unitName = text(unit)
   if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
   const qty = Number(quantity)
   if (!(Number.isFinite(qty) && qty > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
-  const p = res.locals.role === 'admin' ? priceField(price) : { price: null }
-  if (p.error) return res.status(400).json({ error: p.error })
-  const decimals = (await getSettings()).decimal_units.some((u) => u.toLowerCase() === unitName.toLowerCase())
+  const innerName = text(inner_unit)
+  const holds = innerName ? Number(contains) : null
+  if (holds !== null && !(Number.isFinite(holds) && holds > 0)) return res.status(400).json({ error: `Enter how many ${innerName} are in 1 ${unitName}.` })
+  const decimalUnits = (await getSettings()).decimal_units.map((u) => u.toLowerCase())
   const { data: entryId, error } = await db.rpc('receive_stock', {
-    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_unit: unitName, p_decimals: decimals,
-    p_price: p.price, p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
+    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
+    p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
+    p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   if (error) return send(res, { data: null, error })
   const m = await movement(entryId)

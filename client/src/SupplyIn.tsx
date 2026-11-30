@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
+import { api, post, settings, type Item, type Movement } from './api'
 import { UnitList, useItemName } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
@@ -99,10 +99,12 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   )
 }
 
-type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Received, isNew: boolean) => void; onCancel: () => void }
+type FormProps = { items: Item[] | null; onReceived: (r: Received, isNew: boolean) => void; onCancel: () => void }
 
-// Stock arriving at central. Used by Overall Inventory's Add item button.
-export function AddItemForm({ items, isAdmin, onReceived, onCancel }: FormProps) {
+// Stock arriving at central. Used by Overall Inventory's Add item button. Whoever records it also says what one pack
+// holds ("1 box holds 20 pcs"); prices are set by admins in Edit item.
+export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
+  const [holds, setHolds] = useState('') // pack contents count; once typed, the smaller unit is required
   const [code, setCode] = useState('')
   const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
   const [picked, setPicked] = useState('') // which item, when several share the typed name
@@ -123,6 +125,9 @@ export function AddItemForm({ items, isAdmin, onReceived, onCancel }: FormProps)
     : null
   const unit = typedUnit ?? (existing ? ordered(existing.units)[0]?.name : guess?.unit) ?? settings.default_unit
   const known = existing?.units.find((u) => u.name.toLowerCase() === unit.trim().toLowerCase())
+  // Contents already set for this unit: shown, not asked again (admins change them in Edit item).
+  const inner = known?.contains_unit_id ? existing!.units.find((u) => u.id === known.contains_unit_id) : undefined
+  const inline = field.replace('mt-1.5 w-full ', '')
   // A unit allows decimals (2.5 kg) when the item already says so, or for a new unit when Settings lists its name.
   const decimals = known ? known.decimals : settings.decimal_units.some((u) => u.toLowerCase() === unit.trim().toLowerCase())
 
@@ -185,13 +190,19 @@ export function AddItemForm({ items, isAdmin, onReceived, onCancel }: FormProps)
           {existing && !known && unit.trim() && <span className="mt-1 block text-xs font-normal text-slate-500">“{unit.trim()}” is a new unit for this item.</span>}
         </label>
       </div>
-      {!known && isAdmin && (
-        <label className="mb-4 block text-sm font-semibold">
-          Price per {unit.trim() || 'unit'} ({currencySymbol()}) <span className="font-normal text-slate-400">(optional, you can set it later)</span>
-          <input name="price" type="number" min={0} step="0.01" inputMode="decimal" className={field} />
-        </label>
+      {inner ? (
+        <p className="mb-4 text-sm text-slate-600">1 {known!.name} holds <span className="font-bold tabular-nums">{qty(known!.contains ?? 0)}</span> {inner.name}.</p>
+      ) : (
+        <fieldset className="mb-4">
+          <legend className="text-sm font-semibold">Pack contents <span className="font-normal text-slate-400">(leave empty if it isn’t opened into smaller units)</span></legend>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
+            <span>1 {unit.trim() || 'unit'} holds</span>
+            <input name="contains" type="number" min={0.001} step="any" inputMode="decimal" value={holds} onChange={(e) => setHolds(e.target.value)} aria-label={`How many in 1 ${unit.trim() || 'unit'}`} placeholder="20" className={`${inline} w-28`} />
+            <input name="inner_unit" required={!!holds} list="inner-units" autoComplete="off" aria-label="Smaller unit inside it" placeholder="pcs" className={`${inline} w-32`} />
+            <datalist id="inner-units">{[...new Set([...(existing?.units.map((u) => u.name) ?? []), ...settings.units])].map((u) => <option key={u} value={u} />)}</datalist>
+          </div>
+        </fieldset>
       )}
-      {!known && !isAdmin && <p className="mb-4 text-sm text-slate-500">The owner sets the price. Stock in this unit can’t be released until it has one.</p>}
       <label className="mb-6 block text-sm font-semibold">
         Supplier <span className="font-normal text-slate-400">(optional)</span>
         <input name="supplier" className={field} />
