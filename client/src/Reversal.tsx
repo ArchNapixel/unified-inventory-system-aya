@@ -15,20 +15,18 @@ export const canReverse = (m: Reversible) => !m.reverses && !m.reversal
 export const describe = (m: Movement) =>
   `${m.direction === 'out' ? 'release' : 'delivery'} of ${qty(m.quantity)} ${m.unit?.name ?? ''} ${m.item?.name ?? 'item'}${m.department ? ` to ${m.department.name}` : ''}`
 
-const tag = 'mr-2 rounded-sm border px-1.5 py-0.5 text-xs font-bold'
+const tag = 'ml-2 rounded-sm border px-1.5 py-0.5 text-xs font-bold'
 
-// Note cell: a reversal shows its reason; a reversed entry shows why it was undone (its own note in the tooltip).
-export function MovementNote({ m }: { m: Reversible }) {
-  if (m.reverses) return <><span className={`${tag} border-amber-700 bg-amber-50 text-amber-800`}>Reversal</span>{m.note}</>
-  if (m.reversal) {
-    const by = `Reversed by ${m.reversal.recorded_by?.username ?? 'unknown'} on ${new Date(m.reversal.created_at).toLocaleDateString('en-CA')}`
-    return (
-      <span title={m.note ? `${by}. Original note: ${m.note}` : by}>
-        <span className={`${tag} border-slate-400 bg-slate-50 text-slate-600`}>Reversed</span>{m.reversal.note}
-      </span>
-    )
+// Tag after the quantity: Reversal on the undoing entry, Reversed on the one undone. The reason (and who reversed it,
+// when) shows on hover and is read out by screen readers. Nothing for ordinary entries.
+export function ReversalTag({ m }: { m: Reversible }) {
+  if (m.reverses) {
+    const why = `Reason: ${m.note ?? ''}`
+    return <span title={why} className={`${tag} border-amber-700 bg-amber-50 text-amber-800`}>Reversal<span className="sr-only">. {why}</span></span>
   }
-  return <>{m.note ?? '—'}</>
+  if (!m.reversal) return null
+  const why = `Reversed by ${m.reversal.recorded_by?.username ?? 'unknown'} on ${new Date(m.reversal.created_at).toLocaleDateString('en-CA')}. Reason: ${m.reversal.note ?? ''}`
+  return <span title={why} className={`${tag} border-slate-400 bg-slate-50 text-slate-600`}>Reversed<span className="sr-only">. {why}</span></span>
 }
 
 export const ReverseButton = ({ onClick }: { onClick: () => void }) =>

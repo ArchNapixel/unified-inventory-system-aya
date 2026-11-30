@@ -3,7 +3,7 @@ import { api, money, post, type Department, type Item, type Movement, type Unit 
 import { ActionLink } from './ItemTable'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
-import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog } from './Reversal'
+import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
 import { adjust, ordered, qty, stockText } from './units'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
@@ -39,13 +39,13 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
   const filter = useFilters({ q: '', place: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const shown = movements?.filter((x) =>
-    matches(f.q, x.item?.name, x.item?.product_code, x.note)
+    matches(f.q, x.item?.name, x.item?.product_code)
     && (!f.place || x.department?.name === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
-  const columns = isAdmin ? 8 : 7
+  const columns = isAdmin ? 7 : 6
 
   return (
     <section>
@@ -58,7 +58,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
 
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search releases', placeholder: 'Item, code or note' }}
+        search={{ key: 'q', label: 'Search releases', placeholder: 'Item or code' }}
         fields={[
           { key: 'place', label: 'Department', options: distinct(movements?.map((x) => x.department?.name) ?? []) },
           { key: 'user', label: 'Recorded by', options: distinct(movements?.map((x) => x.recorded_by?.username) ?? []) },
@@ -73,7 +73,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
-              {['Date & time', 'Item', 'Product code', 'Qty out', 'Department', 'Note', 'Recorded by'].map((h) => (
+              {['Date & time', 'Item', 'Product code', 'Qty out', 'Department', 'Recorded by'].map((h) => (
                 <th key={h} className={`${cell} font-bold ${h === 'Qty out' ? 'text-right' : ''}`}>{h}</th>
               ))}
               {isAdmin && <th className={cell}><span className="sr-only">Actions</span></th>}
@@ -89,9 +89,8 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span><ReversalTag m={m} /></td>
                   <td className={cell}>{m.department?.name ?? '—'}</td>
-                  <td className={`${cell} text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   {isAdmin && <td className={`${cell} text-right`}>{canReverse(m) && <ReverseButton onClick={() => setReversing(m)} />}</td>}
                 </tr>
@@ -176,7 +175,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
           ))}
         </select>
       </label>
-      <div className="mb-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
+      <div className="mb-6 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <label className="block text-sm font-semibold">
           Unit
           <select name="unit_id" required value={unitId} onChange={(e) => setUnitId(e.target.value)} disabled={!selected} className={field}>
@@ -202,10 +201,6 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
           </select>
         </label>
       </div>
-      <label className="mb-6 block text-sm font-semibold">
-        Note <span className="font-normal text-slate-400">(optional)</span>
-        <textarea name="note" rows={2} className={field} />
-      </label>
 
       {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{stockText(selected)} of {selected.name} in stock.{selected.units.some((u) => u.price === null) && ' Units without a price can’t be released yet.'}</p>}
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}

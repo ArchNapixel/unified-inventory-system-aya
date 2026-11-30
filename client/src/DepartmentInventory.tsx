@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, money, plural, post, settings, type Department } from './api'
 import { Price } from './ItemTable'
-import { canReverse, MovementNote, ReverseButton, ReverseEntryDialog } from './Reversal'
+import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
@@ -107,7 +107,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const page = usePage(shown, f)
   const historyShown = history?.filter((e) =>
-    e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code, e.note))
+    e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code))
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
@@ -235,7 +235,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       ) : (<>
         <FilterBar
           filter={historyFilter}
-          search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item, code or note' }}
+          search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
             { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['open', 'Opened'], ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
@@ -245,7 +245,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           <table className="w-full text-left text-sm">
             <thead className="border-b border-navy-100 bg-navy-50 text-slate-600">
               <tr>
-                {['Date & time', 'What', 'Item', 'Change', 'Note', 'By'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
+                {['Date & time', 'What', 'Item', 'Change', 'By'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
                 {isAdmin && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
@@ -257,15 +257,14 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(e.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}</td>
                     <td className="px-3 py-2 font-semibold">{e.lines[0]?.item?.name ?? '—'}</td>
-                    <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}</td>
-                    <td className="px-3 py-2 text-slate-600"><MovementNote m={e} /></td>
+                    <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}<ReversalTag m={e} /></td>
                     <td className="px-3 py-2">{e.recorded_by?.username ?? '—'}</td>
                     {isAdmin && <td className="px-3 py-2 text-right">{canReverse(e) && <ReverseButton onClick={() => setReversing(e)} />}</td>}
                   </tr>
                 )
               })}
               {historyShown?.length === 0 && (
-                <tr><td colSpan={isAdmin ? 7 : 6} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={historyFilter.clear} /></td></tr>
+                <tr><td colSpan={isAdmin ? 6 : 5} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={historyFilter.clear} /></td></tr>
               )}
             </tbody>
           </table>
@@ -302,7 +301,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 type FormProps = { departmentId: string; departmentName: string; row: StockRow; onDone: (message: string) => void; onCancel: () => void }
 
 // Opening packs, using what the admin set ("1 box = 50 pc"): how many to open, and the count actually found for a
-// short box (a note is then required).
+// short box (a reason is then required).
 function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
   const { unit, item } = row
   const [count, setCount] = useState('1')
@@ -343,10 +342,12 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
           <input type="number" min={0} step="any" value={actual ?? String(expected)} onChange={(e) => setActual(e.target.value)} className={field} />
         </label>
       </div>
-      <label className="mb-4 block text-sm font-semibold">
-        Note {differs ? <span className="font-normal text-amber-800">(required: the count differs from {qty(expected)})</span> : <span className="font-normal text-slate-400">(optional)</span>}
-        <input name="note" required={differs} placeholder={differs ? 'e.g. two pens missing' : undefined} className={field} />
-      </label>
+      {differs && (
+        <label className="mb-4 block text-sm font-semibold">
+          Why the count differs <span className="font-normal text-amber-800">(required: expected {qty(expected)})</span>
+          <input name="note" required placeholder="e.g. two pens missing" className={field} />
+        </label>
+      )}
       {holds > 0 && innerName && <p className="mb-5 text-sm text-slate-600">{departmentName} gets <span className="font-bold tabular-nums">{qty(found)}</span> {innerName}.</p>}
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
@@ -384,10 +385,6 @@ function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }:
       <label className="mb-4 block text-sm font-semibold">
         {unit.name} {kind === 'sale' ? 'sold' : 'used'}
         <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
-      </label>
-      <label className="mb-4 block text-sm font-semibold">
-        Note <span className="font-normal text-slate-400">(optional)</span>
-        <input name="note" placeholder={kind === 'use' ? 'e.g. for the front desk' : undefined} className={field} />
       </label>
       {kind === 'sale' && unit.price !== null && (
         <p className="mb-5 text-sm text-slate-600">

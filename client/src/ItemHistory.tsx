@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type Item, type Movement } from './api'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { Toast } from './Modal'
-import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog, signed } from './Reversal'
+import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog, signed } from './Reversal'
 import { Stock } from './ItemTable'
 import { adjust, qty } from './units'
 
@@ -61,17 +61,17 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
   }
 
   const rows = movements && withStockAfter(movements, current)
-  const shown = rows?.filter(({ m }) => matches(f.q, what(m), m.note, m.reversal?.note, m.recorded_by?.username) && inDateRange(m.created_at, f.from, f.to))
+  const shown = rows?.filter(({ m }) => matches(f.q, what(m), m.recorded_by?.username) && inDateRange(m.created_at, f.from, f.to))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
-  const columns = isAdmin ? 7 : 6
+  const columns = isAdmin ? 6 : 5
 
   return (
     <>
       <p className="-mt-3 mb-4 text-sm">Now <Stock item={current} /> in stock at the central inventory.</p>
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search this item’s history', placeholder: 'Supplier, department, note or user' }}
+        search={{ key: 'q', label: 'Search this item’s history', placeholder: 'Supplier, department or user' }}
         fields={[{ from: 'from', to: 'to', label: 'Date' }]}
       />
       <Toast message={done} onClose={() => setDone('')} />
@@ -81,7 +81,7 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
-              {['Date & time', 'What', 'Qty', 'Stock after', 'Note', 'By'].map((h) => (
+              {['Date & time', 'What', 'Qty', 'Stock after', 'By'].map((h) => (
                 <th key={h} className={`${cell} font-bold ${h === 'Qty' || h === 'Stock after' ? 'text-right' : ''}`}>{h}</th>
               ))}
               {isAdmin && <th className={cell}><span className="sr-only">Actions</span></th>}
@@ -100,10 +100,9 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <span className={`font-bold tabular-nums ${isIn ? 'text-green-700' : 'text-red-700'}`}>
                       <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{qty(m.quantity)}
-                    </span> <span className="text-slate-500">{m.unit?.name}</span>
+                    </span> <span className="text-slate-500">{m.unit?.name}</span><ReversalTag m={m} />
                   </td>
                   <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(after)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
-                  <td className={`${cell} max-w-64 text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   {isAdmin && <td className={`${cell} text-right`}>{canReverse(m) && <ReverseButton onClick={() => setReversing(m)} />}</td>}
                 </tr>

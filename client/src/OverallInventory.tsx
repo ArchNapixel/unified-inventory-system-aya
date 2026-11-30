@@ -4,7 +4,7 @@ import ItemTable, { AddItemButton, useItemName } from './ItemTable'
 import { inStock, needsPrice, ordered, qty } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import ItemHistory from './ItemHistory'
-import { MovementNote } from './Reversal'
+import { ReversalTag } from './Reversal'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 // All items plus every stock movement. Admins can add, edit and delete items; encoders only view.
@@ -61,7 +61,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
   // Supplier for deliveries; department for releases and reversed releases.
   const place = (x: Movement) => x.department?.name ?? x.supplier
   const shownMoves = movements && movements.filter((x) =>
-    matches(m.q, x.item?.name, x.item?.product_code, x.note)
+    matches(m.q, x.item?.name, x.item?.product_code)
     && (!m.direction || x.direction === m.direction)
     && (!m.place || place(x) === m.place)
     && (!m.user || x.recorded_by?.username === m.user)
@@ -118,7 +118,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
       </>) : (<>
         <FilterBar
           filter={moveFilter}
-          search={{ key: 'q', label: 'Search movements', placeholder: 'Search movements by item, code or note' }}
+          search={{ key: 'q', label: 'Search movements', placeholder: 'Search movements by item or code' }}
           fields={[
             { key: 'direction', label: 'Direction', options: [['in', 'Stock in (+)'], ['out', 'Stock out (−)']] },
             { key: 'place', label: 'From / to', options: distinct(movements?.map(place) ?? []) },
@@ -130,7 +130,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           <table className="w-full text-left text-sm">
             <thead className="bg-navy-900 text-white">
               <tr>
-                {['Date & time', 'Item', 'Qty', 'From / to', 'Note', 'Recorded by'].map((h) => (
+                {['Date & time', 'Item', 'Qty', 'From / to', 'Recorded by'].map((h) => (
                   <th key={h} className={`${cell} font-bold ${h === 'Qty' ? 'text-right' : ''}`}>{h}</th>
                 ))}
               </tr>
@@ -151,19 +151,18 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
                     <td className={`${cell} text-right whitespace-nowrap`}>
                       <span className={`font-bold tabular-nums ${isIn ? 'text-green-700' : 'text-red-700'}`}>
                         <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{qty(m.quantity)}
-                      </span> <span className="text-slate-500">{m.unit?.name}</span>
+                      </span> <span className="text-slate-500">{m.unit?.name}</span><ReversalTag m={m} />
                     </td>
                     <td className={cell}>{place(m) ?? '—'}</td>
-                    <td className={`${cell} max-w-56 truncate text-slate-600`} title={m.note ?? undefined}><MovementNote m={m} /></td>
                     <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   </tr>
                 )
               })}
               {shownMoves?.length === 0 && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={moveFilter.clear} /> : 'No stock has moved yet. Supply In and Supply Out entries show up here.'}</td></tr>
+                <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={moveFilter.clear} /> : 'No stock has moved yet. Supply In and Supply Out entries show up here.'}</td></tr>
               )}
               {!movements && !error && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
+                <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
               )}
             </tbody>
           </table>

@@ -4,7 +4,7 @@ import { AddItemButton, UnitList, useItemName } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
-import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog } from './Reversal'
+import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
 import { adjust, ordered, qty, stockText } from './units'
 
 // The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
@@ -45,13 +45,13 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
   const filter = useFilters({ q: '', place: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const shown = movements?.filter((x) =>
-    matches(f.q, x.item?.name, x.item?.product_code, x.note)
+    matches(f.q, x.item?.name, x.item?.product_code)
     && (!f.place || x.supplier === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
-  const columns = isAdmin ? 8 : 7
+  const columns = isAdmin ? 7 : 6
 
   return (
     <section>
@@ -64,7 +64,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
 
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search deliveries', placeholder: 'Item, code or note' }}
+        search={{ key: 'q', label: 'Search deliveries', placeholder: 'Item or code' }}
         fields={[
           { key: 'place', label: 'Supplier', options: distinct(movements?.map((x) => x.supplier) ?? []) },
           { key: 'user', label: 'Recorded by', options: distinct(movements?.map((x) => x.recorded_by?.username) ?? []) },
@@ -79,7 +79,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
-              {['Date & time', 'Item', 'Product code', 'Qty in', 'Supplier', 'Note', 'Recorded by'].map((h) => (
+              {['Date & time', 'Item', 'Product code', 'Qty in', 'Supplier', 'Recorded by'].map((h) => (
                 <th key={h} className={`${cell} font-bold ${h === 'Qty in' ? 'text-right' : ''}`}>{h}</th>
               ))}
               {isAdmin && <th className={cell}><span className="sr-only">Actions</span></th>}
@@ -95,9 +95,8 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span><ReversalTag m={m} /></td>
                   <td className={cell}>{m.supplier ?? '—'}</td>
-                  <td className={`${cell} text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   {isAdmin && <td className={`${cell} text-right`}>{canReverse(m) && <ReverseButton onClick={() => setReversing(m)} />}</td>}
                 </tr>
@@ -214,13 +213,9 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
         </label>
       )}
       {!known && !isAdmin && <p className="mb-4 text-sm text-slate-500">The owner sets the price. Stock in this unit can’t be released until it has one.</p>}
-      <label className="mb-4 block text-sm font-semibold">
+      <label className="mb-6 block text-sm font-semibold">
         Supplier <span className="font-normal text-slate-400">(optional)</span>
         <input name="supplier" className={field} />
-      </label>
-      <label className="mb-6 block text-sm font-semibold">
-        Note <span className="font-normal text-slate-400">(optional)</span>
-        <textarea name="note" rows={2} className={field} />
       </label>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
