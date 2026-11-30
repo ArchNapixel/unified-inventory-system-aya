@@ -77,7 +77,6 @@ export default function DepartmentInventory({ id }: { id: string }) {
             className="w-full rounded-sm border border-slate-400 bg-white px-4 py-2.5 text-sm outline-none placeholder:text-slate-400 focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
           />
         </label>
-        <p className="text-sm text-slate-500">Low stock is {LOW_STOCK} or fewer units</p>
       </div>
 
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
