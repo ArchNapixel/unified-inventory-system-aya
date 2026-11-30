@@ -1,15 +1,41 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import Login from './Login'
 
 type Item = { id: number; name: string; sku: string | null; quantity: number }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, { headers: { 'Content-Type': 'application/json' }, ...init })
+  const token = localStorage.getItem('token')
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+  })
+  if (res.status === 401) {
+    localStorage.removeItem('token')
+    location.reload()
+  }
   const body = await res.json()
   if (!res.ok) throw new Error(body.error ?? 'Request failed')
   return body
 }
 
 export default function App() {
+  const [token, setToken] = useState(() => localStorage.getItem('token'))
+
+  async function login(email: string, password: string) {
+    const { token } = await api<{ token: string }>('/login', { method: 'POST', body: JSON.stringify({ email, password }) })
+    localStorage.setItem('token', token)
+    setToken(token)
+  }
+
+  function logout() {
+    localStorage.removeItem('token')
+    setToken(null)
+  }
+
+  return token ? <Inventory onLogout={logout} /> : <Login onLogin={login} />
+}
+
+function Inventory({ onLogout }: { onLogout: () => void }) {
   const [items, setItems] = useState<Item[]>([])
   const [error, setError] = useState('')
 
@@ -41,7 +67,10 @@ export default function App() {
 
   return (
     <main className="mx-auto max-w-3xl p-6">
-      <h1 className="mb-6 text-2xl font-semibold">Inventory</h1>
+      <header className="mb-6 flex items-center justify-between">
+        <h1 className="text-2xl font-semibold">Inventory</h1>
+        <button onClick={onLogout} className="text-sm text-sky-600 hover:underline">Sign out</button>
+      </header>
 
       <form onSubmit={add} className="mb-6 flex flex-wrap items-end gap-3">
         <label className="flex flex-col text-sm">
