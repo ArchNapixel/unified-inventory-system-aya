@@ -21,6 +21,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const itemFilter = useFilters({ q: '', stock: '', price: '', unit: '', user: '', from: '', to: '' })
   const moveFilter = useFilters({ q: '', direction: '', place: '', user: '', from: '', to: '' })
   const [editing, setEditing] = useState<Item | null>(null)
+  const [priceUnitId, setPriceUnitId] = useState<string>() // a Needs price tag opens Edit item on that unit's price
   const [deleting, setDeleting] = useState<Item | null>(null)
   const [historyOf, setHistoryOf] = useState<Item | null>(null)
   const [error, setError] = useState('')
@@ -139,7 +140,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
         <ItemTable
           items={itemPage.rows ?? null}
           onHistory={setHistoryOf}
-          onEdit={isAdmin ? setEditing : undefined}
+          onEdit={isAdmin ? (item, unitId) => { setEditing(item); setPriceUnitId(unitId) } : undefined}
           onDelete={isAdmin ? setDeleting : undefined}
           empty={items?.length
             ? itemFilter.active ? <NoMatches onClear={itemFilter.clear} />
@@ -204,7 +205,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       </>)}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item">
-        {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
+        {editing && <EditItemForm item={editing} priceUnitId={priceUnitId} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <Modal open={open === 'add'} onClose={closeForm} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
         <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
@@ -221,7 +222,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
 // Admins edit the item's name and code, and per unit: price, contents ("1 box = 50 pc") and decimals.
 // Stock is never edited here; it changes only through deliveries, releases and reversals.
 // `names`: the other items' names, for the spelling fix (its own old name isn't one, so fixing a typo in it sticks).
-function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: string[]; onSaved: (item: Item) => void; onCancel: () => void }) {
+function EditItemForm({ item, priceUnitId, names, onSaved, onCancel }: { item: Item; priceUnitId?: string; names: string[]; onSaved: (item: Item) => void; onCancel: () => void }) {
   const nameBox = useItemName(item.name, names)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -260,7 +261,7 @@ function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: s
       <div className="mb-5 grid gap-4 sm:grid-cols-[1fr_16rem]">
         <label className="block text-sm font-semibold">
           Name
-          <input name="name" required value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus className={field} />
+          <input name="name" required value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus={!priceUnitId} className={field} />
           {nameBox.note}
         </label>
         <label className="block text-sm font-semibold">
@@ -289,7 +290,7 @@ function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: s
                 <tr key={u.id} className="border-t border-navy-100">
                   <td className="px-3 py-2 font-bold">{u.name}</td>
                   <td className="px-3 py-2">
-                    <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" className={`${input} w-32`} />
+                    <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" autoFocus={u.id === priceUnitId} className={`${input} w-32`} />
                   </td>
                   <td className="px-3 py-2">
                     {!smallest && (others.length || adding) ? (

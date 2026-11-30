@@ -13,9 +13,13 @@ export function ActionLink({ href, icon, children }: { href: string; icon: strin
   )
 }
 
-export const NeedsPrice = () => (
-  <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Needs price</span>
-)
+// The Needs price tag; with `onClick` (admins on Overall Inventory) it's a button that opens the price to set.
+export function NeedsPrice({ onClick }: { onClick?: () => void }) {
+  const style = 'rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800'
+  return onClick
+    ? <button onClick={onClick} className={`${style} hover:bg-amber-100`}>Needs price</button>
+    : <span className={style}>Needs price</span>
+}
 
 // "₱250.00 / ream" (currency from Settings), or the Needs price tag.
 export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
@@ -84,7 +88,7 @@ type Props = {
   empty: ReactNode
   // Row actions, shown only when given (Edit and Delete for admins).
   onHistory?: (item: Item) => void
-  onEdit?: (item: Item) => void
+  onEdit?: (item: Item, priceUnitId?: string) => void // priceUnitId: the unit whose price box gets the cursor
   onDelete?: (item: Item) => void
 }
 
@@ -122,7 +126,9 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                 <td className={`${cell} text-right whitespace-nowrap`}><Stock item={i} /></td>
                 {/* One line per unit, largest first. */}
                 <td className={`${cell} text-right`}>
-                  <div className="flex flex-col items-end gap-1">{ordered(i.units).map((u) => <Price key={u.id} price={u.price} unit={u.name} />)}</div>
+                  <div className="flex flex-col items-end gap-1">{ordered(i.units).map((u) => u.price === null && onEdit
+                    ? <NeedsPrice key={u.id} onClick={() => onEdit(i, u.id)} />
+                    : <Price key={u.id} price={u.price} unit={u.name} />)}</div>
                 </td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>
