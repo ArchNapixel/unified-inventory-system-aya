@@ -3,26 +3,69 @@ import { createClient } from '@supabase/supabase-js'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
+// Implicit flow so reset links carry the token straight to the client (PKCE needs browser storage).
 const auth = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { persistSession: false, autoRefreshToken: false },
+  auth: { persistSession: false, autoRefreshToken: false, flowType: 'implicit' },
 }).auth
+const clientUrl = process.env.CLIENT_URL ?? 'http://localhost:5173'
 const app = express()
 app.use(express.json())
 
 const send = (res: express.Response, { data, error }: { data: unknown; error: { message: string } | null }) =>
   error ? res.status(400).json({ error: error.message }) : res.json(data)
 
+// Accepts a username or an email; returns the email Supabase Auth knows the user by.
+async function emailFor(login: unknown) {
+  if (typeof login !== 'string' || !login.trim()) return null
+  if (login.includes('@')) return login.trim()
+  const { data } = await db.from('profiles').select('id').eq('username', login.trim().toLowerCase()).maybeSingle()
+  return data && ((await auth.admin.getUserById(data.id)).data.user?.email ?? null)
+}
+
+async function userFor(token: unknown) {
+  return typeof token === 'string' && token ? (await auth.getUser(token)).data.user : null
+}
+
+// What the client keeps after signing in. Users without a profile row count as encoders.
+async function session(token: string, user: { id: string; email?: string }) {
+  const { data } = await db.from('profiles').select('username, role').eq('id', user.id).maybeSingle()
+  return { token, username: data?.username ?? user.email ?? '', role: data?.role ?? 'encoder' }
+}
+
 app.post('/api/login', async (req, res) => {
-  const { email, password } = req.body ?? {}
-  if (typeof email !== 'string' || typeof password !== 'string') return res.status(400).json({ error: 'Enter your email and password' })
-  const { data, error } = await auth.signInWithPassword({ email, password })
-  if (error) return res.status(400).json({ error: 'That email and password don’t match. Try again.' })
-  res.json({ token: data.session.access_token })
+  const { login, password } = req.body ?? {}
+  const email = await emailFor(login)
+  const result = email && typeof password === 'string' && (await auth.signInWithPassword({ email, password }))
+  if (!result || result.error) return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
+  res.json(await session(result.data.session.access_token, result.data.user))
+})
+
+// Always answers the same way, so the form can't be used to find out which accounts exist.
+app.post('/api/forgot-password', async (req, res) => {
+  const email = await emailFor(req.body?.login)
+  if (email) {
+    const { error } = await auth.resetPasswordForEmail(email, { redirectTo: clientUrl })
+    if (error) console.error('reset email failed:', error.message)
+  }
+  res.json({ ok: true })
+})
+
+// `token` is the one-time access token from the reset email link.
+app.post('/api/reset-password', async (req, res) => {
+  const { token, password } = req.body ?? {}
+  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'Use at least 6 characters.' })
+  const user = await userFor(token)
+  if (!user) return res.status(400).json({ error: 'This reset link has expired. Request a new one from the sign-in screen.' })
+  const { error } = await auth.admin.updateUserById(user.id, { password })
+  if (error) return res.status(400).json({ error: error.message })
+  res.json(await session(token, user))
 })
 
 app.use('/api/items', async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
-  if (!token || !(await auth.getUser(token)).data.user) return res.status(401).json({ error: 'Please sign in' })
+  const user = await userFor(token)
+  if (!user) return res.status(401).json({ error: 'Please sign in' })
+  res.locals.role = (await session(token!, user)).role
   next()
 })
 
@@ -42,6 +85,7 @@ app.patch('/api/items/:id', async (req, res) => {
 })
 
 app.delete('/api/items/:id', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can delete items.' })
   send(res, await db.from('items').delete().eq('id', req.params.id).select().single())
 })
 

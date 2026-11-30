@@ -2,15 +2,18 @@ import { useEffect, useState, type FormEvent } from 'react'
 import Login from './Login'
 
 type Item = { id: number; name: string; sku: string | null; quantity: number }
+type Session = { token: string; username: string; role: 'admin' | 'encoder' }
+
+const savedSession = (): Session | null => JSON.parse(localStorage.getItem('session') ?? 'null')
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('token')
+  const token = savedSession()?.token
   const res = await fetch(`/api${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
   })
   if (res.status === 401) {
-    localStorage.removeItem('token')
+    localStorage.removeItem('session')
     location.reload()
   }
   const body = await res.json()
@@ -18,24 +21,40 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body
 }
 
-export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('token'))
+const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
-  async function login(email: string, password: string) {
-    const { token } = await api<{ token: string }>('/login', { method: 'POST', body: JSON.stringify({ email, password }) })
-    localStorage.setItem('token', token)
-    setToken(token)
+// A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
+const hash = new URLSearchParams(location.hash.slice(1))
+history.replaceState(null, '', location.pathname)
+
+export default function App() {
+  const [session, setSession] = useState(savedSession)
+  const [resetToken, setResetToken] = useState(hash.get('type') === 'recovery' ? hash.get('access_token') : null)
+
+  function start(s: Session) {
+    localStorage.setItem('session', JSON.stringify(s))
+    setResetToken(null)
+    setSession(s)
   }
 
   function logout() {
-    localStorage.removeItem('token')
-    setToken(null)
+    localStorage.removeItem('session')
+    setSession(null)
   }
 
-  return token ? <Inventory onLogout={logout} /> : <Login onLogin={login} />
+  if (session) return <Inventory session={session} onLogout={logout} />
+  return (
+    <Login
+      reset={!!resetToken}
+      notice={hash.get('error_description') ?? undefined}
+      onLogin={async (login, password) => start(await post<Session>('/login', { login, password }))}
+      onForgot={async (login) => void (await post('/forgot-password', { login }))}
+      onReset={async (password) => start(await post<Session>('/reset-password', { token: resetToken, password }))}
+    />
+  )
 }
 
-function Inventory({ onLogout }: { onLogout: () => void }) {
+function Inventory({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [items, setItems] = useState<Item[]>([])
   const [error, setError] = useState('')
 
@@ -69,7 +88,10 @@ function Inventory({ onLogout }: { onLogout: () => void }) {
     <main className="mx-auto max-w-3xl p-6">
       <header className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Inventory</h1>
-        <button onClick={onLogout} className="text-sm text-sky-600 hover:underline">Sign out</button>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-slate-500">{session.username} · <span className="capitalize">{session.role}</span></span>
+          <button onClick={onLogout} className="text-sky-600 hover:underline">Sign out</button>
+        </div>
       </header>
 
       <form onSubmit={add} className="mb-6 flex flex-wrap items-end gap-3">
@@ -101,9 +123,9 @@ function Inventory({ onLogout }: { onLogout: () => void }) {
               <td>{i.sku ?? '—'}</td>
               <td className="text-right tabular-nums">{i.quantity}</td>
               <td className="text-right">
-                <button onClick={() => { if (confirm(`Delete "${i.name}"?`)) remove(i.id) }} className="text-red-600 hover:underline">
+                {session.role === 'admin' && <button onClick={() => { if (confirm(`Delete "${i.name}"?`)) remove(i.id) }} className="text-red-600 hover:underline">
                   Delete
-                </button>
+                </button>}
               </td>
             </tr>
           ))}
