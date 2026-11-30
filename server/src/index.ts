@@ -11,8 +11,16 @@ const clientUrl = process.env.CLIENT_URL ?? 'http://localhost:5173'
 const app = express()
 app.use(express.json())
 
-const send = (res: express.Response, { data, error }: { data: unknown; error: { message: string } | null }) =>
-  error ? res.status(400).json({ error: error.message }) : res.json(data)
+type DbError = { message: string; code?: string; details?: string }
+
+// Turns Postgres errors people can hit into plain language; 23505 = unique violation.
+function friendly({ message, code, details }: DbError) {
+  const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
+  return duplicate ? `Product code ${duplicate[1]} is already used by another item.` : message
+}
+
+const send = (res: express.Response, { data, error }: { data: unknown; error: DbError | null }) =>
+  error ? res.status(400).json({ error: friendly(error) }) : res.json(data)
 
 // Accepts a username or an email; returns the email Supabase Auth knows the user by.
 async function emailFor(login: unknown) {
