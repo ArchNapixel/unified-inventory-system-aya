@@ -1,6 +1,7 @@
 -- One-time conversion to units per item and the stock ledger (phase 1). Run once in the Supabase SQL editor.
 -- Download a backup first (Database → Backups). Needs the earlier reversal update (stock_movements.reverses).
 -- Runs in one transaction: if any total doesn't match, it stops with an error and nothing changes.
+-- Items with stock but no delivery on record get an opening-stock delivery (step 3b).
 
 begin;
 
@@ -224,6 +225,28 @@ insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
   select m.id, m.item_id, u.id, m.department_id, case when m.direction = 'in' then -m.quantity else m.quantity end
   from stock_movements m join item_units u on u.item_id = m.item_id
   where m.department_id is not null;
+
+-- 3b. Opening stock. Some items got stock without a delivery on record (a starting quantity, or an edit in the
+-- table editor), so their history alone doesn't add up to their quantity. Each gets one delivery for the
+-- difference, dated when the item was created. Stock that went down without a record is left to a person:
+-- the script stops and names those items.
+create temp table opening on commit drop as
+  select gen_random_uuid() as entry_id, i.id as item_id, i.created_by, i.created_at,
+    i.quantity - coalesce((select sum(case when m.direction = 'in' then m.quantity else -m.quantity end)
+                           from stock_movements m where m.item_id = i.id), 0) as quantity
+  from items i;
+delete from opening where quantity = 0;
+do $$
+begin
+  if exists (select 1 from opening where quantity < 0) then
+    raise exception 'Stock went down without a record for: %. Nothing was changed.',
+      (select string_agg(i.name, ', ' order by i.name) from opening o join items i on i.id = o.item_id where o.quantity < 0);
+  end if;
+end $$;
+insert into stock_entries (id, kind, note, created_by, created_at)
+  select entry_id, 'receive', 'Opening stock: in the system before deliveries were recorded', created_by, created_at from opening;
+insert into stock_lines (entry_id, item_id, unit_id, quantity)
+  select o.entry_id, o.item_id, u.id, o.quantity from opening o join item_units u on u.item_id = o.item_id;
 
 -- 4. Balances from the lines (a negative total fails the quantity >= 0 check and stops everything).
 insert into stock_balances (department_id, item_id, unit_id, quantity)
