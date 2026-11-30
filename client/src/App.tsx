@@ -9,9 +9,9 @@ const hash = new URLSearchParams(location.hash.slice(1))
 if (hash.has('access_token') || hash.has('error')) history.replaceState(null, '', location.pathname)
 
 const pages = [
-  { href: '#/', label: 'Master Dashboard' },
-  { href: '#/supply-in', label: 'Supply In' },
-  { href: '#/supply-out', label: 'Supply Out' },
+  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+  { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
+  { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -47,33 +47,35 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const route = useSyncExternalStore(subscribe, () => location.hash || '#/')
 
   return (
-    <div className="min-h-screen bg-sky-50 text-slate-800">
-      <nav className="bg-sky-600 text-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <span className="font-semibold">Inventory</span>
-          <div className="flex flex-1 gap-1 overflow-x-auto">
-            {pages.map((p) => (
-              <a
-                key={p.href}
-                href={p.href}
-                aria-current={route === p.href ? 'page' : undefined}
-                className="rounded-md px-3 py-1.5 text-sm whitespace-nowrap text-sky-50 hover:bg-white/10 aria-[current=page]:bg-white/20 aria-[current=page]:font-medium aria-[current=page]:text-white"
-              >
-                {p.label}
-              </a>
-            ))}
-          </div>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-sky-100">{session.username} · <span className="capitalize">{session.role}</span></span>
-            <button onClick={onLogout} className="rounded-md px-2 py-1 hover:bg-white/10">Sign out</button>
-          </div>
+    <div className="min-h-screen bg-navy-50 text-navy-900 md:flex">
+      {/* Sidebar on desktop; a compact top bar on phones. */}
+      <aside className="flex flex-wrap items-center bg-navy-900 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch">
+        <div className="px-6 py-4 font-display text-2xl font-bold md:border-b md:border-white/10 md:py-7 md:text-3xl">Inventory</div>
+        <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-4 md:flex-col">
+          {pages.map((p) => (
+            <a
+              key={p.href}
+              href={p.href}
+              aria-current={route === p.href ? 'page' : undefined}
+              className="flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:bg-white/10 focus-visible:outline-none aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4"
+            >
+              <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
+              {p.label}
+            </a>
+          ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-4 px-6 py-4 text-sm md:mt-auto md:ml-0 md:block md:border-t md:border-white/10 md:py-6">
+          <p className="text-navy-100">{session.username} · <span className="capitalize">{session.role}</span></p>
+          <button onClick={onLogout} className="font-semibold underline underline-offset-2 hover:text-navy-100 md:mt-2">Sign out</button>
         </div>
-      </nav>
+      </aside>
 
-      <main className="mx-auto max-w-5xl p-4 sm:p-6">
-        {route === '#/supply-in' ? <SupplyIn />
-          : route === '#/supply-out' ? <Placeholder title="Supply Out" text="Record stock going out of the inventory. This page isn’t built yet." />
-          : <Dashboard session={session} />}
+      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-12">
+        <div className="mx-auto max-w-5xl">
+          {route === '#/supply-in' ? <SupplyIn />
+            : route === '#/supply-out' ? <Placeholder title="Supply Out" text="Record stock going out of the inventory. This page isn’t built yet." />
+            : <Dashboard session={session} />}
+        </div>
       </main>
     </div>
   )
@@ -81,9 +83,9 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
 
 function Placeholder({ title, text }: { title: string; text: string }) {
   return (
-    <section className="rounded-xl border border-sky-100 bg-white p-8 text-center">
-      <h1 className="text-xl font-semibold">{title}</h1>
-      <p className="mt-2 text-sm text-slate-500">{text}</p>
+    <section>
+      <h1 className="font-display text-4xl font-bold">{title}</h1>
+      <p className="mt-6 border border-navy-100 bg-white p-10 text-center text-sm text-slate-500">{text}</p>
     </section>
   )
 }
