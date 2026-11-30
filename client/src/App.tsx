@@ -4,6 +4,7 @@ import Login from './Login'
 import Dashboard from './Dashboard'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
+import SupplyOut from './SupplyOut'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -76,19 +77,10 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         <div className="mx-auto max-w-5xl">
           {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
-            : route === '#/supply-out' ? <Placeholder title="Supply Out" text="Record stock going out of the inventory. This page isn’t built yet." />
+            : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} />
             : <Dashboard session={session} />}
         </div>
       </main>
     </div>
-  )
-}
-
-function Placeholder({ title, text }: { title: string; text: string }) {
-  return (
-    <section>
-      <h1 className="font-display text-4xl font-bold">{title}</h1>
-      <p className="mt-6 border border-navy-100 bg-white p-10 text-center text-sm text-slate-500">{text}</p>
-    </section>
   )
 }

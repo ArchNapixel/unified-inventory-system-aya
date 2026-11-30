@@ -3,14 +3,16 @@ import type { Item } from './api'
 
 export const LOW_STOCK = 10
 
-export function AddItemButton() {
+export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
   return (
-    <a href="#/supply-in/new" className="mt-2 inline-flex items-center gap-2 rounded-sm bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
-      <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
-      Add item
+    <a href={href} className="mt-2 inline-flex items-center gap-2 rounded-sm bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+      <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d={icon} strokeLinecap="round" /></svg>
+      {children}
     </a>
   )
 }
+
+export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 5v14M5 12h14">Add item</ActionLink>
 
 type Props = {
   items: Item[] | null

@@ -8,6 +8,17 @@ export type Item = {
   added_by: { username: string } | null
 }
 
+export type Movement = {
+  id: string
+  item_id: string
+  quantity: number
+  released_to: string | null
+  note: string | null
+  created_at: string
+  item: { name: string; product_code: string | null } | null
+  recorded_by: { username: string } | null
+}
+
 export type AuditEntry = {
   id: number
   at: string

@@ -13,10 +13,13 @@ app.use(express.json())
 
 type DbError = { message: string; code?: string; details?: string }
 
-// Turns Postgres errors people can hit into plain language; 23505 = unique violation.
+// Turns Postgres errors people can hit into plain language. 23505 = unique violation, 23503 = foreign key.
 function friendly({ message, code, details }: DbError) {
   const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
-  return duplicate ? `Product code ${duplicate[1]} is already used by another item.` : message
+  if (duplicate) return `Product code ${duplicate[1]} is already used by another item.`
+  if (code === '23503' && details?.includes('referenced from table "stock_movements"')) return 'This item has stock history and can’t be deleted.'
+  if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
+  return message
 }
 
 const send = (res: express.Response, { data, error }: { data: unknown; error: DbError | null }) =>
@@ -69,7 +72,7 @@ app.post('/api/reset-password', async (req, res) => {
   res.json(await session(token, user))
 })
 
-app.use(['/api/items', '/api/audit-log'], async (req, res, next) => {
+app.use(['/api/items', '/api/audit-log', '/api/supply-out'], async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
@@ -101,6 +104,36 @@ app.patch('/api/items/:id', async (req, res) => {
 app.delete('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can delete items.' })
   send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
+})
+
+const movementColumns = '*, item:items(name, product_code), recorded_by:profiles(username)'
+
+// ponytail: newest 500 only; add paging when history outgrows that.
+app.get('/api/supply-out', async (_req, res) => {
+  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'out').order('created_at', { ascending: false }).limit(500))
+})
+
+// The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.
+app.post('/api/supply-out', async (req, res) => {
+  const { item_id, quantity, released_to, note } = req.body ?? {}
+  const qty = Number(quantity)
+  if (typeof item_id !== 'string' || !item_id) return res.status(400).json({ error: 'Choose an item.' })
+  if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
+  if (typeof released_to !== 'string' || !released_to.trim()) return res.status(400).json({ error: 'Enter who the stock is released to.' })
+  const row = {
+    item_id,
+    direction: 'out',
+    quantity: qty,
+    released_to: released_to.trim(),
+    note: (typeof note === 'string' && note.trim()) || null,
+    created_by: res.locals.userId,
+  }
+  const result = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
+  if (result.error?.code === '23514') {
+    const { data: item } = await db.from('items').select('name, quantity').eq('id', item_id).single()
+    return res.status(400).json({ error: `Not enough stock. Only ${item?.quantity ?? 0} ${item?.name ?? 'of this item'} left.` })
+  }
+  send(res, result)
 })
 
 app.use('/api/audit-log', (_req, res, next) => {

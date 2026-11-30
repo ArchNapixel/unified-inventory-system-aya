@@ -1,19 +1,31 @@
 import { useEffect, useState } from 'react'
-import { api, type AuditEntry } from './api'
+import { api, type AuditEntry, type Item } from './api'
 
 const LIMIT = 500 // matches the server's cap
-const fields = { name: 'Name', product_code: 'Product code', quantity: 'Quantity' } as const
+// Fields shown per audited table, in display order.
+const tableFields: Record<string, Record<string, string>> = {
+  items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity' },
+  stock_movements: { quantity: 'Quantity', released_to: 'Released to', note: 'Note' },
+}
 const actions = {
   insert: { label: 'Added', className: 'border-blue-700 bg-blue-50 text-blue-800' },
   update: { label: 'Edited', className: 'border-amber-700 bg-amber-50 text-amber-800' },
   delete: { label: 'Deleted', className: 'border-red-700 bg-red-50 text-red-700' },
 }
+const movementActions = {
+  out: { label: 'Released', className: 'border-navy-900 bg-navy-50 text-navy-900' },
+  in: { label: 'Stock in', className: 'border-blue-700 bg-blue-50 text-blue-800' },
+}
+
+const badge = (e: AuditEntry) =>
+  e.table_name === 'stock_movements' && e.action === 'insert' ? movementActions[e.after?.direction === 'in' ? 'in' : 'out'] : actions[e.action]
 
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString() : String(v))
 
 function Changes({ entry }: { entry: AuditEntry }) {
   const { before, after } = entry
-  const keys = Object.keys(fields) as (keyof typeof fields)[]
+  const fields = tableFields[entry.table_name] ?? tableFields.items
+  const keys = Object.keys(fields)
   if (entry.action === 'update') {
     const changed = keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]))
     return (
@@ -42,12 +54,15 @@ function dayStart(date: string, addDays = 0) {
 
 export default function AuditLog() {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null)
+  const [itemNames, setItemNames] = useState<Record<string, Item>>({})
   const [users, setUsers] = useState<string[]>([])
   const [filters, setFilters] = useState({ from: '', to: '', user: '', q: '' })
   const [error, setError] = useState('')
 
   useEffect(() => {
     api<{ username: string }[]>('/audit-log/users').then((u) => setUsers(u.map((x) => x.username)), () => {})
+    // Movement entries store only item_id; look names up from the current items.
+    api<Item[]>('/items').then((list) => setItemNames(Object.fromEntries(list.map((i) => [i.id, i]))), () => {})
   }, [])
 
   useEffect(() => {
@@ -105,6 +120,9 @@ export default function AuditLog() {
           <tbody>
             {entries?.map((e) => {
               const row = e.after ?? e.before
+              // Item entries carry the item itself; movement entries point at it by item_id.
+              const item = e.table_name === 'items' ? row : itemNames[String(row?.item_id)]
+              const b = badge(e)
               const at = new Date(e.at)
               return (
                 <tr key={e.id} className="border-t border-navy-100 even:bg-navy-50/60">
@@ -112,11 +130,11 @@ export default function AuditLog() {
                   <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
                   <td className={cell}>{e.user?.username ?? <span className="text-slate-400" title="Changed outside the app, e.g. in the Supabase SQL editor">outside app</span>}</td>
                   <td className={cell}>
-                    <span className={`rounded-sm border px-2 py-0.5 text-xs font-bold ${actions[e.action].className}`}>{actions[e.action].label}</span>
+                    <span className={`rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap ${b.className}`}>{b.label}</span>
                   </td>
                   <td className={cell}>
-                    <div className="font-bold">{show(row?.name)}</div>
-                    <div className="font-mono text-xs text-slate-500" title={e.record_id}>{row?.product_code ? String(row.product_code) : e.record_id.slice(0, 8)}</div>
+                    <div className="font-bold">{show(item?.name)}</div>
+                    <div className="font-mono text-xs text-slate-500" title={e.record_id}>{item?.product_code ? String(item.product_code) : e.record_id.slice(0, 8)}</div>
                   </td>
                   <td className={cell}><Changes entry={e} /></td>
                 </tr>

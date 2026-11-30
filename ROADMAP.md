@@ -12,35 +12,31 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Navigation**: Master Dashboard · Supply In · Supply Out · Audit Log (admins only).
 - **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at 10 or fewer units.
 - **Audit log**: a database trigger records every add, edit and delete on items with the date and time, the user, the action, and the values before and after. Entries can't be edited or deleted. The admin-only page filters by date range, user and item, and shows the newest 500 entries.
+- **Supply In page**: list of all items, newest first; "Add item" opens a modal.
+- **Supply Out**: release stock through a modal (item, quantity, released to, note), and see the history of releases. Admins and encoders can both release stock. Each release is saved in a `stock_movements` table, and a database trigger lowers the item's quantity. Quantities can't go below 0, so you can't release more than is in stock. Items with movements can't be deleted. Releases also appear in the audit log.
 
 ## Next
 
 ### 1. Supply In: restock existing items
 
 - Choose an existing item, enter the quantity received, and optionally the supplier, a reference number, and a note.
-- Adds to the item's quantity and records a stock movement.
+- Records an `in` movement in `stock_movements`; the existing trigger raises the quantity.
 - Adding a brand-new item stays on this page.
 
-### 2. Supply Out
+### 2. Item history
 
-- Choose an item, enter the quantity released, the recipient or purpose, and a note.
-- Can't release more than is in stock; the database enforces this, since quantities can't go below 0.
-- Records a stock movement.
+- Each item gets a history view on the dashboard: every stock in and stock out, with a running total.
+- Correcting a mistaken release: record a correcting movement rather than editing or deleting the old one, so the history always adds up.
 
-### 3. Stock movements
-
-- A `stock_movements` table: `item_id`, `direction` (`in` / `out`), `quantity`, `note`, `created_by`, `created_at`.
-- An item's quantity changes only through movements, never by direct edits, so the history always adds up.
-- Each item gets a history view on the dashboard.
-
-### 4. User management (admin)
+### 3. User management (admin)
 
 - Create users, assign roles, and deactivate accounts (users with audit history can't be deleted) from the app (today this is done with `npm run create-user` in `server/`).
 - Change password while signed in.
 
 ## Later
 
-- Dashboard search, sorting, and low-stock highlighting.
+- Dashboard sorting.
+- Audit log item filter that also matches stock movements (it searches item names, which movement entries don't store).
 - Edit item details (name and product code); the audit log records them automatically.
 - Audit log paging past the newest 500 entries.
 - Export to CSV.
@@ -49,6 +45,5 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 ## Open questions
 
-- Should encoders be able to do Supply Out, or only Supply In?
 - Should items have a unit (pcs, box, kg) and a category?
 - Is a low-stock threshold needed per item?
