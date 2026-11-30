@@ -3,9 +3,18 @@
 @theme {
   --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, sans-serif;
-  --color-navy-950: #082049;
-  --color-navy-900: #0c2b5e;
-  --color-navy-700: #17448f;
-  --color-navy-100: #dbe5f4;
-  --color-navy-50: #f1f5fb;
+  /* Muted navy: greyed frame, soft grey page so white cards and tables stand out. */
+  --color-navy-950: #17223a;
+  --color-navy-900: #1f2d44;
+  --color-navy-700: #34476a;
+  --color-navy-100: #d3d9e2;
+  --color-navy-50: #e8ebf0;
+  /* Steel blue replaces Tailwind's vivid blue for links and buttons (7:1 on white). */
+  --color-blue-50: #edf1f7;
+  --color-blue-200: #c3d0e2;
+  --color-blue-300: #93a9c8;
+  --color-blue-700: #31598f;
+  --color-blue-800: #26476f;
+  /* A shade darker than Tailwind's, so grey text stays above 4.5:1 on the grey page. */
+  --color-slate-500: #566174;
 }
