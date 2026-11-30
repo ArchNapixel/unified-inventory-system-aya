@@ -7,7 +7,7 @@ const dangerButton = 'rounded-sm bg-red-700 px-6 py-3 text-sm font-bold text-whi
 // Edit/Delete buttons inside table rows: 36px tall; wrap them in `-my-2` so the row keeps its height.
 export const rowButton = 'rounded-sm px-3 py-2 font-semibold hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
 
-type Props = { open: boolean; onClose: () => void; title: string; description: string; children: ReactNode; wide?: boolean }
+type Props = { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; wide?: boolean }
 
 // Native <dialog>: focus trap, Esc to close and the dimmed backdrop come from the browser.
 // Children mount only while open, so forms start fresh each time.
@@ -29,8 +29,8 @@ export default function Modal({ open, onClose, title, description, children, wid
       className={`m-auto w-[calc(100%-2rem)] ${wide ? 'max-w-5xl' : 'max-w-xl'} border border-navy-100 bg-white p-0 text-navy-900 shadow-xl backdrop:bg-navy-950/50`}
     >
       <div className="p-6 sm:p-8">
-        <h2 className="font-display text-3xl font-bold">{title}</h2>
-        <p className="mt-1 mb-6 text-sm text-slate-500">{description}</p>
+        <h2 className={`font-display text-3xl font-bold ${description ? '' : 'mb-6'}`}>{title}</h2>
+        {description && <p className="mt-1 mb-6 text-sm text-slate-500">{description}</p>}
         {open && children}
       </div>
     </dialog>

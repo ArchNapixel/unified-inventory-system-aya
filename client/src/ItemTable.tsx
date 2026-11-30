@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { money, settings, type Item } from './api'
 import { rowButton } from './Modal'
-import { ordered, qty } from './units'
+import { missingSetup, ordered, qty } from './units'
 import { correct, titleCase, type Change } from './spelling'
 
 export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
@@ -66,6 +66,17 @@ export function useItemName(initial: string, names: string[]) {
   return { name, onChange: (e: { target: { value: string } }) => { setName(e.target.value); setFix(null) }, onBlur, note }
 }
 
+// Under an item's name while central can't release it: what's missing. Admins click it to open Edit item.
+function NotReady({ item, onEdit }: { item: Item; onEdit?: (item: Item) => void }) {
+  const missing = missingSetup(item)
+  if (!missing.length) return null
+  const text = `Not ready: set ${missing.join(', ')}`
+  const style = 'mt-1 block rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-left text-xs font-bold text-amber-800'
+  return onEdit
+    ? <button onClick={() => onEdit(item)} className={`${style} hover:bg-amber-100`}>{text}</button>
+    : <span className={`${style} w-fit`}>{text}</span>
+}
+
 export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 5v14M5 12h14">Add item</ActionLink>
 
 type Props = {
@@ -103,7 +114,10 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
             return (
               <tr key={i.id} className="border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-mono text-xs text-slate-500`} title={i.id}>{i.id.slice(0, 8)}</td>
-                <td className={`${cell} font-bold`}>{i.name}</td>
+                <td className={`${cell} font-bold`}>
+                  {i.name}
+                  <NotReady item={i} onEdit={onEdit} />
+                </td>
                 <td className={`${cell} font-mono text-[13px]`}>{i.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}><Stock item={i} /></td>
                 {/* One line per unit, largest first. */}

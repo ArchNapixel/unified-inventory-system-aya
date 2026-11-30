@@ -172,7 +172,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         {movements?.length === settings.history_limit && <p className="text-sm text-slate-500">Only the newest {settings.history_limit.toLocaleString('en-US')} movements are loaded (Settings).</p>}
       </>)}
 
-      <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item" description="Change the item’s details and each unit’s price. New prices apply everywhere, including every department.">
+      <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item">
         {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
@@ -227,18 +227,17 @@ function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: s
           {nameBox.note}
         </label>
         <label className="block text-sm font-semibold">
-          Product code <span className="font-normal text-slate-400">(optional)</span>
+          Product code
           <input name="product_code" defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
         </label>
       </div>
 
       <h3 className="mb-1 text-sm font-semibold">Units</h3>
-      <div className="mb-2 overflow-x-auto border border-navy-100">
+      <div className="mb-6 overflow-x-auto border border-navy-100">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-50 text-slate-600">
             <tr>
               <th className="px-3 py-2 font-semibold">Unit</th>
-              <th className="px-3 py-2 text-right font-semibold">In stock</th>
               <th className="px-3 py-2 font-semibold">Price per unit ({currencySymbol()})</th>
               <th className="px-3 py-2 font-semibold">Contains</th>
               <th className="px-3 py-2 font-semibold">Decimals</th>
@@ -247,15 +246,16 @@ function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: s
           <tbody>
             {units.map((u) => {
               const others = units.filter((o) => o.id !== u.id)
+              // The smallest unit (another unit holds it, it holds nothing) has nothing to set here.
+              const smallest = !u.contains_unit_id && units.some((o) => o.contains_unit_id === u.id)
               return (
                 <tr key={u.id} className="border-t border-navy-100">
                   <td className="px-3 py-2 font-bold">{u.name}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{qty(u.stock)}</td>
                   <td className="px-3 py-2">
                     <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" className={`${input} w-32`} />
                   </td>
                   <td className="px-3 py-2">
-                    {others.length || adding ? (
+                    {!smallest && (others.length || adding) ? (
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <span>1 {u.name} =</span>
                         <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} step="any" inputMode="decimal" defaultValue={u.contains ?? ''} className={`${input} w-24`} />
@@ -278,18 +278,14 @@ function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: s
                 <input aria-label="New unit name" list="new-unit-names" autoComplete="off" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
                 <datalist id="new-unit-names">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
               </td>
-              <td className="px-3 py-2 text-right text-slate-400">—</td>
               <td className="px-3 py-2">
                 <input name="price-new" aria-label="Price per new unit" type="number" min={0} step="0.01" inputMode="decimal" disabled={!adding} placeholder="Needs price" className={`${input} w-32`} />
               </td>
-              <td className="px-3 py-2 text-slate-500" colSpan={2}>{adding ? `Then set what a bigger unit holds: 1 box = 50 ${adding}.` : ''}</td>
+              <td className="px-3 py-2" colSpan={2} />
             </tr>
           </tbody>
         </table>
       </div>
-      <p className="mb-6 text-sm text-slate-500">
-        To let departments open a pack, add the smaller unit, price it, and set what 1 pack holds. Until both are set, departments can’t open it. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released or sold.
-      </p>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
