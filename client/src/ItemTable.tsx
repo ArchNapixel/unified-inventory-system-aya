@@ -14,16 +14,16 @@ export function ActionLink({ href, icon, children }: { href: string; icon: strin
 }
 
 // The Needs price tag; with `onClick` (admins on Overall Inventory) it's a button that opens the price to set.
-export function NeedsPrice({ onClick }: { onClick?: () => void }) {
+export function NeedsPrice({ unit, onClick }: { unit: string; onClick?: () => void }) {
   const style = 'rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800'
   return onClick
-    ? <button onClick={onClick} className={`${style} hover:bg-amber-100`}>Needs price</button>
-    : <span className={style}>Needs price</span>
+    ? <button onClick={onClick} className={`${style} hover:bg-amber-100`}>Needs price / {unit}</button>
+    : <span className={style}>Needs price / {unit}</span>
 }
 
 // "₱250.00 / ream" (currency from Settings), or the Needs price tag.
 export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
-  price === null ? <NeedsPrice /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
+  price === null ? <NeedsPrice unit={unit} /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
 
 // "12 box · 35 pc": bold quantities, grey unit names; units with no stock are left out (all empty: "0 box").
 export function Stock({ item }: { item: Item }) {
@@ -70,9 +70,10 @@ export function useItemName(initial: string, names: string[]) {
   return { name, onChange: (e: { target: { value: string } }) => { setName(e.target.value); setFix(null) }, onBlur, note }
 }
 
-// Under an item's name while central can't release it: what's missing. Admins click it to open Edit item.
+// Under an item's name while a pack's contents are missing (missing prices show as Needs price tags instead).
+// Admins click it to open Edit item.
 function NotReady({ item, onEdit }: { item: Item; onEdit?: (item: Item) => void }) {
-  const missing = missingSetup(item)
+  const missing = missingSetup(item).filter((m) => !m.startsWith('the price of'))
   if (!missing.length) return null
   const text = `Not ready: set ${missing.join(', ')}`
   const style = 'mt-1 block rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-left text-xs font-bold text-amber-800'
@@ -127,7 +128,7 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                 {/* One line per unit, largest first. */}
                 <td className={`${cell} text-right`}>
                   <div className="flex flex-col items-end gap-1">{ordered(i.units).map((u) => u.price === null && onEdit
-                    ? <NeedsPrice key={u.id} onClick={() => onEdit(i, u.id)} />
+                    ? <NeedsPrice key={u.id} unit={u.name} onClick={() => onEdit(i, u.id)} />
                     : <Price key={u.id} price={u.price} unit={u.name} />)}</div>
                 </td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>
