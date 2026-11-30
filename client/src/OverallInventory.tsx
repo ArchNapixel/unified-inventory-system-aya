@@ -43,11 +43,14 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
     setEditing(null)
   }
 
-  const unpriced = items?.filter(needsPrice).length ?? 0
+  // Central only passes stock through, so the list shows items in stock there unless the Stock filter says otherwise.
+  // Only in-stock unpriced items count: those are the ones that block a release.
+  const stocked = items?.filter(inStock)
+  const unpriced = stocked?.filter(needsPrice).length ?? 0
   const f = itemFilter.filters
   const shown = items && items.filter((i) =>
     matches(f.q, i.name, i.product_code, i.added_by?.username)
-    && (!f.stock || (f.stock === 'out') !== inStock(i))
+    && (f.stock === 'all' || (f.stock === 'out') !== inStock(i))
     && (!f.price || (f.price === 'none') === needsPrice(i))
     && (!f.unit || i.units.some((u) => u.name === f.unit))
     && (!f.user || i.added_by?.username === f.user)
@@ -94,7 +97,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           filter={itemFilter}
           search={{ key: 'q', label: 'Search items', placeholder: 'Search items by name, code or user' }}
           fields={[
-            { key: 'stock', label: 'Stock', options: [['in', 'In stock'], ['out', 'Out of stock']] },
+            { key: 'stock', label: 'Stock', options: [['out', 'Out of stock'], ['all', 'All items']] },
             { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
             { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
@@ -107,10 +110,11 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           onEdit={isAdmin ? setEditing : undefined}
           onDelete={isAdmin ? setDeleting : undefined}
           empty={items?.length
-            ? <NoMatches onClear={itemFilter.clear} />
+            ? itemFilter.active ? <NoMatches onClear={itemFilter.clear} />
+              : <>Nothing is in stock at central. <button onClick={() => itemFilter.setFilters((x) => ({ ...x, stock: 'all' }))} className="font-semibold text-blue-700 hover:underline">Show all items</button></>
             : isAdmin ? <>No items yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add your first item</a>.</> : 'No items yet.'}
         />
-        {items && <Pager pager={itemPage} total={items.length} noun={['item', 'items']} />}
+        {items && <Pager pager={itemPage} total={f.stock ? items.length : stocked!.length} noun={['item', 'items']} />}
       </>) : (<>
         <FilterBar
           filter={moveFilter}
