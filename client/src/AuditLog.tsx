@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, type AuditEntry, type Item } from './api'
+import { api, type AuditEntry, type Department, type Item } from './api'
 
 const LIMIT = 500 // matches the server's cap
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity' },
-  stock_movements: { quantity: 'Quantity', released_to: 'Released to', note: 'Note' },
+  stock_movements: { quantity: 'Quantity', department_id: 'Department', note: 'Note' },
+  departments: { name: 'Name', code: 'Code', active: 'Active' },
 }
 const actions = {
   insert: { label: 'Added', className: 'border-blue-700 bg-blue-50 text-blue-800' },
@@ -20,9 +21,14 @@ const movementActions = {
 const badge = (e: AuditEntry) =>
   e.table_name === 'stock_movements' && e.action === 'insert' ? movementActions[e.after?.direction === 'in' ? 'in' : 'out'] : actions[e.action]
 
-const show = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString() : String(v))
+const show = (v: unknown) =>
+  v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString() : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v)
 
-function Changes({ entry }: { entry: AuditEntry }) {
+// Department names change; look them up from the current list so entries show today's name.
+type Names = Record<string, { name: string }>
+
+function Changes({ entry, departments }: { entry: AuditEntry; departments: Names }) {
+  const value = (k: string, v: unknown) => show(k === 'department_id' ? departments[String(v)]?.name ?? v : v)
   const { before, after } = entry
   const fields = tableFields[entry.table_name] ?? tableFields.items
   const keys = Object.keys(fields)
@@ -32,7 +38,7 @@ function Changes({ entry }: { entry: AuditEntry }) {
       <ul className="space-y-0.5">
         {changed.map((k) => (
           <li key={k}>
-            <span className="text-slate-500">{fields[k]}:</span> {show(before?.[k])} <span aria-label="changed to">→</span> <span className="font-semibold">{show(after?.[k])}</span>
+            <span className="text-slate-500">{fields[k]}:</span> {value(k, before?.[k])} <span aria-label="changed to">→</span> <span className="font-semibold">{value(k, after?.[k])}</span>
           </li>
         ))}
       </ul>
@@ -41,7 +47,7 @@ function Changes({ entry }: { entry: AuditEntry }) {
   const row = after ?? before
   return (
     <span className="text-slate-600">
-      {keys.filter((k) => k !== 'name').map((k) => `${fields[k]} ${show(row?.[k])}`).join(' · ')}
+      {keys.filter((k) => k !== 'name').map((k) => `${fields[k]} ${value(k, row?.[k])}`).join(' · ')}
     </span>
   )
 }
@@ -55,6 +61,7 @@ function dayStart(date: string, addDays = 0) {
 export default function AuditLog() {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null)
   const [itemNames, setItemNames] = useState<Record<string, Item>>({})
+  const [departmentNames, setDepartmentNames] = useState<Names>({})
   const [users, setUsers] = useState<string[]>([])
   const [filters, setFilters] = useState({ from: '', to: '', user: '', q: '' })
   const [error, setError] = useState('')
@@ -63,6 +70,7 @@ export default function AuditLog() {
     api<{ username: string }[]>('/audit-log/users').then((u) => setUsers(u.map((x) => x.username)), () => {})
     // Movement entries store only item_id; look names up from the current items.
     api<Item[]>('/items').then((list) => setItemNames(Object.fromEntries(list.map((i) => [i.id, i]))), () => {})
+    api<Department[]>('/departments').then((list) => setDepartmentNames(Object.fromEntries(list.map((d) => [d.id, d]))), () => {})
   }, [])
 
   useEffect(() => {
@@ -121,7 +129,7 @@ export default function AuditLog() {
             {entries?.map((e) => {
               const row = e.after ?? e.before
               // Item entries carry the item itself; movement entries point at it by item_id.
-              const item = e.table_name === 'items' ? row : itemNames[String(row?.item_id)]
+              const item = e.table_name === 'stock_movements' ? itemNames[String(row?.item_id)] : row
               const b = badge(e)
               const at = new Date(e.at)
               return (
@@ -134,9 +142,9 @@ export default function AuditLog() {
                   </td>
                   <td className={cell}>
                     <div className="font-bold">{show(item?.name)}</div>
-                    <div className="font-mono text-xs text-slate-500" title={e.record_id}>{item?.product_code ? String(item.product_code) : e.record_id.slice(0, 8)}</div>
+                    <div className="font-mono text-xs text-slate-500" title={e.record_id}>{show(item?.product_code ?? (item as Record<string, unknown> | undefined)?.code ?? e.record_id.slice(0, 8))}</div>
                   </td>
-                  <td className={cell}><Changes entry={e} /></td>
+                  <td className={cell}><Changes entry={e} departments={departmentNames} /></td>
                 </tr>
               )
             })}

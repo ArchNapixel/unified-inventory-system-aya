@@ -12,11 +12,22 @@ export type Movement = {
   id: string
   item_id: string
   quantity: number
-  released_to: string | null
+  department_id: string
   note: string | null
   created_at: string
   item: { name: string; product_code: string | null } | null
+  department: { name: string; code: string | null } | null
   recorded_by: { username: string } | null
+}
+
+export type Department = {
+  id: string
+  name: string
+  code: string | null
+  active: boolean
+  created_at: string
+  added_by: { username: string } | null
+  releases: { count: number }[]
 }
 
 export type AuditEntry = {

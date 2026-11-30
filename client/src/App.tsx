@@ -5,6 +5,7 @@ import Dashboard from './Dashboard'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
 import SupplyOut from './SupplyOut'
+import Departments from './Departments'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -14,6 +15,7 @@ const pages = [
   { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
+  { href: '#/departments', label: 'Departments', icon: 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2', adminOnly: true },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
 ]
 
@@ -77,7 +79,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         <div className="mx-auto max-w-5xl">
           {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
-            : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} />
+            : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
+            : route === '#/departments' && session.role === 'admin' ? <Departments />
             : <Dashboard session={session} />}
         </div>
       </main>

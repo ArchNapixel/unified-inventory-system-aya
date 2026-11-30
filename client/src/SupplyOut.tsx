@@ -1,25 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Item, type Movement } from './api'
+import { api, post, type Department, type Item, type Movement } from './api'
 import { ActionLink } from './ItemTable'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
 
-export default function SupplyOut({ releasing }: { releasing: boolean }) {
+export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [items, setItems] = useState<Item[] | null>(null)
+  const [departments, setDepartments] = useState<Department[] | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
   useEffect(() => {
     api<Movement[]>('/supply-out').then(setMovements, (e) => setError(e.message))
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
+    api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
   }, [])
 
   function onReleased(m: Movement) {
     setMovements((list) => [m, ...(list ?? [])])
     setItems((list) => list?.map((i) => (i.id === m.item_id ? { ...i, quantity: i.quantity - m.quantity } : i)) ?? null)
-    setDone(`Released ${m.quantity.toLocaleString()} × ${m.item?.name ?? 'item'} to ${m.released_to}.`)
+    setDone(`Released ${m.quantity.toLocaleString()} × ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
     close()
   }
 
@@ -43,7 +45,7 @@ export default function SupplyOut({ releasing }: { releasing: boolean }) {
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
-              {['Date & time', 'Item', 'Product code', 'Qty out', 'Released to', 'Note', 'Recorded by'].map((h) => (
+              {['Date & time', 'Item', 'Product code', 'Qty out', 'Department', 'Note', 'Recorded by'].map((h) => (
                 <th key={h} className={`${cell} font-bold ${h === 'Qty out' ? 'text-right' : ''}`}>{h}</th>
               ))}
             </tr>
@@ -59,14 +61,14 @@ export default function SupplyOut({ releasing }: { releasing: boolean }) {
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
                   <td className={`${cell} text-right font-bold tabular-nums`}>{m.quantity.toLocaleString()}</td>
-                  <td className={cell}>{m.released_to}</td>
+                  <td className={cell}>{m.department?.name ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                 </tr>
               )
             })}
             {movements?.length === 0 && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">No stock released yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> when items go out.</td></tr>
+              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">No stock released yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> when items go out to a department.</td></tr>
             )}
             {!movements && !error && (
               <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
@@ -76,13 +78,15 @@ export default function SupplyOut({ releasing }: { releasing: boolean }) {
       </div>
 
       <Modal open={releasing} onClose={close} title="Release stock" description="Record stock going out. The item’s quantity goes down right away.">
-        <ReleaseForm items={items} onReleased={onReleased} />
+        <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} />
       </Modal>
     </section>
   )
 }
 
-function ReleaseForm({ items, onReleased }: { items: Item[] | null; onReleased: (m: Movement) => void }) {
+type FormProps = { items: Item[] | null; departments: Department[] | null; isAdmin: boolean; onReleased: (m: Movement) => void }
+
+function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
   const [itemId, setItemId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -100,10 +104,17 @@ function ReleaseForm({ items, onReleased }: { items: Item[] | null; onReleased: 
     }
   }
 
-  if (items?.length === 0) {
+  const missing = items?.length === 0
+    ? <>There are no items to release yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</>
+    : departments?.length === 0
+      ? isAdmin
+        ? <>No departments yet. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">Add a department</a> to release stock to.</>
+        : <>No departments yet. Ask an admin to add the departments stock is released to.</>
+      : null
+  if (missing) {
     return (
       <div>
-        <p className="mb-6 text-sm">There are no items to release yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</p>
+        <p className="mb-6 text-sm">{missing}</p>
         <button type="button" onClick={close} className={secondaryButton}>Close</button>
       </div>
     )
@@ -128,8 +139,11 @@ function ReleaseForm({ items, onReleased }: { items: Item[] | null; onReleased: 
           <input name="quantity" type="number" min={1} max={selected?.quantity} step={1} required className={field} />
         </label>
         <label className="block text-sm font-semibold">
-          Released to
-          <input name="released_to" required placeholder="e.g. Maintenance, Line 2" className={`${field} placeholder:text-slate-400`} />
+          Department
+          <select name="department_id" required defaultValue="" className={field}>
+            <option value="" disabled>{departments ? 'Choose a department' : 'Loading departments…'}</option>
+            {departments?.map((d) => <option key={d.id} value={d.id}>{d.code ? `${d.name} (${d.code})` : d.name}</option>)}
+          </select>
         </label>
       </div>
       <label className="mb-6 block text-sm font-semibold">
@@ -141,7 +155,7 @@ function ReleaseForm({ items, onReleased }: { items: Item[] | null; onReleased: 
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
-        <button disabled={busy || !items} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
+        <button disabled={busy || !items || !departments} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
         <button type="button" onClick={close} className={secondaryButton}>Cancel</button>
       </div>
     </form>

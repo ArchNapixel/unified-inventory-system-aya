@@ -63,19 +63,35 @@ create trigger audit_log_no_update_delete before update or delete on audit_log
 create trigger audit_log_no_truncate before truncate on audit_log
   for each statement execute function audit_log_is_append_only();
 
+-- Departments that stock is released to. Deactivate instead of deleting once they have releases.
+create table departments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  code text unique,
+  active boolean not null default true,
+  created_by uuid references profiles(id),
+  created_at timestamptz not null default now()
+);
+create unique index departments_name_key on departments (lower(name));
+alter table departments enable row level security;
+create trigger departments_audit after insert or update or delete on departments
+  for each row execute function log_change();
+
 -- Stock movements: the only way quantities change after an item is added.
--- Items with movements can't be deleted (on delete restrict), so their history stays complete.
+-- Items and departments with movements can't be deleted (on delete restrict), so history stays complete.
 create table stock_movements (
   id uuid primary key default gen_random_uuid(),
   item_id uuid not null references items(id) on delete restrict,
   direction text not null check (direction in ('in', 'out')),
   quantity integer not null check (quantity > 0),
-  released_to text check (direction <> 'out' or released_to is not null),
+  department_id uuid references departments(id) on delete restrict,
   note text,
   created_by uuid references profiles(id),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint stock_movements_out_needs_department check (direction <> 'out' or department_id is not null)
 );
 create index stock_movements_item_idx on stock_movements (item_id);
+create index stock_movements_department_idx on stock_movements (department_id);
 create index stock_movements_created_at_idx on stock_movements (created_at desc);
 alter table stock_movements enable row level security;
 

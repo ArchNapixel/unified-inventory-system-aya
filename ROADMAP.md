@@ -9,11 +9,12 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Roles**: `admin` and `encoder`, stored in `profiles`. Only admins can delete items.
 - **Master Dashboard**: all items with who added them and when.
 - **Supply In**: add a new item (the dashboard's "Add item" button leads here).
-- **Navigation**: Master Dashboard · Supply In · Supply Out · Audit Log (admins only).
+- **Navigation**: Master Dashboard · Supply In · Supply Out · Departments and Audit Log (admins only).
 - **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at 10 or fewer units.
 - **Audit log**: a database trigger records every add, edit and delete on items with the date and time, the user, the action, and the values before and after. Entries can't be edited or deleted. The admin-only page filters by date range, user and item, and shows the newest 500 entries.
 - **Supply In page**: list of all items, newest first; "Add item" opens a modal.
-- **Supply Out**: release stock through a modal (item, quantity, released to, note), and see the history of releases. Admins and encoders can both release stock. Each release is saved in a `stock_movements` table, and a database trigger lowers the item's quantity. Quantities can't go below 0, so you can't release more than is in stock. Items with movements can't be deleted. Releases also appear in the audit log.
+- **Supply Out**: release stock to a department through a modal (item, quantity, department, note), and see the history of releases. Admins and encoders can both release stock. Each release is saved in a `stock_movements` table, and a database trigger lowers the item's quantity. Quantities can't go below 0, so you can't release more than is in stock. Items with movements can't be deleted. Releases also appear in the audit log.
+- **Departments** (admins only): add, rename, deactivate and reactivate the departments stock is released to. Supply Out lists active departments only. A department with releases can't be deleted, only deactivated, so the history always shows where stock went. Department changes are recorded in the audit log.
 
 ## Next
 
@@ -39,6 +40,7 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - Audit log item filter that also matches stock movements (it searches item names, which movement entries don't store).
 - Edit item details (name and product code); the audit log records them automatically.
 - Audit log paging past the newest 500 entries.
+- Per-department release reports (what each department received, by date range).
 - Export to CSV.
 - Custom email sender (SMTP) so reset emails aren't limited by Supabase's built-in email limits.
 - Sessions that stay signed in past the 1-hour token lifetime (refresh tokens).

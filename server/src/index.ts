@@ -17,6 +17,9 @@ type DbError = { message: string; code?: string; details?: string }
 function friendly({ message, code, details }: DbError) {
   const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
   if (duplicate) return `Product code ${duplicate[1]} is already used by another item.`
+  if (code === '23505' && details?.includes('(lower(name))')) return 'A department with that name already exists.'
+  const deptCode = code === '23505' && details?.match(/^Key \(code\)=\((.*)\)/)
+  if (deptCode) return `Department code ${deptCode[1]} is already used.`
   if (code === '23503' && details?.includes('referenced from table "stock_movements"')) return 'This item has stock history and can’t be deleted.'
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   return message
@@ -72,7 +75,7 @@ app.post('/api/reset-password', async (req, res) => {
   res.json(await session(token, user))
 })
 
-app.use(['/api/items', '/api/audit-log', '/api/supply-out'], async (req, res, next) => {
+app.use(['/api/items', '/api/audit-log', '/api/supply-out', '/api/departments'], async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
@@ -106,7 +109,7 @@ app.delete('/api/items/:id', async (req, res) => {
   send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
 })
 
-const movementColumns = '*, item:items(name, product_code), recorded_by:profiles(username)'
+const movementColumns = '*, item:items(name, product_code), department:departments(name, code), recorded_by:profiles(username)'
 
 // ponytail: newest 500 only; add paging when history outgrows that.
 app.get('/api/supply-out', async (_req, res) => {
@@ -115,16 +118,19 @@ app.get('/api/supply-out', async (_req, res) => {
 
 // The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.
 app.post('/api/supply-out', async (req, res) => {
-  const { item_id, quantity, released_to, note } = req.body ?? {}
+  const { item_id, quantity, department_id, note } = req.body ?? {}
   const qty = Number(quantity)
   if (typeof item_id !== 'string' || !item_id) return res.status(400).json({ error: 'Choose an item.' })
   if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
-  if (typeof released_to !== 'string' || !released_to.trim()) return res.status(400).json({ error: 'Enter who the stock is released to.' })
+  if (typeof department_id !== 'string' || !department_id) return res.status(400).json({ error: 'Choose the department receiving the stock.' })
+  const { data: department } = await db.from('departments').select('active').eq('id', department_id).maybeSingle()
+  if (!department) return res.status(400).json({ error: 'That department no longer exists. Refresh the page and try again.' })
+  if (!department.active) return res.status(400).json({ error: 'That department is inactive. Choose another one.' })
   const row = {
     item_id,
     direction: 'out',
     quantity: qty,
-    released_to: released_to.trim(),
+    department_id,
     note: (typeof note === 'string' && note.trim()) || null,
     created_by: res.locals.userId,
   }
@@ -133,6 +139,48 @@ app.post('/api/supply-out', async (req, res) => {
     const { data: item } = await db.from('items').select('name, quantity').eq('id', item_id).single()
     return res.status(400).json({ error: `Not enough stock. Only ${item?.quantity ?? 0} ${item?.name ?? 'of this item'} left.` })
   }
+  send(res, result)
+})
+
+const departmentColumns = '*, added_by:profiles(username), releases:stock_movements(count)'
+
+// Everyone can list departments (encoders pick from them); only admins change them.
+app.use('/api/departments', (req, res, next) => {
+  if (req.method !== 'GET' && res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can manage departments.' })
+  next()
+})
+
+app.get('/api/departments', async (_req, res) => {
+  send(res, await db.from('departments').select(departmentColumns).order('name'))
+})
+
+// Validates name/code/active from the body; returns only the fields that were sent.
+function departmentFields(body: Record<string, unknown>) {
+  const fields: { name?: string; code?: string | null; active?: boolean } = {}
+  if ('name' in body) {
+    if (typeof body.name !== 'string' || !body.name.trim()) return 'Enter a department name.'
+    fields.name = body.name.trim()
+  }
+  if ('code' in body) fields.code = (typeof body.code === 'string' && body.code.trim()) || null
+  if ('active' in body) fields.active = body.active === true
+  return fields
+}
+
+app.post('/api/departments', async (req, res) => {
+  const fields = departmentFields({ name: '', ...req.body })
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  send(res, await db.from('departments').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select(departmentColumns).single())
+})
+
+app.patch('/api/departments/:id', async (req, res) => {
+  const fields = departmentFields(req.body ?? {})
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  send(res, await db.from('departments').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(departmentColumns).single())
+})
+
+app.delete('/api/departments/:id', async (req, res) => {
+  const result = await db.from('departments').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single()
+  if (result.error?.code === '23503') return res.status(400).json({ error: 'This department has releases, so it can’t be deleted. Deactivate it instead.' })
   send(res, result)
 })
 
