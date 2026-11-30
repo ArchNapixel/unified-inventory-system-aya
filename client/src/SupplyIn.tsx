@@ -37,8 +37,8 @@ export default function SupplyIn() {
         </label>
         <div className="mb-6 grid gap-4 sm:grid-cols-[1fr_8rem]">
           <label className="block text-sm font-medium">
-            SKU <span className="font-normal text-slate-400">(optional)</span>
-            <input name="sku" className={input} />
+            Product code <span className="font-normal text-slate-400">(optional)</span>
+            <input name="product_code" className={input} />
           </label>
           <label className="block text-sm font-medium">
             Quantity

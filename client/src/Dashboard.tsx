@@ -39,8 +39,9 @@ export default function Dashboard({ session }: { session: Session }) {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-sky-100 bg-sky-50/60 text-slate-500">
             <tr>
+              <th className="px-4 py-2 font-medium">ID</th>
               <th className="px-4 py-2 font-medium">Name</th>
-              <th className="px-4 py-2 font-medium">SKU</th>
+              <th className="px-4 py-2 font-medium">Product code</th>
               <th className="px-4 py-2 text-right font-medium">Qty</th>
               <th className="px-4 py-2 font-medium">Added by</th>
               <th className="px-4 py-2 font-medium">Date added</th>
@@ -50,8 +51,9 @@ export default function Dashboard({ session }: { session: Session }) {
           <tbody>
             {items?.map((i) => (
               <tr key={i.id} className="border-b border-sky-50 last:border-0">
+                <td className="px-4 py-2 font-mono text-xs text-slate-400" title={i.id}>{i.id.slice(0, 8)}</td>
                 <td className="px-4 py-2">{i.name}</td>
-                <td className="px-4 py-2 text-slate-500">{i.sku ?? '—'}</td>
+                <td className="px-4 py-2 text-slate-500">{i.product_code ?? '—'}</td>
                 <td className="px-4 py-2 text-right tabular-nums">{i.quantity}</td>
                 <td className="px-4 py-2">{i.added_by?.username ?? '—'}</td>
                 <td className="px-4 py-2 whitespace-nowrap text-slate-500">{new Date(i.created_at).toLocaleString()}</td>
@@ -64,7 +66,7 @@ export default function Dashboard({ session }: { session: Session }) {
             ))}
             {items?.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                   No items yet. <a href="#/supply-in" className="text-sky-600 hover:underline">Add your first item</a> in Supply In.
                 </td>
               </tr>

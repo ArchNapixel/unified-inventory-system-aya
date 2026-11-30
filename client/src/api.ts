@@ -1,8 +1,8 @@
 export type Session = { token: string; username: string; role: 'admin' | 'encoder' }
 export type Item = {
-  id: number
+  id: string
   name: string
-  sku: string | null
+  product_code: string | null
   quantity: number
   created_at: string
   added_by: { username: string } | null

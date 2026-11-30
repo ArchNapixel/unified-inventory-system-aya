@@ -1,12 +1,4 @@
-create table items (
-  id bigint generated always as identity primary key,
-  name text not null,
-  sku text unique,
-  quantity integer not null default 0 check (quantity >= 0),
-  created_at timestamptz not null default now()
-);
 -- Server uses the service role key, so RLS stays on with no public policies.
-alter table items enable row level security;
 
 -- One row per login. Create users with `npm run create-user` in server/.
 create table profiles (
@@ -16,5 +8,12 @@ create table profiles (
 );
 alter table profiles enable row level security;
 
--- Who added each item (set by the server).
-alter table items add column created_by uuid references profiles(id);
+create table items (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  product_code text unique,
+  quantity integer not null default 0 check (quantity >= 0),
+  created_by uuid references profiles(id),  -- set by the server
+  created_at timestamptz not null default now()
+);
+alter table items enable row level security;

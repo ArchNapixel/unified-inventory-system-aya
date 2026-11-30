@@ -77,15 +77,15 @@ app.get('/api/items', async (_req, res) => {
 })
 
 app.post('/api/items', async (req, res) => {
-  const { name, sku, quantity } = req.body ?? {}
+  const { name, product_code, quantity } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' })
-  const row = { name: name.trim(), sku: sku || null, quantity: Number(quantity) || 0, created_by: res.locals.userId }
+  const row = { name: name.trim(), product_code: typeof product_code === 'string' && product_code.trim() || null, quantity: Number(quantity) || 0, created_by: res.locals.userId }
   send(res, await db.from('items').insert(row).select(itemColumns).single())
 })
 
 app.patch('/api/items/:id', async (req, res) => {
-  const { name, sku, quantity } = req.body ?? {}
-  send(res, await db.from('items').update({ name, sku, quantity }).eq('id', req.params.id).select().single())
+  const { name, product_code, quantity } = req.body ?? {}
+  send(res, await db.from('items').update({ name, product_code, quantity }).eq('id', req.params.id).select().single())
 })
 
 app.delete('/api/items/:id', async (req, res) => {

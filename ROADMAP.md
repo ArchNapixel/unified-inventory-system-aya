@@ -50,7 +50,7 @@ Proposed design:
 ## Later
 
 - Dashboard search, sorting, and low-stock highlighting.
-- Edit item details (name and SKU), recorded in the audit log.
+- Edit item details (name and product code), recorded in the audit log.
 - Export to CSV.
 - Custom email sender (SMTP) so reset emails aren't limited by Supabase's built-in email limits.
 - Sessions that stay signed in past the 1-hour token lifetime (refresh tokens).
