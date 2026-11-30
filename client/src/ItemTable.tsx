@@ -14,16 +14,16 @@ export function ActionLink({ href, icon, children }: { href: string; icon: strin
 }
 
 // The Needs price tag; with `onClick` (admins on Overall Inventory) it's a button that opens the price to set.
-export function NeedsPrice({ unit, onClick }: { unit: string; onClick?: () => void }) {
+export function NeedsPrice({ onClick }: { onClick?: () => void }) {
   const style = 'rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800'
   return onClick
-    ? <button onClick={onClick} className={`${style} hover:bg-amber-100`}>Needs price / {unit}</button>
-    : <span className={style}>Needs price / {unit}</span>
+    ? <button onClick={onClick} className={`${style} hover:bg-amber-100`}>Needs price</button>
+    : <span className={style}>Needs price</span>
 }
 
 // "₱250.00 / ream" (currency from Settings), or the Needs price tag.
 export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
-  price === null ? <NeedsPrice unit={unit} /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
+  price === null ? <NeedsPrice /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
 
 // "12 box · 35 pc": bold quantities, grey unit names; units with no stock are left out (all empty: "0 box").
 export function Stock({ item }: { item: Item }) {
@@ -116,6 +116,7 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
         <tbody>
           {items?.map((i) => {
             const at = new Date(i.created_at)
+            const unpriced = ordered(i.units).find((u) => u.price === null)
             return (
               <tr key={i.id} className="border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-mono text-xs text-slate-500`} title={i.id}>{i.id.slice(0, 8)}</td>
@@ -127,9 +128,12 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                 <td className={`${cell} text-right whitespace-nowrap`}><Stock item={i} /></td>
                 {/* One line per unit, largest first. */}
                 <td className={`${cell} text-right`}>
-                  <div className="flex flex-col items-end gap-1">{ordered(i.units).map((u) => u.price === null && onEdit
-                    ? <NeedsPrice key={u.id} unit={u.name} onClick={() => onEdit(i, u.id)} />
-                    : <Price key={u.id} price={u.price} unit={u.name} />)}</div>
+                  {/* Every unit's price, or only a Needs price tag while any is missing; admins click it to price the first one. */}
+                  <div className="flex flex-col items-end gap-1">
+                    {unpriced
+                      ? <NeedsPrice onClick={onEdit && (() => onEdit(i, unpriced.id))} />
+                      : ordered(i.units).map((u) => <Price key={u.id} price={u.price} unit={u.name} />)}
+                  </div>
                 </td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>
