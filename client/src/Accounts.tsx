@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, settings, type Account } from './api'
 import { FilterBar, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
+import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // Admins add, edit, deactivate and reactivate accounts. Accounts are never deleted: their names stay on the audit history.
 export default function Accounts({ me }: { me: string }) {
@@ -59,7 +59,7 @@ export default function Accounts({ me }: { me: string }) {
         ]}
       />
 
-      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">

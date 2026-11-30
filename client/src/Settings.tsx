@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { api, money, settings, type Settings as SettingsType } from './api'
-import { field, primaryButton } from './Modal'
+import { field, primaryButton, Toast } from './Modal'
 
 type Row = { name: keyof SettingsType; label: string; hint?: string; input: (props: { defaultValue: string }) => ReactNode }
 
@@ -113,7 +113,7 @@ export default function Settings() {
 
           <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-navy-100 bg-navy-50/60 px-6 py-4">
             {error && <p role="alert" className="mr-auto text-sm text-red-600">{error}</p>}
-            {done && <p role="status" className="mr-auto text-sm font-semibold text-blue-800">{done}</p>}
+            <Toast message={done} onClose={() => setDone('')} />
             <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save changes'}</button>
           </div>
         </form>

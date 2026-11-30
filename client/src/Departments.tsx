@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department } from './api'
 import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
-import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton } from './Modal'
+import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
 
@@ -88,7 +88,7 @@ export default function Departments({ adding }: { adding: boolean }) {
         ]}
       />
 
-      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">

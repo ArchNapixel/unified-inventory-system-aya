@@ -37,6 +37,27 @@ export default function Modal({ open, onClose, title, description, children }: P
   )
 }
 
+// Success message in the top-right corner that hides itself after 4 seconds; a new message restarts the timer.
+export function Toast({ message, onClose }: { message: string; onClose: () => void }) {
+  useEffect(() => {
+    if (!message) return
+    const t = setTimeout(onClose, 4000)
+    return () => clearTimeout(t)
+  }, [message]) // eslint-disable-line react-hooks/exhaustive-deps -- pages pass a new onClose each render
+
+  return (
+    <div role="status" className="pointer-events-none fixed top-4 right-4 z-50 max-w-sm">
+      {message && (
+        <div className="pointer-events-auto flex items-start gap-3 rounded-sm border border-navy-100 bg-white py-3 pr-2 pl-4 text-sm font-semibold text-navy-900 shadow-lg motion-safe:animate-toast-in">
+          <span aria-hidden className="text-blue-700">✓</span>
+          <p className="flex-1">{message}</p>
+          <button onClick={onClose} aria-label="Close message" className="-my-1 rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">×</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Delete confirmation. Cancel comes first so the dialog focuses it, and Enter doesn't delete by accident.
 export function ConfirmDelete({ name, noun, onConfirm, onClose }: { name: string | undefined; noun: string; onConfirm: () => void; onClose: () => void }) {
   return (

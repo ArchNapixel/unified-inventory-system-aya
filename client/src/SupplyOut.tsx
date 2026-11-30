@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department, type Item, type Movement } from './api'
 import { ActionLink } from './ItemTable'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, secondaryButton } from './Modal'
+import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
 
@@ -55,7 +55,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
         ]}
       />
 
-      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">

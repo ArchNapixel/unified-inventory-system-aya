@@ -17,7 +17,7 @@ const starter: Record<string, string> = {
   pork: 'kg', chicken: 'kg', beef: 'kg', fish: 'kg', meat: 'kg', onion: 'kg', garlic: 'kg', tomato: 'kg', potato: 'kg',
   vegetable: 'kg', 'soy sauce': 'bottle', vinegar: 'bottle', sauce: 'bottle', ketchup: 'bottle', lpg: 'tank', gas: 'tank',
   // Hardware
-  cement: 'bag', nail: 'kg', paint: 'gal', 'electrical wire': 'm', wire: 'm', plywood: 'sheet', screw: 'box', bolt: 'pcs',
+  cement: 'bag', 'engine oil': 'bottle', 'motor oil': 'bottle', nail: 'kg', paint: 'gal', 'electrical wire': 'm', wire: 'm', plywood: 'sheet', screw: 'box', bolt: 'pcs',
   sand: 'cu.m', gravel: 'cu.m', pipe: 'pcs', hose: 'm', 'oil filter': 'pcs', 'light bulb': 'pcs', bulb: 'pcs',
   // Pharmacy
   tablet: 'pcs', capsule: 'pcs', syrup: 'bottle', vitamin: 'bottle', alcohol: 'bottle', glove: 'box', 'face mask': 'box',

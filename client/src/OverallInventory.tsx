@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
 import ItemTable, { AddItemButton, UnitList } from './ItemTable'
-import Modal, { ConfirmDelete, field, primaryButton, secondaryButton } from './Modal'
+import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 // All items plus every stock movement. Admins can add, edit and delete items; encoders only view.
@@ -80,7 +80,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         )}
       </div>
 
-      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {tab === 'items' ? (<>

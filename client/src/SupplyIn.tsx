@@ -3,7 +3,7 @@ import { api, currencySymbol, post, settings, type Item, type Movement } from '.
 import { AddItemButton, UnitList } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, secondaryButton } from './Modal'
+import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 
 // The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
 const close = () => { if (location.hash === '#/supply-in/new') location.hash = '#/supply-in' }
@@ -59,7 +59,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
         ]}
       />
 
-      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">

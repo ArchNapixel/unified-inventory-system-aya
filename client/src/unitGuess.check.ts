@@ -11,6 +11,7 @@ const cases: [name: string, items: { name: string; unit: string }[], want: strin
   ['Pencil', [], 'pcs'],
   ['Cooking oil 1L', [], 'L'],
   ['Oil filter', [], 'pcs'],
+  ['engine oil 750ml', [], 'bottle'],
   ['Eggs (large)', [], 'tray'],
   ['Xyz gadget', [], null],
   ['Xyz gadget blue', [{ name: 'Abc gadget', unit: 'set' }], 'set'], // weak match when nothing else fits
