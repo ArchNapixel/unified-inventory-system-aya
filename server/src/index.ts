@@ -184,9 +184,24 @@ app.patch('/api/items/:id', async (req, res) => {
   const { data: units, error } = await db.from('item_units').select('id, name, contains_unit_id').eq('item_id', req.params.id)
   if (error) return send(res, { data: null, error })
   const byId = new Map(units.map((u) => [u.id, u]))
+
+  // `new_unit` ({ name, price }) adds a unit, usually the smaller one a pack holds; a unit change can point its
+  // contents at it with contains_unit_id 'new' in the same save. Decimals follow Settings, as on Supply In.
+  let newUnit: { name: string; price: number | null; decimals: boolean } | null = null
+  if (body.new_unit) {
+    const name = text(body.new_unit.name)
+    if (name) {
+      if (units.some((u) => u.name.toLowerCase() === name.toLowerCase())) return res.status(400).json({ error: 'This item already has a unit with that name.' })
+      const p = priceField(body.new_unit.price)
+      if (p.error) return res.status(400).json({ error: `${name}: ${p.error}` })
+      const decimals = (await getSettings()).decimal_units.some((u) => u.toLowerCase() === name.toLowerCase())
+      newUnit = { name, price: p.price ?? null, decimals }
+      byId.set('new', { id: 'new', name, contains_unit_id: null })
+    }
+  }
   const changes: [string, Record<string, unknown>][] = []
   for (const change of (Array.isArray(body.units) ? body.units : []) as UnitChange[]) {
-    const unit = byId.get(change.id)
+    const unit = change.id === 'new' ? undefined : byId.get(change.id)
     if (!unit) return res.status(400).json({ error: 'That unit no longer exists. Refresh the page and try again.' })
     const update: Record<string, unknown> = {}
     if ('price' in change) {
@@ -217,6 +232,11 @@ app.patch('/api/items/:id', async (req, res) => {
   if (Object.keys(fields).length) {
     const result = await db.from('items').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select('id').single()
     if (result.error) return send(res, result)
+  }
+  if (newUnit) {
+    const added = await db.from('item_units').insert({ item_id: req.params.id, ...newUnit }).setHeader(...actor(res)).select('id').single()
+    if (added.error) return send(res, added)
+    for (const [, update] of changes) if (update.contains_unit_id === 'new') update.contains_unit_id = added.data.id
   }
   // ponytail: one request per changed unit, not one transaction; validation above catches what a person can get wrong.
   for (const [id, update] of changes) {
@@ -356,27 +376,21 @@ app.post('/api/supply-out', async (req, res) => {
 })
 
 // A department opens packs of one unit into the smaller unit they hold (−1 box, +50 pc): admins for any department,
-// its own staff for theirs. The first opening of a unit also says what it holds (`inner_unit`, `contains`); later
-// ones use the saved contents. `actual` is the count found in a short box, with a `note`. open_pack checks the rest.
+// its own staff for theirs. What a pack holds and the smaller unit's price are set by the admin in Edit item; until
+// then open_pack refuses. `actual` is the count found in a short box, with a `note`. open_pack checks the rest.
 // Registered before the admin-only guard on /api/departments below.
 app.post('/api/departments/:id/open', async (req, res) => {
   const { role, department } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
     return res.status(403).json({ error: 'Only admins and the department’s own staff can open packs.' })
-  const { unit_id, count, inner_unit, contains, actual, note } = req.body ?? {}
+  const { unit_id, count, actual, note } = req.body ?? {}
   if (!text(unit_id)) return res.status(400).json({ error: 'Choose what to open.' })
   const n = Number(count)
   if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter how many to open.' })
-  const optional = (v: unknown) => (v === '' || v === null || v === undefined ? null : Number(v))
-  const holds = optional(contains)
-  if (holds !== null && !(Number.isFinite(holds) && holds > 0)) return res.status(400).json({ error: 'Enter how many 1 holds, above 0.' })
-  const found = optional(actual)
+  const found = actual === '' || actual === null || actual === undefined ? null : Number(actual)
   if (found !== null && !(Number.isFinite(found) && found >= 0)) return res.status(400).json({ error: 'Enter the count found, 0 or more.' })
-  const inner = text(inner_unit)
-  const decimals = !!inner && (await getSettings()).decimal_units.some((u) => u.toLowerCase() === inner.toLowerCase())
   const { data, error } = await db.rpc('open_pack', {
-    p_department_id: req.params.id, p_unit_id: unit_id, p_count: n, p_inner_unit: inner, p_contains: holds,
-    p_inner_decimals: decimals, p_actual: found, p_note: text(note), p_user: res.locals.userId,
+    p_department_id: req.params.id, p_unit_id: unit_id, p_count: n, p_actual: found, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { id: data }, error })
 })
@@ -419,11 +433,12 @@ app.get('/api/departments', async (_req, res) => {
 })
 
 // One department's mini inventory: its stock per item and unit (from stock_balances), with the price that applies
-// there (its department price, else the unit's normal price), what the unit holds (for opening), the item's units,
-// how many releases brought it (reversed ones left out) and when the last one arrived.
+// there (its department price, else the unit's normal price), what the unit opens into (`opens_into`: the smaller
+// unit and its price here; null until the admin sets the contents), how many releases brought it (reversed ones
+// left out) and when the last one arrived.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, item:items(id, name, product_code, units:item_units(id, name, decimals)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, item:items(id, name, product_code, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const prices = await db.from('department_prices').select('unit_id, price').eq('department_id', req.params.id)
@@ -445,14 +460,19 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     })
   }
   type Row = {
-    item_id: string; unit_id: string; quantity: number; item: object | null
+    item_id: string; unit_id: string; quantity: number
+    item: { units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
+  // The price that applies here: this department's own, else the unit's normal price.
+  const priceHere = (unitId: string, normal: number | null) => departmentPrice.get(unitId) ?? (normal === null ? null : Number(normal))
   res.json((stock.data as unknown as Row[]).map(({ unit, ...r }) => {
     const normal = unit.price === null ? null : Number(unit.price)
     const own = departmentPrice.get(r.unit_id) ?? null
+    const inner = r.item?.units.find((u) => u.id === unit.contains_unit_id)
     return {
       ...r,
+      opens_into: inner ? { name: inner.name, price: priceHere(inner.id, inner.price) } : null,
       quantity: Number(r.quantity),
       ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
       unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: own ?? normal, normal_price: normal, department_price: own },

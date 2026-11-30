@@ -13,14 +13,15 @@ type StockRow = {
   quantity: number
   deliveries: number
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
-  item: { id: string; name: string; product_code: string | null; units: { id: string; name: string; decimals: boolean }[] } | null
+  item: { id: string; name: string; product_code: string | null } | null
+  // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
+  opens_into: { name: string; price: number | null } | null
   unit: {
     name: string
     price: number | null // what applies here: the department price, else the normal price
     normal_price: number | null
     department_price: number | null
-    contains: number | null // "1 box = 50 pc"; null = not known until the first opening
-    contains_unit_id: string | null
+    contains: number | null // "1 box = 50 pc", set by the admin at central; null = can't be opened yet
     decimals: boolean
   }
 }
@@ -49,6 +50,9 @@ const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
 // "−1 box · +50 pc"; a sale adds its amount: "−3 pc · ₱30.00"
 const changes = (e: HistoryEntry) => e.lines.map((l) =>
   `${l.quantity < 0 ? '−' : '+'}${qty(Math.abs(l.quantity))} ${l.unit?.name ?? ''}${l.price === null ? '' : ` · ${money(Math.abs(l.quantity) * l.price)}`}`).join(' · ')
+
+// A pack opens only once the admin has set what it holds and priced the smaller unit (open_pack checks it too).
+const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins set department prices and reverse entries.
@@ -197,7 +201,12 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                       className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
                     >Sell</button>
                     <button onClick={() => setSelling({ row: r, kind: 'use' })} className={`${rowButton} text-blue-700`}>Use</button>
-                    <button onClick={() => setOpening(r)} className={`${rowButton} text-blue-700`}>Open</button>
+                    <button
+                      onClick={() => setOpening(r)}
+                      disabled={!canOpen(r)}
+                      title={canOpen(r) ? undefined : !r.opens_into ? `The owner hasn’t set what 1 ${r.unit.name} holds yet` : `The owner hasn’t priced a ${r.opens_into.name} yet`}
+                      className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
+                    >Open</button>
                     {isAdmin && <button onClick={() => setPricing(r)} className={`${rowButton} text-blue-700`}>Set price</button>}
                   </div>
                 </td>
@@ -292,27 +301,20 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 
 type FormProps = { departmentId: string; departmentName: string; row: StockRow; onDone: (message: string) => void; onCancel: () => void }
 
-// Opening packs. The first time a unit is opened it asks what 1 holds; afterwards it uses the saved contents and asks
-// only how many to open, with the count actually found for a short box (a note is then required).
+// Opening packs, using what the admin set ("1 box = 50 pc"): how many to open, and the count actually found for a
+// short box (a note is then required).
 function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
   const { unit, item } = row
-  const known = unit.contains_unit_id !== null
-  const savedInner = item?.units.find((u) => u.id === unit.contains_unit_id)?.name
   const [count, setCount] = useState('1')
-  const [contains, setContains] = useState('')
-  const [inner, setInner] = useState('pc')
   const [actual, setActual] = useState<string | null>(null) // null until typed: then the expected count shows
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const holds = known ? unit.contains ?? 0 : Number(contains) || 0
-  const innerName = known ? savedInner ?? '' : inner.trim()
+  const holds = unit.contains ?? 0
+  const innerName = row.opens_into?.name ?? ''
   const expected = (Number(count) || 0) * holds
   const found = actual === null ? expected : Number(actual) || 0
   const differs = actual !== null && found !== expected
-  // Decimals for the pieces: the existing unit's setting, or Settings' list for a new unit.
-  const innerUnit = item?.units.find((u) => u.name.toLowerCase() === innerName.toLowerCase())
-  const innerDecimals = innerUnit ? innerUnit.decimals : settings.decimal_units.some((u) => u.toLowerCase() === innerName.toLowerCase())
 
   async function open(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -330,34 +332,15 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
 
   return (
     <form onSubmit={open}>
-      {known ? (
-        <p className="mb-4 text-sm">1 {unit.name} = <span className="font-bold tabular-nums">{qty(holds)}</span> {innerName}</p>
-      ) : (
-        <div className="mb-4">
-          <p className="mb-2 text-sm text-slate-600">First time opening this {unit.name}. What does 1 {unit.name} hold?</p>
-          <div className="grid grid-cols-2 gap-4">
-            <label className="block text-sm font-semibold">
-              How many
-              <input name="contains" type="number" required min={0.001} step="any" inputMode="decimal" value={contains} onChange={(e) => setContains(e.target.value)} autoFocus className={field} />
-            </label>
-            <label className="block text-sm font-semibold">
-              Of what unit
-              <input name="inner_unit" required list="inner-units" autoComplete="off" value={inner} onChange={(e) => setInner(e.target.value)} className={field} />
-              <datalist id="inner-units">
-                {[...new Set([...(item?.units.filter((u) => u.id !== row.unit_id).map((u) => u.name) ?? []), ...settings.units])].map((u) => <option key={u} value={u} />)}
-              </datalist>
-            </label>
-          </div>
-        </div>
-      )}
+      <p className="mb-4 text-sm">1 {unit.name} = <span className="font-bold tabular-nums">{qty(holds)}</span> {innerName}</p>
       <div className="mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
           {unit.name} to open
-          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus={known} className={field} />
+          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus className={field} />
         </label>
         <label className="block text-sm font-semibold">
-          {innerName || 'Pieces'} actually inside
-          <input type="number" min={0} step={innerDecimals ? 'any' : 1} value={actual ?? (holds ? String(expected) : '')} onChange={(e) => setActual(e.target.value)} className={field} />
+          {innerName} actually inside
+          <input type="number" min={0} step="any" value={actual ?? String(expected)} onChange={(e) => setActual(e.target.value)} className={field} />
         </label>
       </div>
       <label className="mb-4 block text-sm font-semibold">

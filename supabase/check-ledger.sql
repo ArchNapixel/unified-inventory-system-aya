@@ -109,51 +109,49 @@ begin
     box_at numeric;
     pc_at numeric;
   begin
-    -- The first opening must say what a box holds.
+    -- A box can't be opened until the admin has said what it holds.
     begin
-      perform open_pack(dept, box, 1, null, null, null, null, null, null);
+      perform open_pack(dept, box, 1, null, null, null);
       raise exception 'opening without contents should fail';
     exception when raise_exception then
-      if sqlerrm not like 'Enter what 1 box holds%' then raise; end if;
+      if sqlerrm not like 'Ask the owner to set what 1 box holds%' then raise; end if;
     end;
 
-    -- First opening: saves "1 box = 50 pc" and adds the pc unit.
-    perform open_pack(dept, box, 1, 'pc', 50, false, null, null, null);
-    select id into pc from item_units where item_id = pen and name = 'pc';
-    assert pc is not null, 'the first opening adds a pc unit';
-    assert (select contains = 50 and contains_unit_id = pc from item_units where id = box), 'the first opening saves 1 box = 50 pc';
+    -- The admin adds the pc unit and sets 1 box = 50 pc, but no pc price yet: still refused.
+    insert into item_units (item_id, name) values (pen, 'pc') returning id into pc;
+    update item_units set contains = 50, contains_unit_id = pc where id = box;
+    begin
+      perform open_pack(dept, box, 1, null, null, null);
+      raise exception 'opening into an unpriced pc should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Ask the owner to set the price of a pc%' then raise; end if;
+    end;
 
-    -- Later openings use the saved contents, whatever else is passed.
-    perform open_pack(dept, box, 2, 'ignored', 999, false, null, null, null);
+    -- With the pc priced, opening 1 box and then 2 more gives 3 × 50 pc.
+    update item_units set price = 10 where id = pc;
+    perform open_pack(dept, box, 1, null, null, null);
+    perform open_pack(dept, box, 2, null, null, null);
     select quantity into box_at from stock_balances where unit_id = box and department_id = dept;
     select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
     assert box_at = 12 and pc_at = 150, 'opening 3 box in total leaves 12 box and 150 pc';
 
     -- A short box needs a note, and records the count actually found.
     begin
-      perform open_pack(dept, box, 1, null, null, null, 48, '  ', null);
+      perform open_pack(dept, box, 1, 48, '  ', null);
       raise exception 'a short box without a note should fail';
     exception when raise_exception then
       if sqlerrm not like 'Add a note%' then raise; end if;
     end;
-    short := open_pack(dept, box, 1, null, null, null, 48, 'two pens missing', null);
+    short := open_pack(dept, box, 1, 48, 'two pens missing', null);
     select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
     assert pc_at = 198, 'a short box adds the 48 found, not 50';
 
     -- Not enough boxes at the department.
     begin
-      perform open_pack(dept, box, 12, null, null, null, null, null, null);
+      perform open_pack(dept, box, 12, null, null, null);
       raise exception 'opening more boxes than the department has should fail';
     exception when raise_exception then
       if sqlerrm not like 'Not enough stock%' then raise; end if;
-    end;
-
-    -- A pc can't hold a box, since a box already holds pcs.
-    begin
-      perform open_pack(dept, pc, 1, 'box', 2, false, null, null, null);
-      raise exception 'a loop (pc holds box) should fail';
-    exception when raise_exception then
-      if sqlerrm not like 'box already holds pc%' then raise; end if;
     end;
 
     -- Reversing an opening puts the box back and takes the pieces away.

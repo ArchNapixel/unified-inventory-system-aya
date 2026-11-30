@@ -88,7 +88,7 @@ alter table profiles
 
 -- The units an item comes in, each with its own price: "box" and "pc" of the same pen.
 -- The central encoder only adds the bulk unit stock arrives in; how many of a smaller unit one holds
--- ("1 box = 50 pc") is set later by an admin or, once stock reaches it, the department (contains / contains_unit_id).
+-- ("1 box = 50 pc") is set by an admin at central (contains / contains_unit_id), before a department can open one.
 create table item_units (
   id uuid primary key default gen_random_uuid(),
   item_id uuid not null references items(id) on delete cascade,
@@ -283,20 +283,15 @@ begin
 end $$;
 
 -- A department opens p_count packs of one unit (boxes) into the smaller unit they hold (pc): −p_count box,
--- +the pieces. The first time a unit is opened its contents aren't known yet, so p_inner_unit and p_contains say
--- them ("1 box = 50 pc"); a smaller unit the item doesn't have yet is added (p_inner_decimals, no price).
--- Afterwards the saved contents are used and those two arguments are ignored. p_actual is the count actually found
--- (a short or damaged box) and needs a p_note when it differs. Returns the entry id.
-create function open_pack(
-  p_department_id uuid, p_unit_id uuid, p_count numeric, p_inner_unit text, p_contains numeric,
-  p_inner_decimals boolean, p_actual numeric, p_note text, p_user uuid
-) returns uuid language plpgsql as $$
+-- +the pieces. What a pack holds ("1 box = 50 pc") and the smaller unit's price are set by the admin at central
+-- (Edit item) beforehand; until both are set, opening is refused, so pieces never reach a shelf unpriced.
+-- p_actual is the count actually found (a short or damaged box) and needs a p_note when it differs. Returns the entry id.
+create function open_pack(p_department_id uuid, p_unit_id uuid, p_count numeric, p_actual numeric, p_note text, p_user uuid)
+returns uuid language plpgsql as $$
 declare
   unit item_units;
-  v_inner uuid;
-  v_contains numeric;
+  inner_unit item_units;
   v_actual numeric;
-  v_at uuid;
   v_entry uuid;
 begin
   if p_count is null or p_count <= 0 then raise exception 'Enter how many to open.'; end if;
@@ -305,36 +300,18 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
-
   if unit.contains_unit_id is null then
-    if coalesce(trim(p_inner_unit), '') = '' or p_contains is null or p_contains <= 0 then
-      raise exception 'Enter what 1 % holds: how many, and the unit (such as pc).', unit.name;
-    end if;
-    select id into v_inner from item_units where item_id = unit.item_id and lower(name) = lower(trim(p_inner_unit));
-    if v_inner = unit.id then raise exception '1 % can''t hold %. Choose a smaller unit.', unit.name, unit.name; end if;
-    if v_inner is null then
-      insert into item_units (item_id, name, decimals) values (unit.item_id, trim(p_inner_unit), coalesce(p_inner_decimals, false))
-        returning id into v_inner;
-    else
-      -- Following "contains" from the smaller unit must never lead back here (box → pc → box).
-      v_at := v_inner;
-      for step in 1..50 loop
-        exit when v_at is null;
-        if v_at = unit.id then raise exception '% already holds %, so 1 % can''t hold it.', trim(p_inner_unit), unit.name, unit.name; end if;
-        select contains_unit_id into v_at from item_units where id = v_at;
-      end loop;
-    end if;
-    update item_units set contains = p_contains, contains_unit_id = v_inner where id = unit.id;
-    v_contains := p_contains;
-  else
-    v_inner := unit.contains_unit_id;
-    v_contains := unit.contains;
+    raise exception 'Ask the owner to set what 1 % holds and its price before opening it.', unit.name;
+  end if;
+  select * into inner_unit from item_units where id = unit.contains_unit_id;
+  if coalesce((select price from department_prices where department_id = p_department_id and unit_id = inner_unit.id), inner_unit.price) is null then
+    raise exception 'Ask the owner to set the price of a % before opening this %.', inner_unit.name, unit.name;
   end if;
 
-  v_actual := coalesce(p_actual, p_count * v_contains);
+  v_actual := coalesce(p_actual, p_count * unit.contains);
   if v_actual < 0 then raise exception 'The count found can''t be below 0.'; end if;
-  if v_actual <> p_count * v_contains and coalesce(trim(p_note), '') = '' then
-    raise exception 'Add a note saying why the count differs from the expected %.', fmt_qty(p_count * v_contains);
+  if v_actual <> p_count * unit.contains and coalesce(trim(p_note), '') = '' then
+    raise exception 'Add a note saying why the count differs from the expected %.', fmt_qty(p_count * unit.contains);
   end if;
 
   insert into stock_entries (kind, department_id, note, created_by)
@@ -343,7 +320,7 @@ begin
     values (v_entry, unit.item_id, unit.id, p_department_id, -p_count);
   if v_actual > 0 then
     insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-      values (v_entry, unit.item_id, v_inner, p_department_id, v_actual);
+      values (v_entry, unit.item_id, inner_unit.id, p_department_id, v_actual);
   end if;
   return v_entry;
 end $$;

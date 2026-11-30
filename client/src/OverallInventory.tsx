@@ -183,8 +183,10 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
 function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item: Item) => void; onCancel: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [newName, setNewName] = useState('') // Add unit row: once named, the Contains lists offer it
   const units = ordered(item.units)
   const input = field.replace('mt-1.5 ', '')
+  const adding = newName.trim()
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -201,6 +203,7 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
         contains_unit_id: form.get(`inner-${u.id}`),
         decimals: form.get(`decimals-${u.id}`) === 'on',
       })),
+      new_unit: adding ? { name: adding, price: form.get('price-new') } : null,
     }
     try {
       onSaved(await api<Item>(`/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(body) }))
@@ -246,13 +249,14 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
                     <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" className={`${input} w-32`} />
                   </td>
                   <td className="px-3 py-2">
-                    {others.length ? (
+                    {others.length || adding ? (
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <span>1 {u.name} =</span>
                         <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} step="any" inputMode="decimal" defaultValue={u.contains ?? ''} className={`${input} w-24`} />
                         <select name={`inner-${u.id}`} aria-label={`Unit inside 1 ${u.name}`} defaultValue={u.contains_unit_id ?? ''} className={`${input} w-28`}>
                           <option value="">not set</option>
                           {others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                          {adding && <option value="new">{adding} (new)</option>}
                         </select>
                       </div>
                     ) : <span className="text-slate-400">—</span>}
@@ -263,11 +267,22 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
                 </tr>
               )
             })}
+            <tr className="border-t border-navy-100 bg-navy-50/40">
+              <td className="px-3 py-2">
+                <input aria-label="New unit name" list="new-unit-names" autoComplete="off" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
+                <datalist id="new-unit-names">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
+              </td>
+              <td className="px-3 py-2 text-right text-slate-400">—</td>
+              <td className="px-3 py-2">
+                <input name="price-new" aria-label="Price per new unit" type="number" min={0} step="0.01" inputMode="decimal" disabled={!adding} placeholder="Needs price" className={`${input} w-32`} />
+              </td>
+              <td className="px-3 py-2 text-slate-500" colSpan={2}>{adding ? `Then set what a bigger unit holds: 1 box = 50 ${adding}.` : ''}</td>
+            </tr>
           </tbody>
         </table>
       </div>
       <p className="mb-6 text-sm text-slate-500">
-        A unit is added when stock first arrives in it, or when a department first opens a bigger one. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released.
+        To let departments open a pack, add the smaller unit, price it, and set what 1 pack holds. Until both are set, departments can’t open it. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released or sold.
       </p>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
