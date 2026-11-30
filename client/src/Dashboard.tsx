@@ -21,10 +21,10 @@ export default function Dashboard() {
 
   return (
     <section>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
-        <h1 className="font-display text-4xl font-bold">Master Dashboard</h1>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold">Master Dashboard</h1>
         <div className="flex flex-wrap gap-3">
-          <a href="#/departments/new" className={`mt-2 inline-flex items-center gap-2 bg-white ${secondaryButton}`}>
+          <a href="#/departments/new" className={`inline-flex items-center gap-2 bg-white ${secondaryButton}`}>
             <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
             Add department
           </a>
@@ -32,7 +32,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {unpriced > 0 && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
@@ -50,7 +50,7 @@ export default function Dashboard() {
         ))}
       </dl>
 
-      <p className="mt-6 text-sm"><a href="#/inventory" className="font-semibold text-blue-700 hover:underline">See all items and stock movements</a></p>
+      <p className="mt-4 text-sm"><a href="#/inventory" className="font-semibold text-blue-700 hover:underline">See all items and stock movements</a></p>
     </section>
   )
 }

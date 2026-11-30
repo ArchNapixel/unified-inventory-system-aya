@@ -74,6 +74,7 @@ export type Settings = {
   default_unit: string
   recent_deliveries: number
   history_limit: number
+  page_size: number
   min_password_length: number
   currency: string
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
 import { AddItemButton, UnitList } from './ItemTable'
-import { distinct, FilterBar, inDateRange, matches, NoMatches, Showing, useFilters } from './Filters'
+import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
 // The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
@@ -36,15 +36,14 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
     && (!f.place || x.supplier === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
-  const cell = 'px-4 py-3.5 align-top'
-  const count = movements?.length ?? 0
+  const page = usePage(shown, f)
+  const cell = 'px-3 py-2'
 
   return (
     <section>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-4xl font-bold">Supply In</h1>
-          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString('en-US')} deliver${count === 1 ? 'y' : 'ies'} received, newest first` : 'Loading…'}</p>
+          <h1 className="font-display text-2xl font-bold">Supply In</h1>
         </div>
         <AddItemButton />
       </div>
@@ -59,8 +58,8 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
         ]}
       />
 
-      {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -72,7 +71,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
             </tr>
           </thead>
           <tbody>
-            {shown?.map((m) => {
+            {page.rows?.map((m) => {
               const at = new Date(m.created_at)
               return (
                 <tr key={m.id} className="border-t border-navy-100 even:bg-navy-50/60">
@@ -89,15 +88,15 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add item</a> when stock arrives.</>}</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add item</a> when stock arrives.</>}</td></tr>
             )}
             {!movements && !error && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
-      {movements && movements.length > 0 && <Showing shown={shown!.length} total={movements.length} noun={['delivery', 'deliveries']} />}
+      {movements && <Pager pager={page} total={movements.length} noun={['delivery', 'deliveries']} />}
 
       <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Pick an existing item to add to it, or type a new name to create one.">
         <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} />
@@ -184,7 +183,7 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
         <textarea name="note" rows={2} className={field} />
       </label>
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || !items} className={primaryButton}>{busy ? 'Saving…' : existing ? 'Add stock' : 'Add item'}</button>

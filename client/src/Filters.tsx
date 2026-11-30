@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { settings } from './api'
 
 // Shared search + filter row for every table (see CLAUDE.md): a search box, a Filters button that opens a panel,
 // and chips for the active filters. Each page describes its filters once as `fields`.
@@ -70,11 +71,12 @@ export function FilterBar<T extends Filters>({ filter, search, fields }: BarProp
   }, [open])
 
   return (
-    <div ref={wrapper} className="relative mb-6">
+    <div ref={wrapper} className="relative mb-3">
       <div className="flex items-end gap-3">
-        <label className="min-w-0 flex-1 text-sm font-semibold">
-          {search.label}
-          <input type="search" value={f[search.key]} onChange={set(search.key)} placeholder={search.placeholder} className={`${input} placeholder:text-slate-400`} />
+        {/* The label is for screen readers; the placeholder says what the box searches. */}
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">{search.label}</span>
+          <input type="search" value={f[search.key]} onChange={set(search.key)} placeholder={search.placeholder} className={`${input.replace('mt-1.5 ', '')} placeholder:text-slate-400`} />
         </label>
         <button
           ref={button}
@@ -124,13 +126,13 @@ export function FilterBar<T extends Filters>({ filter, search, fields }: BarProp
       )}
 
       {chips.length > 0 && (
-        <ul aria-label="Active filters" className="mt-3 flex flex-wrap items-center gap-2">
+        <ul aria-label="Active filters" className="mt-2 flex flex-wrap items-center gap-2">
           {chips.map((c) => (
             <li key={c.id}>
               <button
                 onClick={() => reset(c.keys)}
                 aria-label={`Remove filter ${c.text}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-navy-100 bg-white py-1 pr-2 pl-3 text-sm hover:border-slate-400 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
+                className="inline-flex items-center gap-1.5 rounded-full border border-navy-100 bg-white py-0.5 pr-2 pl-3 text-sm hover:border-slate-400 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
               >
                 {c.text}
                 <svg aria-hidden viewBox="0 0 24 24" className="size-3.5 fill-none stroke-current stroke-2 text-slate-500"><path d="M6 6l12 12M18 6 6 18" strokeLinecap="round" /></svg>
@@ -164,9 +166,73 @@ export const matches = (q: string, ...fields: (string | null | undefined)[]) => 
 // Sorted distinct non-empty values, for filter dropdowns.
 export const distinct = (values: (string | null | undefined)[]) => [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b))
 
-export const Showing = ({ shown, total, noun }: { shown: number; total: number; noun: [string, string] }) => (
-  <p className="mt-6 text-sm text-slate-500">Showing {shown.toLocaleString('en-US')} of {total.toLocaleString('en-US')} {total === 1 ? noun[0] : noun[1]}</p>
-)
+// Pages through `rows`, `settings.page_size` at a time. Back to page 1 whenever `resetOn` (the filters) changes.
+export function usePage<T>(rows: T[] | null | undefined, resetOn: unknown) {
+  const size = settings.page_size
+  const [page, setPage] = useState(1)
+  const key = JSON.stringify(resetOn)
+  const [lastKey, setLastKey] = useState(key)
+  if (key !== lastKey) {
+    setLastKey(key)
+    setPage(1)
+  }
+  const count = rows?.length ?? 0
+  const pages = Math.max(1, Math.ceil(count / size))
+  const current = Math.min(page, pages)
+  const start = (current - 1) * size
+  return { rows: rows?.slice(start, start + size), page: current, pages, setPage, start, end: Math.min(start + size, count), count }
+}
+
+// Page numbers to show: first, last, and the current page with its neighbours; null = a gap (…).
+function pageList(page: number, pages: number) {
+  const keep = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b)
+  return keep.flatMap((n, i) => (i > 0 && n - keep[i - 1] > 1 ? [null, n] : [n]))
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US')
+const pageButton = 'min-w-8 rounded-sm px-2 py-1 font-semibold hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:text-slate-400 disabled:hover:bg-transparent'
+
+// "Showing 11–20 of 57 items" and the page buttons. `total` is the unfiltered count.
+export function Pager({ pager, total, noun }: { pager: ReturnType<typeof usePage>; total: number; noun: [string, string] }) {
+  const { page, pages, setPage, start, end, count } = pager
+  if (!total) return null
+  return (
+    <nav aria-label="Pages" className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+      <p className="text-slate-500">
+        {count ? `Showing ${fmt(start + 1)}–${fmt(end)} of ${fmt(count)} ${count === 1 ? noun[0] : noun[1]}` : `No ${noun[1]} shown`}
+        {count < total && ` (filtered from ${fmt(total)})`}
+      </p>
+      {pages > 1 && (
+        <div className="flex items-center gap-1">
+          <button onClick={() => setPage(page - 1)} disabled={page === 1} className={pageButton}>‹ Prev</button>
+          {pageList(page, pages).map((n, i) => n === null
+            ? <span key={`gap${i}`} aria-hidden className="px-1 text-slate-400">…</span>
+            : <button key={n} onClick={() => setPage(n)} aria-current={n === page ? 'page' : undefined} aria-label={`Page ${n}`} className={`${pageButton} tabular-nums aria-[current=page]:bg-navy-900 aria-[current=page]:text-white`}>{fmt(n)}</button>)}
+          <button onClick={() => setPage(page + 1)} disabled={page === pages} className={pageButton}>Next ›</button>
+        </div>
+      )}
+    </nav>
+  )
+}
+
+// Underlined tabs for pages with more than one table.
+export function Tabs<K extends string>({ tabs, active, onChange }: { tabs: [K, string][]; active: K; onChange: (k: K) => void }) {
+  return (
+    <div role="tablist" className="flex gap-1 border-b border-navy-100">
+      {tabs.map(([k, label]) => (
+        <button
+          key={k}
+          role="tab"
+          aria-selected={k === active}
+          onClick={() => onChange(k)}
+          className="-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm font-semibold text-slate-600 hover:text-navy-900 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-selected:border-blue-700 aria-selected:text-navy-900"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export const NoMatches = ({ onClear }: { onClear: () => void }) => (
   <>No rows match these filters. <button onClick={onClear} className="font-semibold text-blue-700 hover:underline">Clear filters</button></>

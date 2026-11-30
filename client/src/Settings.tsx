@@ -11,11 +11,10 @@ const textInput = (name: string) => ({ defaultValue }: { defaultValue: string })
   <input id={name} name={name} required defaultValue={defaultValue} className={`${field} sm:mt-0`} />
 
 // Each category is its own form; saving sends only that category's settings.
-const categories: { id: string; title: string; description: string; rows: Row[] }[] = [
+const categories: { id: string; title: string; rows: Row[] }[] = [
   {
     id: 'inventory',
     title: 'Inventory',
-    description: 'How stock is counted and labelled.',
     rows: [
       { name: 'low_stock_level', label: 'Low stock level', hint: `Items at or below this count get a LOW tag. ${range(0, 1_000_000)}`, input: numberInput('low_stock_level', 0, 1_000_000) },
       { name: 'units', label: 'Unit suggestions', hint: 'Offered in the Add item and Edit item forms, separated by commas. Any other unit can still be typed.', input: textInput('units') },
@@ -25,14 +24,13 @@ const categories: { id: string; title: string; description: string; rows: Row[] 
   {
     id: 'pricing',
     title: 'Pricing',
-    description: 'How prices are shown.',
     rows: [{ name: 'currency', label: 'Currency', input: () => null }], // rendered by CurrencyRow for the live preview
   },
   {
     id: 'lists',
     title: 'Lists and history',
-    description: 'How much each page shows.',
     rows: [
+      { name: 'page_size', label: 'Rows per page', hint: `How many rows each table shows before the pager. ${range(5, 50)}`, input: numberInput('page_size', 5, 50) },
       { name: 'history_limit', label: 'Rows in history lists', hint: `The newest entries shown on Supply In, Supply Out, Overall Inventory and the Audit Log. ${range(50, 5_000)}`, input: numberInput('history_limit', 50, 5_000) },
       { name: 'recent_deliveries', label: 'Recent deliveries on department pages', hint: `How many of the latest deliveries each department page lists. ${range(1, 500)}`, input: numberInput('recent_deliveries', 1, 500) },
     ],
@@ -40,14 +38,13 @@ const categories: { id: string; title: string; description: string; rows: Row[] 
   {
     id: 'security',
     title: 'Security',
-    description: 'Sign-in rules.',
     rows: [
       { name: 'min_password_length', label: 'Minimum password length', hint: `Applies to new accounts and password changes. ${range(6, 72)}`, input: numberInput('min_password_length', 6, 72) },
     ],
   },
 ]
 
-const rowClass = 'grid gap-x-8 gap-y-2 border-t border-navy-100 px-6 py-5 sm:grid-cols-[1fr_16rem] sm:items-center'
+const rowClass = 'grid gap-x-8 gap-y-2 border-t border-navy-100 px-6 py-3 sm:grid-cols-[1fr_16rem] sm:items-center'
 const labelClass = 'text-sm font-semibold'
 const hintClass = 'mt-1 block text-sm font-normal text-slate-500'
 
@@ -83,8 +80,7 @@ export default function Settings() {
 
   return (
     <section>
-      <h1 className="font-display text-4xl font-bold">Settings</h1>
-      <p className="mt-1 mb-7 text-sm text-slate-500">Values the whole app uses. Changes are recorded in the audit log.</p>
+      <h1 className="mb-3 font-display text-2xl font-bold">Settings</h1>
 
       <div className="grid gap-6 md:grid-cols-[12rem_1fr] md:items-start">
         {/* Side menu on desktop; a scrolling row of categories on phones. */}
@@ -103,10 +99,7 @@ export default function Settings() {
 
         {/* Keyed by category so each form starts from the saved values. */}
         <form key={category.id} onSubmit={save} className="min-w-0 border border-navy-100 bg-white">
-          <div className="px-6 py-5">
-            <h2 className="font-display text-2xl font-bold">{category.title}</h2>
-            <p className="mt-1 text-sm text-slate-500">{category.description}</p>
-          </div>
+          <h2 className="px-6 py-3 font-display text-xl font-bold">{category.title}</h2>
 
           {category.rows.map((r) => r.name === 'currency' ? <CurrencyRow key={r.name} /> : (
             <div key={r.name} className={rowClass}>

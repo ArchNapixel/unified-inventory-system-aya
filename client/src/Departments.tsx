@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department } from './api'
-import { distinct, FilterBar, inDateRange, matches, Showing, useFilters } from './Filters'
+import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
@@ -62,17 +62,17 @@ export default function Departments({ adding }: { adding: boolean }) {
     && (!f.status || (f.status === 'active') === d.active)
     && (!f.user || d.added_by?.username === f.user)
     && inDateRange(d.created_at, f.from, f.to))
-  const cell = 'px-4 py-3.5'
+  const page = usePage(shown, f)
+  const cell = 'px-3 py-2'
   const action = 'font-semibold text-blue-700 hover:underline'
 
   return (
     <section>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-4xl font-bold">Departments</h1>
-          <p className="mt-1 text-sm text-slate-500">Where stock is released to. Deactivate a department to hide it from Supply Out.</p>
+          <h1 className="font-display text-2xl font-bold">Departments</h1>
         </div>
-        <button onClick={() => setEditing('new')} className={`mt-2 inline-flex items-center gap-2 ${primaryButton}`}>
+        <button onClick={() => setEditing('new')} className={`inline-flex items-center gap-2 ${primaryButton}`}>
           <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
           Add department
         </button>
@@ -88,8 +88,8 @@ export default function Departments({ adding }: { adding: boolean }) {
         ]}
       />
 
-      {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -105,7 +105,7 @@ export default function Departments({ adding }: { adding: boolean }) {
             </tr>
           </thead>
           <tbody>
-            {shown?.map((d) => (
+            {page.rows?.map((d) => (
               <tr key={d.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${d.active ? '' : 'text-slate-500'}`}>
                 <td className={`${cell} font-bold`}><a href={`#/departments/${d.id}`} className="hover:underline">{d.name}</a></td>
                 <td className={`${cell} font-mono text-[13px]`}>{d.code ?? '—'}</td>
@@ -128,7 +128,7 @@ export default function Departments({ adding }: { adding: boolean }) {
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
                   {departments?.length
                     ? <>No departments match these filters. <button onClick={clear} className={action}>Clear filters</button></>
                     : <>No departments yet. <button onClick={() => setEditing('new')} className={action}>Add your first department</button> so stock can be released to it.</>}
@@ -136,12 +136,12 @@ export default function Departments({ adding }: { adding: boolean }) {
               </tr>
             )}
             {!departments && !error && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
-      {departments && departments.length > 0 && <Showing shown={shown!.length} total={departments.length} noun={['department', 'departments']} />}
+      {departments && <Pager pager={page} total={departments.length} noun={['department', 'departments']} />}
 
       <Modal
         open={current !== null}
@@ -191,7 +191,7 @@ function DepartmentForm({ department, onSaved, onCancel }: FormProps) {
         </label>
       </div>
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : department ? 'Save changes' : 'Add department'}</button>

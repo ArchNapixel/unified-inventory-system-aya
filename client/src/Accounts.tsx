@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, settings, type Account } from './api'
-import { FilterBar, matches, NoMatches, Showing, useFilters } from './Filters'
+import { FilterBar, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 // Admins add, edit, deactivate and reactivate accounts. Accounts are never deleted: their names stay on the audit history.
@@ -35,16 +35,16 @@ export default function Accounts({ me }: { me: string }) {
   const { filters: f, clear } = filter
   const shown = accounts?.filter((a) =>
     matches(f.q, a.username) && (!f.role || a.role === f.role) && (!f.status || (f.status === 'active') === a.active))
-  const cell = 'px-4 py-3.5'
+  const page = usePage(shown, f)
+  const cell = 'px-3 py-2'
 
   return (
     <section>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-4xl font-bold">Accounts</h1>
-          <p className="mt-1 text-sm text-slate-500">Everyone who can sign in. Deactivate an account to shut off its access right away.</p>
+          <h1 className="font-display text-2xl font-bold">Accounts</h1>
         </div>
-        <button onClick={() => setEditing('new')} className={`mt-2 inline-flex items-center gap-2 ${primaryButton}`}>
+        <button onClick={() => setEditing('new')} className={`inline-flex items-center gap-2 ${primaryButton}`}>
           <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
           Add account
         </button>
@@ -59,8 +59,8 @@ export default function Accounts({ me }: { me: string }) {
         ]}
       />
 
-      {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -71,7 +71,7 @@ export default function Accounts({ me }: { me: string }) {
             </tr>
           </thead>
           <tbody>
-            {shown?.map((a) => {
+            {page.rows?.map((a) => {
               const isMe = a.username === me
               return (
                 <tr key={a.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${a.active ? '' : 'text-slate-500'}`}>
@@ -95,15 +95,15 @@ export default function Accounts({ me }: { me: string }) {
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-12 text-center text-slate-500"><NoMatches onClear={clear} /></td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={clear} /></td></tr>
             )}
             {!accounts && !error && (
-              <tr><td colSpan={4} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
-      {accounts && <Showing shown={shown!.length} total={accounts.length} noun={['account', 'accounts']} />}
+      {accounts && <Pager pager={page} total={accounts.length} noun={['account', 'accounts']} />}
 
       <Modal
         open={editing !== null}
@@ -163,7 +163,7 @@ function AccountForm({ account, isMe, onSaved, onCancel }: FormProps) {
         </select>
       </label>
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : account ? 'Save changes' : 'Add account'}</button>

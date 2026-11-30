@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, money, settings, type AuditEntry, type Department, type Item } from './api'
-import { dayStart, FilterBar, useFilters } from './Filters'
+import { dayStart, FilterBar, Pager, useFilters, usePage } from './Filters'
 
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
@@ -9,7 +9,7 @@ const tableFields: Record<string, Record<string, string>> = {
   departments: { name: 'Name', code: 'Code', active: 'Active' },
   settings: {
     low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', recent_deliveries: 'Recent deliveries',
-    history_limit: 'Rows in history lists', min_password_length: 'Minimum password length', currency: 'Currency',
+    history_limit: 'Rows in history lists', page_size: 'Rows per page', min_password_length: 'Minimum password length', currency: 'Currency',
   },
 }
 const actions = {
@@ -31,31 +31,20 @@ const show = (v: unknown) =>
 // Department names change; look them up from the current list so entries show today's name.
 type Names = Record<string, { name: string }>
 
-function Changes({ entry, departments }: { entry: AuditEntry; departments: Names }) {
+// One line of text describing what changed; the table cuts it off with "…" and shows it in full on hover.
+function changes(entry: AuditEntry, departments: Names) {
   const value = (k: string, v: unknown) =>
     k === 'price' && v !== null && v !== undefined ? money(Number(v)) : show(k === 'department_id' ? departments[String(v)]?.name ?? v : v)
   const { before, after } = entry
   const fields = tableFields[entry.table_name] ?? tableFields.items
   const keys = Object.keys(fields)
   if (entry.action === 'update') {
-    const changed = keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]))
-    return (
-      <ul className="space-y-0.5">
-        {changed.map((k) => (
-          <li key={k}>
-            <span className="text-slate-500">{fields[k]}:</span> {value(k, before?.[k])} <span aria-label="changed to">→</span> <span className="font-semibold">{value(k, after?.[k])}</span>
-          </li>
-        ))}
-      </ul>
-    )
+    return keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]))
+      .map((k) => `${fields[k]}: ${value(k, before?.[k])} → ${value(k, after?.[k])}`).join(' · ')
   }
   const row = after ?? before
-  return (
-    <span className="text-slate-600">
-      {/* Movements skip empty fields: releases have no supplier, stock-ins no department. */}
-      {keys.filter((k) => k !== 'name' && (entry.table_name !== 'stock_movements' || row?.[k] != null)).map((k) => `${fields[k]} ${value(k, row?.[k])}`).join(' · ')}
-    </span>
-  )
+  // Movements skip empty fields: releases have no supplier, stock-ins no department.
+  return keys.filter((k) => k !== 'name' && (entry.table_name !== 'stock_movements' || row?.[k] != null)).map((k) => `${fields[k]} ${value(k, row?.[k])}`).join(' · ')
 }
 
 export default function AuditLog() {
@@ -89,12 +78,12 @@ export default function AuditLog() {
     return () => clearTimeout(t)
   }, [filters])
 
-  const cell = 'px-4 py-3 align-top'
+  const page = usePage(entries, filters)
+  const cell = 'px-3 py-2'
 
   return (
     <section>
-      <h1 className="font-display text-4xl font-bold">Audit Log</h1>
-      <p className="mt-1 mb-7 text-sm text-slate-500">Every change to inventory: when, who, and what changed. Entries can’t be edited or deleted.</p>
+      <h1 className="mb-3 font-display text-2xl font-bold">Audit Log</h1>
 
       <FilterBar
         filter={filter}
@@ -107,7 +96,7 @@ export default function AuditLog() {
         ]}
       />
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -117,12 +106,13 @@ export default function AuditLog() {
             </tr>
           </thead>
           <tbody>
-            {entries?.map((e) => {
+            {page.rows?.map((e) => {
               const row = e.after ?? e.before
               // Item entries carry the item itself; movement entries point at it by item_id.
               const item = e.table_name === 'stock_movements' ? itemNames[String(row?.item_id)] : row
               const b = badge(e)
               const at = new Date(e.at)
+              const text = changes(e, departmentNames)
               return (
                 <tr key={e.id} className="border-t border-navy-100 even:bg-navy-50/60">
                   <td className={`${cell} whitespace-nowrap tabular-nums`}>{at.toLocaleDateString('en-CA')}</td>
@@ -131,30 +121,26 @@ export default function AuditLog() {
                   <td className={cell}>
                     <span className={`rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap ${b.className}`}>{b.label}</span>
                   </td>
-                  <td className={cell}>
-                    <div className="font-bold">{show(e.table_name === 'settings' ? 'Settings' : item?.name)}</div>
-                    <div className="font-mono text-xs text-slate-500" title={e.record_id}>{show(item?.product_code ?? (item as Record<string, unknown> | undefined)?.code ?? e.record_id.slice(0, 8))}</div>
+                  <td className={`${cell} whitespace-nowrap`}>
+                    <span className="font-bold">{show(e.table_name === 'settings' ? 'Settings' : item?.name)}</span>{' '}
+                    <span className="font-mono text-xs text-slate-500" title={e.record_id}>{show(item?.product_code ?? (item as Record<string, unknown> | undefined)?.code ?? e.record_id.slice(0, 8))}</span>
                   </td>
-                  <td className={cell}><Changes entry={e} departments={departmentNames} /></td>
+                  <td className={`${cell} max-w-md truncate text-slate-600`} title={text}>{text}</td>
                 </tr>
               )
             })}
             {entries?.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">{filtered ? 'No entries match these filters.' : 'No changes recorded yet.'}</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{filtered ? 'No entries match these filters.' : 'No changes recorded yet.'}</td></tr>
             )}
             {!entries && !error && (
-              <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
 
-      {entries && entries.length > 0 && (
-        <p className="mt-6 text-sm text-slate-500">
-          Showing {entries.length.toLocaleString('en-US')} entr{entries.length === 1 ? 'y' : 'ies'}, newest first
-          {entries.length === settings.history_limit && ` (only the newest ${settings.history_limit.toLocaleString('en-US')}; narrow the dates to see older ones)`}
-        </p>
-      )}
+      {entries && <Pager pager={page} total={entries.length} noun={['entry', 'entries']} />}
+      {entries?.length === settings.history_limit && <p className="text-sm text-slate-500">Only the newest {settings.history_limit.toLocaleString('en-US')} entries are loaded; narrow the dates to see older ones.</p>}
     </section>
   )
 }

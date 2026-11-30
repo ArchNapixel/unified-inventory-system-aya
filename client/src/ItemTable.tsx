@@ -4,7 +4,7 @@ import { rowButton } from './Modal'
 
 export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
   return (
-    <a href={href} className="mt-2 inline-flex items-center gap-2 rounded-sm bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+    <a href={href} className="inline-flex items-center gap-2 rounded-sm bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
       <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d={icon} strokeLinecap="round" /></svg>
       {children}
     </a>
@@ -33,7 +33,7 @@ type Props = {
 }
 
 export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
-  const cell = 'px-4 py-3.5'
+  const cell = 'px-3 py-2'
   const columns = 7 + (onEdit || onDelete ? 1 : 0)
 
   return (
@@ -82,10 +82,10 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
             )
           })}
           {items?.length === 0 && (
-            <tr><td colSpan={columns} className="px-4 py-12 text-center text-slate-500">{empty}</td></tr>
+            <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{empty}</td></tr>
           )}
           {!items && (
-            <tr><td colSpan={columns} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+            <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
           )}
         </tbody>
       </table>

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department, type Item, type Movement } from './api'
 import { ActionLink } from './ItemTable'
-import { distinct, FilterBar, inDateRange, matches, NoMatches, Showing, useFilters } from './Filters'
+import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
@@ -33,15 +33,14 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
     && (!f.place || x.department?.name === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
-  const cell = 'px-4 py-3.5 align-top'
-  const count = movements?.length ?? 0
+  const page = usePage(shown, f)
+  const cell = 'px-3 py-2'
 
   return (
     <section>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-4xl font-bold">Supply Out</h1>
-          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString('en-US')} release${count === 1 ? '' : 's'}, newest first` : 'Loading…'}</p>
+          <h1 className="font-display text-2xl font-bold">Supply Out</h1>
         </div>
         <ActionLink href="#/supply-out/new" icon="M5 12h14">Release stock</ActionLink>
       </div>
@@ -56,8 +55,8 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
         ]}
       />
 
-      {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {done && <p role="status" className="mb-2 text-sm font-semibold text-blue-800">{done}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -69,7 +68,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
             </tr>
           </thead>
           <tbody>
-            {shown?.map((m) => {
+            {page.rows?.map((m) => {
               const at = new Date(m.created_at)
               return (
                 <tr key={m.id} className="border-t border-navy-100 even:bg-navy-50/60">
@@ -86,15 +85,15 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No stock released yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> when items go out to a department.</>}</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No stock released yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> when items go out to a department.</>}</td></tr>
             )}
             {!movements && !error && (
-              <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
-      {movements && movements.length > 0 && <Showing shown={shown!.length} total={movements.length} noun={['release', 'releases']} />}
+      {movements && <Pager pager={page} total={movements.length} noun={['release', 'releases']} />}
 
       <Modal open={releasing} onClose={close} title="Release stock" description="Record stock going out. The item’s quantity goes down right away.">
         <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} />
@@ -172,7 +171,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
       </label>
 
       {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString('en-US')} {selected.unit} of {selected.name} in stock.</p>}
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || !items || !departments} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, plural, settings, type Department, type Movement } from './api'
 import { Price } from './ItemTable'
-import { FilterBar, inDateRange, matches, NoMatches, Showing, useFilters } from './Filters'
+import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 type StockRow = {
   item_id: string
@@ -31,9 +31,6 @@ export default function DepartmentInventory({ id }: { id: string }) {
     api<Movement[]>(`/supply-out?department=${id}`).then((m) => setDeliveries(m.slice(0, settings.recent_deliveries)), fail)
   }, [id])
 
-  if (department === null) {
-    return <p className="text-sm text-slate-500">That department doesn’t exist. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">See all departments</a></p>
-  }
 
   const low = settings.low_stock_level
   const shown = stock?.filter((r) =>
@@ -43,34 +40,45 @@ export default function DepartmentInventory({ id }: { id: string }) {
     && inDateRange(r.last_received_at, f.from, f.to))
   const totalUnits = stock?.reduce((sum, r) => sum + r.quantity, 0) ?? 0
   const lastDelivery = stock?.reduce<string | null>((max, r) => (!max || r.last_received_at > max ? r.last_received_at : max), null)
-  const cell = 'px-4 py-3.5'
+  const page = usePage(shown, f)
+  const deliveryPage = usePage(deliveries, null)
+  const [tab, setTab] = useState<'stock' | 'deliveries'>('stock')
+  const cell = 'px-3 py-2'
+
+  if (department === null) {
+    return <p className="text-sm text-slate-500">That department doesn’t exist. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">See all departments</a></p>
+  }
   const name = department?.name ?? '…'
 
   return (
     <section>
-      <div className="mb-7">
+      <div className="mb-3">
         <a href="#/departments" className="text-sm font-semibold text-blue-700 hover:underline">← Departments</a>
-        <h1 className="mt-2 font-display text-4xl font-bold">
+        <h1 className="mt-1 font-display text-2xl font-bold">
           {name}
           {department?.code && <span className="ml-3 align-middle font-mono text-base font-normal text-slate-500">{department.code}</span>}
           {department && !department.active && <span className="ml-3 rounded-sm border border-slate-400 bg-slate-50 px-2 py-0.5 align-middle font-sans text-xs font-bold text-slate-600">Inactive</span>}
         </h1>
-        <p className="mt-1 text-sm text-slate-500">Stock released to this department from the central inventory.</p>
       </div>
 
-      <dl className="mb-7 grid gap-3 sm:grid-cols-3">
+      <dl className="mb-3 grid gap-3 sm:grid-cols-3">
         {[
           ['Items', stock ? plural(stock.length) : '…'],
           ['Total units', stock ? totalUnits.toLocaleString('en-US') : '…'],
           ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
         ].map(([label, value]) => (
-          <div key={label} className="border border-navy-100 bg-white px-5 py-4">
+          <div key={label} className="border border-navy-100 bg-white px-4 py-2">
             <dt className="text-sm text-slate-500">{label}</dt>
-            <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{value}</dd>
+            <dd className="font-display text-2xl font-bold tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
 
+      <div className="mb-3">
+        <Tabs tabs={[['stock', 'Stock'], ['deliveries', 'Recent deliveries']]} active={tab} onChange={setTab} />
+      </div>
+
+      {tab === 'stock' && (<>
       <FilterBar
         filter={filter}
         search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name or code' }}
@@ -81,7 +89,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
         ]}
       />
 
-      {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="overflow-x-auto border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -96,7 +104,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
             </tr>
           </thead>
           <tbody>
-            {shown?.map((r) => (
+            {page.rows?.map((r) => (
               <tr key={r.item_id} className="border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-bold`}>{r.item?.name ?? '—'}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{r.item?.product_code ?? '—'}</td>
@@ -114,20 +122,21 @@ export default function DepartmentInventory({ id }: { id: string }) {
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
+                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                   {stock?.length
                     ? <NoMatches onClear={clear} />
                     : <>No stock released to {name} yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
-      {stock && stock.length > 0 && <Showing shown={shown!.length} total={stock.length} noun={['item', 'items']} />}
+      {stock && <Pager pager={page} total={stock.length} noun={['item', 'items']} />}
+      </>)}
 
-      <h2 className="mt-10 mb-4 font-display text-2xl font-bold">Recent deliveries</h2>
+      {tab === 'deliveries' && (<>
       {deliveries?.length === 0 ? (
         <p className="text-sm text-slate-500">None yet.</p>
       ) : (
@@ -136,20 +145,20 @@ export default function DepartmentInventory({ id }: { id: string }) {
             <thead className="border-b border-navy-100 bg-navy-50 text-slate-600">
               <tr>
                 {['Date & time', 'Item', 'Qty', 'Note', 'Recorded by'].map((h) => (
-                  <th key={h} className={`px-4 py-2.5 font-semibold ${h === 'Qty' ? 'text-right' : ''}`}>{h}</th>
+                  <th key={h} className={`px-3 py-2 font-semibold ${h === 'Qty' ? 'text-right' : ''}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {deliveries?.map((m) => {
+              {deliveryPage.rows?.map((m) => {
                 const at = new Date(m.created_at)
                 return (
                   <tr key={m.id} className="border-t border-navy-50">
-                    <td className="px-4 py-2.5 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td className="px-4 py-2.5 font-semibold">{m.item?.name ?? '—'}</td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
-                    <td className="px-4 py-2.5 text-slate-600">{m.note ?? '—'}</td>
-                    <td className="px-4 py-2.5">{m.recorded_by?.username ?? '—'}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                    <td className="px-3 py-2 font-semibold">{m.item?.name ?? '—'}</td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                    <td className="px-3 py-2 text-slate-600">{m.note ?? '—'}</td>
+                    <td className="px-3 py-2">{m.recorded_by?.username ?? '—'}</td>
                   </tr>
                 )
               })}
@@ -157,7 +166,9 @@ export default function DepartmentInventory({ id }: { id: string }) {
           </table>
         </div>
       )}
-      {deliveries?.length === settings.recent_deliveries && <p className="mt-3 text-sm text-slate-500">Showing the latest {settings.recent_deliveries.toLocaleString('en-US')}. <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></p>}
+      {deliveries && <Pager pager={deliveryPage} total={deliveries.length} noun={['delivery', 'deliveries']} />}
+      {deliveries?.length === settings.recent_deliveries && <p className="text-sm text-slate-500">The latest {settings.recent_deliveries.toLocaleString('en-US')} are shown. <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></p>}
+      </>)}
     </section>
   )
 }

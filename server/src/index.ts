@@ -32,10 +32,11 @@ type Settings = {
   default_unit: string
   recent_deliveries: number
   history_limit: number
+  page_size: number
   min_password_length: number
   currency: string
 }
-const settingsColumns = 'low_stock_level, units, default_unit, recent_deliveries, history_limit, min_password_length, currency'
+const settingsColumns = 'low_stock_level, units, default_unit, recent_deliveries, history_limit, page_size, min_password_length, currency'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -392,6 +393,7 @@ const settingRanges = {
   low_stock_level: ['Low stock level', 0, 1_000_000],
   recent_deliveries: ['Recent deliveries', 1, 500],
   history_limit: ['Rows in history lists', 50, 5_000],
+  page_size: ['Rows per page', 5, 50],
   min_password_length: ['Minimum password length', 6, 72],
 } as const
 

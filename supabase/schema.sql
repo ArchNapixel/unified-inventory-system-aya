@@ -140,6 +140,7 @@ create table settings (
   default_unit text not null default 'pcs' check (default_unit <> ''),
   recent_deliveries integer not null default 20 check (recent_deliveries between 1 and 500),
   history_limit integer not null default 500 check (history_limit between 50 and 5000),
+  page_size integer not null default 10 check (page_size between 5 and 50),
   min_password_length integer not null default 6 check (min_password_length between 6 and 72),
   currency text not null default 'PHP' check (currency ~ '^[A-Z]{3}$')
 );
