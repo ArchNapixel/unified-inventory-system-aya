@@ -11,9 +11,12 @@ export type Item = {
 export type Movement = {
   id: string
   item_id: string
+  direction: 'in' | 'out'
   quantity: number
-  department_id: string
+  department_id: string | null
   note: string | null
+  supplier: string | null
+  reference: string | null
   created_at: string
   item: { name: string; product_code: string | null } | null
   department: { name: string; code: string | null } | null

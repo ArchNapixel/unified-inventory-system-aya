@@ -5,7 +5,7 @@ const LIMIT = 500 // matches the server's cap
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity' },
-  stock_movements: { quantity: 'Quantity', department_id: 'Department', note: 'Note' },
+  stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier', reference: 'Reference', note: 'Note' },
   departments: { name: 'Name', code: 'Code', active: 'Active' },
 }
 const actions = {
@@ -47,7 +47,8 @@ function Changes({ entry, departments }: { entry: AuditEntry; departments: Names
   const row = after ?? before
   return (
     <span className="text-slate-600">
-      {keys.filter((k) => k !== 'name').map((k) => `${fields[k]} ${value(k, row?.[k])}`).join(' · ')}
+      {/* Movements skip empty fields: releases have no supplier, stock-ins no department. */}
+      {keys.filter((k) => k !== 'name' && (entry.table_name !== 'stock_movements' || row?.[k] != null)).map((k) => `${fields[k]} ${value(k, row?.[k])}`).join(' · ')}
     </span>
   )
 }

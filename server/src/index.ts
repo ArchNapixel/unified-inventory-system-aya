@@ -75,7 +75,7 @@ app.post('/api/reset-password', async (req, res) => {
   res.json(await session(token, user))
 })
 
-app.use(['/api/items', '/api/audit-log', '/api/supply-out', '/api/departments'], async (req, res, next) => {
+app.use(['/api/items', '/api/audit-log', '/api/supply-in', '/api/supply-out', '/api/departments'], async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
@@ -110,6 +110,22 @@ app.delete('/api/items/:id', async (req, res) => {
 })
 
 const movementColumns = '*, item:items(name, product_code), department:departments(name, code), recorded_by:profiles(username)'
+const text = (v: unknown) => (typeof v === 'string' && v.trim()) || null
+
+// ponytail: newest 500 only; add paging when history outgrows that.
+app.get('/api/supply-in', async (_req, res) => {
+  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(500))
+})
+
+// Restock an existing item; the stock_movements trigger adds the quantity.
+app.post('/api/supply-in', async (req, res) => {
+  const { item_id, quantity, supplier, reference, note } = req.body ?? {}
+  const qty = Number(quantity)
+  if (typeof item_id !== 'string' || !item_id) return res.status(400).json({ error: 'Choose an item.' })
+  if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
+  const row = { item_id, direction: 'in', quantity: qty, supplier: text(supplier), reference: text(reference), note: text(note), created_by: res.locals.userId }
+  send(res, await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single())
+})
 
 // ponytail: newest 500 only; add paging when history outgrows that.
 // Optional ?department=<id> narrows to one department's deliveries.
