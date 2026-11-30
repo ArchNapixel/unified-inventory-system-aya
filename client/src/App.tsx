@@ -69,7 +69,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const route = useSyncExternalStore(subscribe, () => location.hash || '#/')
   const isAdmin = session.role === 'admin'
   const departments = useActiveDepartments(isAdmin)
-  const inDepartment = route.startsWith('#/departments/')
+  const inDepartment = route.startsWith('#/departments/') && route !== '#/departments/new'
   // null = follow the route (open while viewing a department); the toggle overrides it.
   const [deptOpen, setDeptOpen] = useState<boolean | null>(null)
   const expanded = deptOpen ?? inDepartment
@@ -86,7 +86,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               <a
                 href={p.href}
                 // Departments highlights only on its own page; a department's page highlights its sub-link instead.
-                aria-current={route === p.href || (!isDepartments && route.startsWith(`${p.href}/`)) ? 'page' : undefined}
+                aria-current={route === p.href || (isDepartments ? route === '#/departments/new' : route.startsWith(`${p.href}/`)) ? 'page' : undefined}
                 className={`${linkClass} ${isDepartments ? 'flex-1 md:pr-2' : ''}`}
               >
                 <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -139,7 +139,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
-            : route === '#/departments' && isAdmin ? <Departments />
+            : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
             : <Dashboard session={session} />}
         </div>

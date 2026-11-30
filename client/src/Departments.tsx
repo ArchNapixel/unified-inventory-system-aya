@@ -4,9 +4,16 @@ import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
 
-export default function Departments() {
+// `adding` is true at #/departments/new, so other pages (the dashboard) can open the Add department modal.
+export default function Departments({ adding }: { adding: boolean }) {
   const [departments, setDepartments] = useState<Department[] | null>(null)
   const [editing, setEditing] = useState<Department | 'new' | null>(null)
+  const current = adding ? 'new' : editing
+
+  function closeModal() {
+    setEditing(null)
+    if (adding) location.hash = '#/departments'
+  }
   const [showInactive, setShowInactive] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -22,7 +29,7 @@ export default function Departments() {
     })
     setDone(message)
     setError('')
-    setEditing(null)
+    closeModal()
     dispatchEvent(new Event('departments-changed'))
   }
 
@@ -127,12 +134,12 @@ export default function Departments() {
       </div>
 
       <Modal
-        open={editing !== null}
-        onClose={() => setEditing(null)}
-        title={editing === 'new' ? 'Add department' : 'Edit department'}
-        description={editing === 'new' ? 'Add a department that stock can be released to.' : 'Past releases show the new name too.'}
+        open={current !== null}
+        onClose={closeModal}
+        title={current === 'new' ? 'Add department' : 'Edit department'}
+        description={current === 'new' ? 'Add a department that stock can be released to.' : 'Past releases show the new name too.'}
       >
-        {editing && <DepartmentForm department={editing === 'new' ? null : editing} onSaved={saved} onCancel={() => setEditing(null)} />}
+        {current && <DepartmentForm department={current === 'new' ? null : current} onSaved={saved} onCancel={closeModal} />}
       </Modal>
     </section>
   )

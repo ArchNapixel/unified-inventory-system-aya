@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, plural, type Item, type Session } from './api'
 import ItemTable, { AddItemButton } from './ItemTable'
+import { secondaryButton } from './Modal'
 
 export default function Dashboard({ session }: { session: Session }) {
   const [items, setItems] = useState<Item[] | null>(null)
@@ -31,7 +32,15 @@ export default function Dashboard({ session }: { session: Session }) {
           <h1 className="font-display text-4xl font-bold">Master Dashboard</h1>
           <p className="mt-1 text-sm text-slate-500">{items ? plural(items.length) : 'Loading…'}</p>
         </div>
-        <AddItemButton />
+        <div className="flex flex-wrap gap-3">
+          {session.role === 'admin' && (
+            <a href="#/departments/new" className={`mt-2 inline-flex items-center gap-2 bg-white ${secondaryButton}`}>
+              <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
+              Add department
+            </a>
+          )}
+          <AddItemButton />
+        </div>
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2">
