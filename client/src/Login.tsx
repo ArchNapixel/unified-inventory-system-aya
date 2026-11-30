@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { field, primaryButton } from './Modal'
 
 type Mode = 'login' | 'forgot' | 'sent' | 'reset'
 
@@ -30,36 +31,27 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
-    const field = (name: string) => String(f.get(name))
+    const value = (name: string) => String(f.get(name))
     setBusy(true)
     setError('')
     try {
-      if (mode === 'login') await onLogin(field('login'), field('password'))
-      if (mode === 'forgot') await onForgot(field('login')).then(() => setMode('sent'))
-      if (mode === 'reset') await onReset(field('password'))
+      if (mode === 'login') await onLogin(value('login'), value('password'))
+      if (mode === 'forgot') await onForgot(value('login')).then(() => setMode('sent'))
+      if (mode === 'reset') await onReset(value('password'))
     } catch (err) {
       setError((err as Error).message)
     }
     setBusy(false)
   }
 
-  const input = 'mt-1 w-full rounded-lg border border-sky-200 px-3 py-2 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-200'
-  const label = 'mb-4 block text-sm font-medium text-slate-700'
-  const link = 'text-sm text-sky-600 hover:underline focus-visible:outline-2 focus-visible:outline-sky-400'
+  const label = 'mb-4 block text-sm font-semibold'
+  const link = 'rounded-sm px-2 py-1 text-sm font-semibold text-blue-700 hover:underline focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
 
+  // Same navy frame as the app's sidebar and table headers, so sign-in looks like the same product.
   return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-sky-50 p-6">
-      <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-        <polygon points="0,0 28,0 0,38" className="fill-sky-200/60" />
-        <polygon points="0,0 14,0 0,62" className="fill-sky-300/30" />
-        <polygon points="100,100 66,100 100,58" className="fill-sky-200/60" />
-        <polygon points="100,100 100,30 84,100" className="fill-blue-300/25" />
-        <polygon points="100,0 88,0 100,14" className="fill-sky-300/40" />
-        <polygon points="0,100 10,86 20,100" className="fill-blue-200/50" />
-      </svg>
-
-      <form onSubmit={submit} className="relative w-full max-w-sm rounded-2xl border border-sky-100 bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-semibold text-slate-800">Inventory</h1>
+    <main className="flex min-h-screen items-center justify-center bg-navy-50 p-6 text-navy-900">
+      <form onSubmit={submit} className="w-full max-w-sm border border-t-4 border-navy-100 border-t-navy-900 bg-white p-8">
+        <h1 className="font-display text-4xl font-bold">Inventory</h1>
         <p className="mb-6 text-sm text-slate-500">{subtitle[mode]}</p>
 
         {mode === 'sent' ? (
@@ -69,7 +61,7 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
             {mode !== 'reset' && (
               <label className={label}>
                 Username or email
-                <input key={mode} name="login" autoComplete="username" required autoFocus className={input} />
+                <input key={mode} name="login" autoComplete="username" required autoFocus className={field} />
               </label>
             )}
             {mode !== 'forgot' && (
@@ -82,7 +74,7 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
                   minLength={mode === 'reset' ? 6 : undefined}
                   autoFocus={mode === 'reset'}
                   autoComplete={mode === 'reset' ? 'new-password' : 'current-password'}
-                  className={input}
+                  className={field}
                 />
               </label>
             )}
@@ -92,8 +84,8 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
         {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
         {mode !== 'sent' && (
-          <button disabled={busy} className="w-full rounded-lg bg-sky-500 py-2 font-medium text-white hover:bg-sky-600 focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:outline-none disabled:opacity-60">
-            {busy ? 'Please wait…' : { login: 'Sign in', forgot: 'Send reset link', reset: 'Save password' }[mode]}
+          <button disabled={busy} className={`w-full ${primaryButton}`}>
+            {(busy ? { login: 'Signing in…', forgot: 'Sending link…', reset: 'Saving…' } : { login: 'Sign in', forgot: 'Send reset link', reset: 'Save password' })[mode]}
           </button>
         )}
 

@@ -3,6 +3,9 @@ import { useEffect, useRef, type ReactNode } from 'react'
 export const field = 'mt-1.5 w-full rounded-sm border border-slate-400 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200'
 export const primaryButton = 'rounded-sm bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60'
 export const secondaryButton = 'rounded-sm border border-slate-400 px-6 py-3 text-sm font-bold hover:bg-navy-50'
+const dangerButton = 'rounded-sm bg-red-700 px-6 py-3 text-sm font-bold text-white hover:bg-red-800 focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:outline-none'
+// Edit/Delete buttons inside table rows: 36px tall; wrap them in `-my-2` so the row keeps its height.
+export const rowButton = 'rounded-sm px-3 py-2 font-semibold hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
 
 type Props = { open: boolean; onClose: () => void; title: string; description: string; children: ReactNode }
 
@@ -31,5 +34,17 @@ export default function Modal({ open, onClose, title, description, children }: P
         {open && children}
       </div>
     </dialog>
+  )
+}
+
+// Delete confirmation. Cancel comes first so the dialog focuses it, and Enter doesn't delete by accident.
+export function ConfirmDelete({ name, noun, onConfirm, onClose }: { name: string | undefined; noun: string; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Modal open={name !== undefined} onClose={onClose} title={`Delete “${name}”?`} description={`This removes the ${noun} for good. It can’t be undone.`}>
+      <div className="flex flex-wrap gap-3">
+        <button onClick={onClose} className={secondaryButton}>Cancel</button>
+        <button onClick={onConfirm} className={dangerButton}>Delete {noun}</button>
+      </div>
+    </Modal>
   )
 }

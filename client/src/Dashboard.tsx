@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, plural, type Item, type Session } from './api'
 import ItemTable, { AddItemButton, UnitList } from './ItemTable'
-import Modal, { field, primaryButton, secondaryButton } from './Modal'
+import Modal, { ConfirmDelete, field, primaryButton, secondaryButton } from './Modal'
 
 export default function Dashboard({ session }: { session: Session }) {
   const isAdmin = session.role === 'admin'
@@ -9,6 +9,7 @@ export default function Dashboard({ session }: { session: Session }) {
   const [query, setQuery] = useState('')
   const [unpricedOnly, setUnpricedOnly] = useState(false)
   const [editing, setEditing] = useState<Item | null>(null)
+  const [deleting, setDeleting] = useState<Item | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
@@ -17,10 +18,11 @@ export default function Dashboard({ session }: { session: Session }) {
   }, [])
 
   async function remove(item: Item) {
-    if (!confirm(`Delete "${item.name}"? This can’t be undone.`)) return
+    setDeleting(null)
     try {
       await api(`/items/${item.id}`, { method: 'DELETE' })
       setItems((list) => list?.filter((i) => i.id !== item.id) ?? null)
+      setDone(`Deleted “${item.name}”.`)
     } catch (err) {
       setError((err as Error).message)
     }
@@ -83,7 +85,7 @@ export default function Dashboard({ session }: { session: Session }) {
       <ItemTable
         items={shown}
         onEdit={isAdmin ? setEditing : undefined}
-        onDelete={isAdmin ? remove : undefined}
+        onDelete={isAdmin ? setDeleting : undefined}
         empty={items?.length
           ? <>No items match these filters. <button onClick={() => { setQuery(''); setUnpricedOnly(false) }} className="font-semibold text-blue-700 hover:underline">Clear filters</button></>
           : <>No items yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add your first item</a>.</>}
@@ -94,6 +96,7 @@ export default function Dashboard({ session }: { session: Session }) {
       <Modal open={!!editing} onClose={() => setEditing(null)} title="Edit item" description="Change the item’s details and price. The new price applies everywhere, including every department.">
         {editing && <EditItemForm item={editing} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
+      <ConfirmDelete name={deleting?.name} noun="item" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
   )
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department } from './api'
-import Modal, { field, primaryButton, secondaryButton } from './Modal'
+import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
 
@@ -14,6 +14,7 @@ export default function Departments({ adding }: { adding: boolean }) {
     setEditing(null)
     if (adding) location.hash = '#/departments'
   }
+  const [deleting, setDeleting] = useState<Department | null>(null)
   const [showInactive, setShowInactive] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -42,7 +43,7 @@ export default function Departments({ adding }: { adding: boolean }) {
   }
 
   async function remove(d: Department) {
-    if (!confirm(`Delete "${d.name}"? This can’t be undone.`)) return
+    setDeleting(null)
     try {
       await api(`/departments/${d.id}`, { method: 'DELETE' })
       setDepartments((list) => list?.filter((x) => x.id !== d.id) ?? null)
@@ -109,10 +110,10 @@ export default function Departments({ adding }: { adding: boolean }) {
                 <td className={cell}>{d.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap tabular-nums`}>{new Date(d.created_at).toLocaleDateString('en-CA')}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
-                  <div className="flex justify-end gap-4">
-                    <button onClick={() => setEditing(d)} className={action}>Edit</button>
-                    <button onClick={() => setActive(d, !d.active)} className={action}>{d.active ? 'Deactivate' : 'Reactivate'}</button>
-                    {releaseCount(d) === 0 && <button onClick={() => remove(d)} className="text-red-700 hover:underline">Delete</button>}
+                  <div className="-my-2 flex justify-end gap-2">
+                    <button onClick={() => setEditing(d)} className={`${rowButton} text-blue-700`}>Edit</button>
+                    <button onClick={() => setActive(d, !d.active)} className={`${rowButton} text-blue-700`}>{d.active ? 'Deactivate' : 'Reactivate'}</button>
+                    {releaseCount(d) === 0 && <button onClick={() => setDeleting(d)} className={`${rowButton} text-red-700`}>Delete</button>}
                   </div>
                 </td>
               </tr>
@@ -141,6 +142,7 @@ export default function Departments({ adding }: { adding: boolean }) {
       >
         {current && <DepartmentForm department={current === 'new' ? null : current} onSaved={saved} onCancel={closeModal} />}
       </Modal>
+      <ConfirmDelete name={deleting?.name} noun="department" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
   )
 }

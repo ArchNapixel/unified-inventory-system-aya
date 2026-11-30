@@ -50,7 +50,7 @@ export default function App() {
 }
 
 const linkClass =
-  'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:bg-white/10 focus-visible:outline-none aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
+  'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
 
 // Active departments for the sidebar dropdown; the Departments page fires 'departments-changed' after edits.
 function useActiveDepartments(enabled: boolean) {
@@ -103,9 +103,9 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
                     aria-expanded={expanded}
                     aria-controls="department-links"
                     aria-label={expanded ? 'Hide departments' : 'Show departments'}
-                    className="px-4 text-navy-100 hover:bg-white/5 hover:text-white focus-visible:bg-white/10 focus-visible:outline-none"
+                    className="px-4 text-navy-100 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
                   >
-                    <svg aria-hidden viewBox="0 0 24 24" className={`size-4 fill-none stroke-current stroke-2 transition-transform ${expanded ? 'rotate-180' : ''}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    <svg aria-hidden viewBox="0 0 24 24" className={`size-4 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
                   </button>
                 </div>
                 {expanded && (

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { money, UNITS, type Item } from './api'
+import { rowButton } from './Modal'
 
 export const LOW_STOCK = 10
 
@@ -73,9 +74,10 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
                 </td>
                 {(onEdit || onDelete) && (
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    {onEdit && <button onClick={() => onEdit(i)} className="font-semibold text-blue-700 hover:underline">Edit</button>}
-                    {onEdit && onDelete && <span className="mx-2 text-slate-300" aria-hidden>|</span>}
-                    {onDelete && <button onClick={() => onDelete(i)} className="text-red-700 hover:underline">Delete</button>}
+                    <div className="-my-2 flex justify-end gap-2">
+                      {onEdit && <button onClick={() => onEdit(i)} className={`${rowButton} text-blue-700`}>Edit</button>}
+                      {onDelete && <button onClick={() => onDelete(i)} className={`${rowButton} text-red-700`}>Delete</button>}
+                    </div>
                   </td>
                 )}
               </tr>
