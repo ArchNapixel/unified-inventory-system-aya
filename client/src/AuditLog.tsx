@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { api, type AuditEntry, type Department, type Item } from './api'
+import { api, money, type AuditEntry, type Department, type Item } from './api'
 
 const LIMIT = 500 // matches the server's cap
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
-  items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity' },
+  items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity', unit: 'Unit', price: 'Price' },
   stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier',note: 'Note' },
   departments: { name: 'Name', code: 'Code', active: 'Active' },
 }
@@ -28,7 +28,8 @@ const show = (v: unknown) =>
 type Names = Record<string, { name: string }>
 
 function Changes({ entry, departments }: { entry: AuditEntry; departments: Names }) {
-  const value = (k: string, v: unknown) => show(k === 'department_id' ? departments[String(v)]?.name ?? v : v)
+  const value = (k: string, v: unknown) =>
+    k === 'price' && v !== null && v !== undefined ? money(Number(v)) : show(k === 'department_id' ? departments[String(v)]?.name ?? v : v)
   const { before, after } = entry
   const fields = tableFields[entry.table_name] ?? tableFields.items
   const keys = Object.keys(fields)

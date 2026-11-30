@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api, plural, type Department, type Movement } from './api'
-import { LOW_STOCK } from './ItemTable'
+import { LOW_STOCK, Price } from './ItemTable'
 
 type StockRow = {
   item_id: string
   quantity: number
   deliveries: number
   last_received_at: string
-  item: { id: string; name: string; product_code: string | null } | null
+  item: { id: string; name: string; product_code: string | null; unit: string; price: number | null } | null
 }
 
 const RECENT = 20
@@ -88,6 +88,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
               <th className={`${cell} font-bold`}>Name</th>
               <th className={`${cell} font-bold`}>Product code</th>
               <th className={`${cell} text-right font-bold`}>Qty</th>
+              <th className={`${cell} text-right font-bold`}>Price</th>
               <th className={`${cell} text-right font-bold`}>Deliveries</th>
               <th className={`${cell} font-bold`}>Last received</th>
             </tr>
@@ -101,22 +102,24 @@ export default function DepartmentInventory({ id }: { id: string }) {
                   {r.quantity <= LOW_STOCK && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{r.quantity.toLocaleString()}</span>
+                  <span className="font-bold tabular-nums">{r.quantity.toLocaleString()}</span> <span className="text-slate-500">{r.item?.unit}</span>
                 </td>
+                {/* Always the item's current price, so the owner's changes show here right away. */}
+                <td className={`${cell} text-right`}>{r.item && <Price price={r.item.price} unit={r.item.unit} />}</td>
                 <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString()}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{day(r.last_received_at)}</td>
               </tr>
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-12 text-center text-slate-500">
+                <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
                   {stock?.length
                     ? <>No items match “{query.trim()}”. <button onClick={() => setQuery('')} className="font-semibold text-blue-700 hover:underline">Clear search</button></>
                     : <>No stock released to {name} yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={5} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
@@ -141,7 +144,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
                   <tr key={m.id} className="border-t border-navy-50">
                     <td className="px-4 py-2.5 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-4 py-2.5 font-semibold">{m.item?.name ?? '—'}</td>
-                    <td className="px-4 py-2.5 text-right font-bold tabular-nums">{m.quantity.toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                     <td className="px-4 py-2.5 text-slate-600">{m.note ?? '—'}</td>
                     <td className="px-4 py-2.5">{m.recorded_by?.username ?? '—'}</td>
                   </tr>

@@ -4,6 +4,8 @@ export type Item = {
   name: string
   product_code: string | null
   quantity: number
+  unit: string
+  price: number | null // selling price per unit, set by admins; null = needs a price
   created_at: string
   added_by: { username: string } | null
 }
@@ -17,7 +19,7 @@ export type Movement = {
   note: string | null
   supplier: string | null
   created_at: string
-  item: { name: string; product_code: string | null } | null
+  item: { name: string; product_code: string | null; unit: string; price: number | null } | null
   department: { name: string; code: string | null } | null
   recorded_by: { username: string } | null
 }
@@ -63,3 +65,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
 export const plural = (n: number) => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`
+
+const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' })
+export const money = (n: number) => peso.format(n)
+
+// Units the Add item and Edit item forms suggest; any other unit can be typed.
+export const UNITS = ['pcs', 'box', 'ream', 'pack', 'bottle', 'set', 'kg', 'L']

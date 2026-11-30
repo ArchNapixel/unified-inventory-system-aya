@@ -13,6 +13,9 @@ create table items (
   name text not null,
   product_code text unique,
   quantity integer not null default 0 check (quantity >= 0),
+  unit text not null default 'pcs',
+  -- Selling price per unit, set only by admins (the owner). Null = needs a price; unpriced items can't be released.
+  price numeric(12,2) check (price >= 0),
   created_by uuid references profiles(id),  -- set by the server
   created_at timestamptz not null default now()
 );

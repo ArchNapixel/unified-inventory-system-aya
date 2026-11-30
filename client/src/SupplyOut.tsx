@@ -21,7 +21,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
   function onReleased(m: Movement) {
     setMovements((list) => [m, ...(list ?? [])])
     setItems((list) => list?.map((i) => (i.id === m.item_id ? { ...i, quantity: i.quantity - m.quantity } : i)) ?? null)
-    setDone(`Released ${m.quantity.toLocaleString()} × ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
+    setDone(`Released ${m.quantity.toLocaleString()} ${m.item?.unit ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
     close()
   }
 
@@ -60,7 +60,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right font-bold tabular-nums`}>{m.quantity.toLocaleString()}</td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                   <td className={cell}>{m.department?.name ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
@@ -127,8 +127,9 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         <select name="item_id" required value={itemId} onChange={(e) => setItemId(e.target.value)} autoFocus className={field}>
           <option value="" disabled>{items ? 'Choose an item' : 'Loading items…'}</option>
           {items?.map((i) => (
-            <option key={i.id} value={i.id} disabled={i.quantity === 0}>
-              {[i.name, i.product_code, `${i.quantity.toLocaleString()} in stock`].filter(Boolean).join(' · ')}
+            // Out-of-stock and unpriced items can't be released (the server checks too).
+            <option key={i.id} value={i.id} disabled={i.quantity === 0 || i.price === null}>
+              {[i.name, i.product_code, `${i.quantity.toLocaleString()} ${i.unit} in stock`, i.price === null && 'needs price'].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
@@ -151,7 +152,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         <textarea name="note" rows={2} className={field} />
       </label>
 
-      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString()} {selected.name} in stock.</p>}
+      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString()} {selected.unit} of {selected.name} in stock.</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Item, type Movement } from './api'
-import { AddItemButton } from './ItemTable'
+import { AddItemButton, UnitList } from './ItemTable'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
 // The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
@@ -8,7 +8,7 @@ const close = () => { if (location.hash === '#/supply-in/new') location.hash = '
 
 type Received = { item: Item; movement: Movement }
 
-export default function SupplyIn({ adding }: { adding: boolean }) {
+export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [items, setItems] = useState<Item[] | null>(null)
   const [error, setError] = useState('')
@@ -23,8 +23,8 @@ export default function SupplyIn({ adding }: { adding: boolean }) {
     setMovements((list) => [movement, ...(list ?? [])])
     setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
     setDone(isNew
-      ? `Added “${item.name}” with ${item.quantity.toLocaleString()} in stock.`
-      : `Added ${movement.quantity.toLocaleString()} × ${item.name}. Now ${item.quantity.toLocaleString()} in stock.`)
+      ? `Added “${item.name}” with ${item.quantity.toLocaleString()} ${item.unit} in stock.${item.price === null ? ' It needs a price before it can be released.' : ''}`
+      : `Added ${movement.quantity.toLocaleString()} ${item.unit} of ${item.name}. Now ${item.quantity.toLocaleString()} ${item.unit} in stock.`)
     close()
   }
 
@@ -63,7 +63,7 @@ export default function SupplyIn({ adding }: { adding: boolean }) {
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right font-bold tabular-nums`}>{m.quantity.toLocaleString()}</td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                   <td className={cell}>{m.supplier ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
@@ -81,13 +81,15 @@ export default function SupplyIn({ adding }: { adding: boolean }) {
       </div>
 
       <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Pick an existing item to add to it, or type a new name to create one.">
-        <AddItemForm items={items} onReceived={onReceived} />
+        <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} />
       </Modal>
     </section>
   )
 }
 
-function AddItemForm({ items, onReceived }: { items: Item[] | null; onReceived: (r: Received, isNew: boolean) => void }) {
+type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Received, isNew: boolean) => void }
+
+function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -119,27 +121,41 @@ function AddItemForm({ items, onReceived }: { items: Item[] | null; onReceived: 
       </datalist>
       <p className="mb-4 text-sm text-slate-500">
         {existing
-          ? <>Existing item · {existing.quantity.toLocaleString()} in stock. This adds to it.</>
+          ? <>Existing item · {existing.quantity.toLocaleString()} {existing.unit} in stock. This adds to it.</>
           : typed ? 'New item.' : 'Start typing to pick an existing item.'}
       </p>
 
-      <div className="mb-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
-        {existing ? (
-          <div className="text-sm font-semibold">
-            Product code
-            <p className="mt-2 font-mono font-normal">{existing.product_code ?? '—'}</p>
-          </div>
-        ) : (
-          <label className="block text-sm font-semibold">
-            Product code <span className="font-normal text-slate-400">(optional)</span>
-            <input name="product_code" className={field} />
-          </label>
-        )}
+      {!existing && (
+        <label className="mb-4 block text-sm font-semibold">
+          Product code <span className="font-normal text-slate-400">(optional)</span>
+          <input name="product_code" className={field} />
+        </label>
+      )}
+      <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
           Quantity
           <input name="quantity" type="number" min={1} step={1} required className={field} />
         </label>
+        {existing ? (
+          <div className="text-sm font-semibold">
+            Unit
+            <p className="mt-4 font-normal">{existing.unit}</p>
+          </div>
+        ) : (
+          <label className="block text-sm font-semibold">
+            Unit
+            <input name="unit" required list="units" autoComplete="off" defaultValue="pcs" className={field} />
+            <UnitList />
+          </label>
+        )}
       </div>
+      {!existing && isAdmin && (
+        <label className="mb-4 block text-sm font-semibold">
+          Price per unit (₱) <span className="font-normal text-slate-400">(optional, you can set it later)</span>
+          <input name="price" type="number" min={0} step="0.01" inputMode="decimal" className={field} />
+        </label>
+      )}
+      {!existing && !isAdmin && <p className="mb-4 text-sm text-slate-500">The owner sets the price. The item can’t be released until it has one.</p>}
       <label className="mb-4 block text-sm font-semibold">
         Supplier <span className="font-normal text-slate-400">(optional)</span>
         <input name="supplier" className={field} />

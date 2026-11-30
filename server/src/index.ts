@@ -92,9 +92,34 @@ app.get('/api/items', async (_req, res) => {
   send(res, await db.from('items').select(itemColumns).order('created_at', { ascending: false }))
 })
 
+const text = (v: unknown) => (typeof v === 'string' && v.trim()) || null
+
+// Validates the editable item details sent in `body`; returns only those fields, or an error message.
+// Quantity is never editable here: stock changes only through movements.
+function itemFields(body: Record<string, unknown>) {
+  const fields: { name?: string; product_code?: string | null; unit?: string; price?: number | null } = {}
+  if ('name' in body) {
+    const name = text(body.name)
+    if (!name) return 'Enter the item name.'
+    fields.name = name
+  }
+  if ('product_code' in body) fields.product_code = text(body.product_code)
+  if ('unit' in body) fields.unit = text(body.unit) ?? 'pcs'
+  if ('price' in body) {
+    const raw = body.price
+    const price = raw === null || raw === '' ? null : Number(raw)
+    if (price !== null && !(Number.isFinite(price) && price >= 0)) return 'Enter a price of 0 or more.'
+    fields.price = price === null ? null : Math.round(price * 100) / 100
+  }
+  return fields
+}
+
+// Admins (the owner) edit an item's name, product code, unit and price.
 app.patch('/api/items/:id', async (req, res) => {
-  const { name, product_code, quantity } = req.body ?? {}
-  send(res, await db.from('items').update({ name, product_code, quantity }).setHeader(...actor(res)).eq('id', req.params.id).select().single())
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
+  const fields = itemFields(req.body ?? {})
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  send(res, await db.from('items').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(itemColumns).single())
 })
 
 app.delete('/api/items/:id', async (req, res) => {
@@ -102,26 +127,28 @@ app.delete('/api/items/:id', async (req, res) => {
   send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
 })
 
-const movementColumns = '*, item:items(name, product_code), department:departments(name, code), recorded_by:profiles(username)'
-const text = (v: unknown) => (typeof v === 'string' && v.trim()) || null
+const movementColumns = '*, item:items(name, product_code, unit, price), department:departments(name, code), recorded_by:profiles(username)'
 
 // ponytail: newest 500 only; add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
   send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(500))
 })
 
-// Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code) creates one.
+// Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code, unit) creates one.
+// Only admins can price a new item; an encoder's new item arrives unpriced ("needs price").
 // Either way the quantity is recorded as an `in` movement, and the stock_movements trigger adds it.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, quantity, supplier, note } = req.body ?? {}
+  const { item_id, quantity, supplier, note } = req.body ?? {}
   const qty = Number(quantity)
   if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
   let itemId = typeof item_id === 'string' && item_id ? item_id : null
   if (!itemId) {
-    if (!text(name)) return res.status(400).json({ error: 'Enter the item name.' })
+    const { name, product_code, unit, price } = req.body
+    const fields = itemFields({ name, product_code, unit, ...(res.locals.role === 'admin' && { price }) })
+    if (typeof fields === 'string') return res.status(400).json({ error: fields })
     // ponytail: not one transaction; if the movement below fails, the new item stays at 0 stock (harmless, can be restocked or deleted).
-    const created = await db.from('items').insert({ name: text(name), product_code: text(product_code), created_by: res.locals.userId }).setHeader(...actor(res)).select('id').single()
+    const created = await db.from('items').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select('id').single()
     if (created.error) return send(res, created)
     itemId = created.data.id
   }
@@ -152,6 +179,9 @@ app.post('/api/supply-out', async (req, res) => {
   const { data: department } = await db.from('departments').select('active').eq('id', department_id).maybeSingle()
   if (!department) return res.status(400).json({ error: 'That department no longer exists. Refresh the page and try again.' })
   if (!department.active) return res.status(400).json({ error: 'That department is inactive. Choose another one.' })
+  // Nothing reaches a department without the owner's price on it.
+  const { data: item } = await db.from('items').select('name, price').eq('id', item_id).maybeSingle()
+  if (item && item.price === null) return res.status(400).json({ error: `${item.name} has no price yet. Ask the owner to set one before releasing it.` })
   const row = {
     item_id,
     direction: 'out',
@@ -184,7 +214,7 @@ app.get('/api/departments', async (_req, res) => {
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('department_stock').select('item_id, quantity, deliveries, last_received_at').eq('department_id', req.params.id)
   if (stock.error) return send(res, stock)
-  const items = await db.from('items').select('id, name, product_code').in('id', stock.data.map((r) => r.item_id))
+  const items = await db.from('items').select('id, name, product_code, unit, price').in('id', stock.data.map((r) => r.item_id))
   if (items.error) return send(res, items)
   const byId = new Map(items.data.map((i) => [i.id, i]))
   res.json(stock.data.map((r) => ({ ...r, item: byId.get(r.item_id) ?? null })))
@@ -244,4 +274,11 @@ app.get('/api/audit-log/users', async (_req, res) => {
 })
 
 const port = process.env.PORT ?? 3000
-app.listen(port, () => console.log(`API on http://localhost:${port}`))
+// Express 5 passes listen errors (e.g. port already in use) to this callback instead of throwing.
+app.listen(port, (err?: Error) => {
+  if (err) {
+    console.error(`API could not start on port ${port}: ${err.message}`)
+    process.exit(1)
+  }
+  console.log(`API on http://localhost:${port}`)
+})

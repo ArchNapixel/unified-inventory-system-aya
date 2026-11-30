@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Item } from './api'
+import { money, UNITS, type Item } from './api'
 
 export const LOW_STOCK = 10
 
@@ -12,18 +12,30 @@ export function ActionLink({ href, icon, children }: { href: string; icon: strin
   )
 }
 
+export const NeedsPrice = () => (
+  <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Needs price</span>
+)
+
+// "₱250.00 / ream", or the Needs price tag.
+export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
+  price === null ? <NeedsPrice /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
+
+// Suggestions for unit inputs: <input list="units">.
+export const UnitList = () => <datalist id="units">{UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+
 export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 5v14M5 12h14">Add item</ActionLink>
 
 type Props = {
   items: Item[] | null
   empty: ReactNode
-  showTime?: boolean
-  onDelete?: (item: Item) => void // shown only when given (admins)
+  // Row actions, shown only when given (admins).
+  onEdit?: (item: Item) => void
+  onDelete?: (item: Item) => void
 }
 
-export default function ItemTable({ items, empty, showTime, onDelete }: Props) {
+export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
   const cell = 'px-4 py-3.5'
-  const columns = 6 + (onDelete ? 1 : 0)
+  const columns = 7 + (onEdit || onDelete ? 1 : 0)
 
   return (
     <div className="overflow-x-auto border border-navy-900 bg-white">
@@ -34,9 +46,10 @@ export default function ItemTable({ items, empty, showTime, onDelete }: Props) {
             <th className={`${cell} font-bold`}>Name</th>
             <th className={`${cell} font-bold`}>Product code</th>
             <th className={`${cell} text-right font-bold`}>Qty</th>
+            <th className={`${cell} text-right font-bold`}>Price</th>
             <th className={`${cell} font-bold`}>Added by</th>
-            <th className={`${cell} font-bold`}>{showTime ? 'Date & time added' : 'Date added'}</th>
-            {onDelete && <th className={cell}><span className="sr-only">Actions</span></th>}
+            <th className={`${cell} font-bold`}>Date added</th>
+            {(onEdit || onDelete) && <th className={cell}><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>
         <tbody>
@@ -51,16 +64,18 @@ export default function ItemTable({ items, empty, showTime, onDelete }: Props) {
                   {i.quantity <= LOW_STOCK && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{i.quantity.toLocaleString()}</span>
+                  <span className="font-bold tabular-nums">{i.quantity.toLocaleString()}</span> <span className="text-slate-500">{i.unit}</span>
                 </td>
+                <td className={`${cell} text-right`}><Price price={i.price} unit={i.unit} /></td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>
                   {at.toLocaleDateString('en-CA')}
-                  {showTime && ` ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
                 </td>
-                {onDelete && (
-                  <td className={`${cell} text-right`}>
-                    <button onClick={() => onDelete(i)} className="text-red-700 hover:underline">Delete</button>
+                {(onEdit || onDelete) && (
+                  <td className={`${cell} text-right whitespace-nowrap`}>
+                    {onEdit && <button onClick={() => onEdit(i)} className="font-semibold text-blue-700 hover:underline">Edit</button>}
+                    {onEdit && onDelete && <span className="mx-2 text-slate-300" aria-hidden>|</span>}
+                    {onDelete && <button onClick={() => onDelete(i)} className="text-red-700 hover:underline">Delete</button>}
                   </td>
                 )}
               </tr>

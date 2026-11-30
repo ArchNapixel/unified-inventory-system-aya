@@ -136,7 +136,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
 
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-12">
         <div className="mx-auto max-w-5xl">
-          {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
+          {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
