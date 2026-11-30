@@ -1,0 +1,28 @@
+export type Session = { token: string; username: string; role: 'admin' | 'encoder' }
+export type Item = {
+  id: number
+  name: string
+  sku: string | null
+  quantity: number
+  created_at: string
+  added_by: { username: string } | null
+}
+
+export const savedSession = (): Session | null => JSON.parse(localStorage.getItem('session') ?? 'null')
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = savedSession()?.token
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+  })
+  if (res.status === 401) {
+    localStorage.removeItem('session')
+    location.reload()
+  }
+  const body = await res.json()
+  if (!res.ok) throw new Error(body.error ?? 'Request failed')
+  return body
+}
+
+export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })

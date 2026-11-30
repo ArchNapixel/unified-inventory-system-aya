@@ -16,3 +16,5 @@ if (profileError) {
   throw profileError
 }
 console.log(`Created ${role} "${username.toLowerCase()}" <${email}>`)
+// Exit explicitly: Supabase leaves handles open, and Node on Windows asserts if they close during natural exit.
+process.exit(0)

@@ -15,3 +15,6 @@ create table profiles (
   role text not null default 'encoder' check (role in ('admin', 'encoder'))
 );
 alter table profiles enable row level security;
+
+-- Who added each item (set by the server).
+alter table items add column created_by uuid references profiles(id);

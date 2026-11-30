@@ -65,18 +65,22 @@ app.use('/api/items', async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
+  res.locals.userId = user.id
   res.locals.role = (await session(token!, user)).role
   next()
 })
 
+const itemColumns = '*, added_by:profiles(username)'
+
 app.get('/api/items', async (_req, res) => {
-  send(res, await db.from('items').select().order('created_at', { ascending: false }))
+  send(res, await db.from('items').select(itemColumns).order('created_at', { ascending: false }))
 })
 
 app.post('/api/items', async (req, res) => {
   const { name, sku, quantity } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' })
-  send(res, await db.from('items').insert({ name: name.trim(), sku: sku || null, quantity: Number(quantity) || 0 }).select().single())
+  const row = { name: name.trim(), sku: sku || null, quantity: Number(quantity) || 0, created_by: res.locals.userId }
+  send(res, await db.from('items').insert(row).select(itemColumns).single())
 })
 
 app.patch('/api/items/:id', async (req, res) => {
