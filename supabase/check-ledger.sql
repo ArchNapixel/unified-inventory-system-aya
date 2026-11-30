@@ -208,6 +208,19 @@ begin
     end;
   end;
 
+  -- Deleting the item removes its whole history and its stock everywhere; other ledger rows stay locked.
+  perform delete_item(pen);
+  assert not exists (select 1 from stock_lines where item_id = pen) and not exists (select 1 from stock_balances where item_id = pen)
+    and not exists (select 1 from items where id = pen), 'delete_item removes the item, its lines and its balances';
+  if exists (select 1 from stock_entries) then  -- other (real) entries, if any, are still protected
+    begin
+      delete from stock_entries where id = (select id from stock_entries limit 1);
+      raise exception 'deleting a ledger entry outside delete_item should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%append-only%' then raise; end if;
+    end;
+  end if;
+
   -- Every sale line has a price and no other line does (this also checks the real data).
   assert not exists (select 1 from stock_lines l join stock_entries e on e.id = l.entry_id where (e.kind = 'sale') <> (l.price is not null)),
     'a sale line without a price, or a price on a line that isn''t a sale';

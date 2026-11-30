@@ -176,7 +176,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
-      <ConfirmDelete name={deleting?.name} noun="item" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
+      <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
   )
 }

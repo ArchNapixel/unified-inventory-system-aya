@@ -246,9 +246,11 @@ app.patch('/api/items/:id', async (req, res) => {
   send(res, await item(req.params.id))
 })
 
+// Deletes the item with its whole stock history and its stock at central and every department (delete_item).
 app.delete('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can delete items.' })
-  send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
+  const { error } = await db.rpc('delete_item', { p_item_id: req.params.id }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: req.params.id }, error })
 })
 
 // Stock ledger entries, shaped like the movements the pages show: one item, one unit, a direction and quantity

@@ -59,9 +59,10 @@ export function Toast({ message, onClose }: { message: string; onClose: () => vo
 }
 
 // Delete confirmation. Cancel comes first so the dialog focuses it, and Enter doesn't delete by accident.
-export function ConfirmDelete({ name, noun, onConfirm, onClose }: { name: string | undefined; noun: string; onConfirm: () => void; onClose: () => void }) {
+// `also`: what else goes with it, said before "It can't be undone."
+export function ConfirmDelete({ name, noun, also, onConfirm, onClose }: { name: string | undefined; noun: string; also?: string; onConfirm: () => void; onClose: () => void }) {
   return (
-    <Modal open={name !== undefined} onClose={onClose} title={`Delete “${name}”?`} description={`This removes the ${noun} for good. It can’t be undone.`}>
+    <Modal open={name !== undefined} onClose={onClose} title={`Delete “${name}”?`} description={`This removes the ${noun} for good${also ? `, ${also}` : ''}. It can’t be undone.`}>
       <div className="flex flex-wrap gap-3">
         <button onClick={onClose} className={secondaryButton}>Cancel</button>
         <button onClick={onConfirm} className={dangerButton}>Delete {noun}</button>
