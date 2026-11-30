@@ -1,37 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, money, post, type Department, type Item, type Movement, type Unit } from './api'
-import { ActionLink } from './ItemTable'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
+import { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { adjust, missingSetup, ordered, qty, stockText } from './units'
+import { missingSetup, ordered, qty, stockText } from './units'
 
-const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
-
-export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; isAdmin: boolean }) {
+// Every release from central, to view. Stock is released from Overall Inventory; admins can reverse a release here.
+export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
-  const [items, setItems] = useState<Item[] | null>(null)
-  const [departments, setDepartments] = useState<Department[] | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
   const [reversing, setReversing] = useState<Movement | null>(null)
 
   useEffect(() => {
     api<Movement[]>('/supply-out').then(setMovements, (e) => setError(e.message))
-    api<Item[]>('/items').then(setItems, (e) => setError(e.message))
-    api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
   }, [])
-
-  function onReleased(m: Movement) {
-    setMovements((list) => [m, ...(list ?? [])])
-    setItems((list) => list?.map((i) => (i.id === m.item_id ? adjust(i, m.unit_id, -m.quantity) : i)) ?? null)
-    setDone(`Released ${qty(m.quantity)} ${m.unit?.name ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
-    close()
-  }
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
-    setItems((list) => list?.map((i) => (i.id === original.item_id ? adjust(i, original.unit_id, original.quantity) : i)) ?? null)
     setDone(`Reversed the ${describe(original)}. The stock is back in the central inventory.`)
     setReversing(null)
   }
@@ -50,10 +36,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold">Supply Out</h1>
-        </div>
-        <ActionLink href="#/supply-out/new" icon="M5 12h14">Release stock</ActionLink>
+        <h1 className="font-display text-2xl font-bold">Supply Out</h1>
       </div>
 
       <FilterBar
@@ -97,7 +80,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No stock released yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> when items go out to a department.</>}</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No stock released yet. Release stock to a department from <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Overall Inventory</a>.</>}</td></tr>
             )}
             {!movements && !error && (
               <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
@@ -107,17 +90,15 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
       </div>
       {movements && <Pager pager={page} total={movements.length} noun={['release', 'releases']} />}
 
-      <Modal open={releasing} onClose={close} title="Release stock" description="Record stock going out. The item’s quantity goes down right away.">
-        <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} />
-      </Modal>
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
     </section>
   )
 }
 
-type FormProps = { items: Item[] | null; departments: Department[] | null; isAdmin: boolean; onReleased: (m: Movement) => void }
+type FormProps = { items: Item[] | null; departments: Department[] | null; isAdmin: boolean; onReleased: (m: Movement) => void; onCancel: () => void }
 
-function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
+// Central → a department. Used by Overall Inventory's Release stock button.
+export function ReleaseForm({ items, departments, isAdmin, onReleased, onCancel }: FormProps) {
   const [itemId, setItemId] = useState('')
   const [unitId, setUnitId] = useState('')
   const [error, setError] = useState('')
@@ -150,7 +131,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
   }
 
   const blocked = items?.length === 0
-    ? <>There are no items to release yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</>
+    ? <>There are no items to release yet. <a href="#/inventory/add" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</>
     : departments?.length === 0
       ? isAdmin
         ? <>No departments yet. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">Add a department</a> to release stock to.</>
@@ -160,7 +141,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
     return (
       <div>
         <p className="mb-6 text-sm">{blocked}</p>
-        <button type="button" onClick={close} className={secondaryButton}>Close</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Close</button>
       </div>
     )
   }
@@ -215,7 +196,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || !items || !departments || missing.length > 0} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
-        <button type="button" onClick={close} className={secondaryButton}>Cancel</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>
   )

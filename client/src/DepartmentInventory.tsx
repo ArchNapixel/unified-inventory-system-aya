@@ -210,7 +210,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   {stock?.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
-                    : <>No stock released to {name} yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
+                    : <>No stock released to {name} yet. <a href="#/inventory/release" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
                 </td>
               </tr>
             )}

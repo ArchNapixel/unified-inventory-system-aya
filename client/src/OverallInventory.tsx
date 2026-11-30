@@ -1,16 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
-import ItemTable, { AddItemButton, useItemName } from './ItemTable'
-import { inStock, isReady, needsPrice, ordered, qty } from './units'
+import { api, currencySymbol, plural, settings, type Department, type Item, type Movement } from './api'
+import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
+import { adjust, inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import ItemHistory from './ItemHistory'
 import { ReversalTag } from './Reversal'
+import { AddItemForm, type Received } from './SupplyIn'
+import { ReleaseForm } from './SupplyOut'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
-// All items plus every stock movement. Admins can add, edit and delete items; encoders only view.
-export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
+// Leaves #/inventory/add or #/inventory/release, closing that form.
+const closeForm = () => { location.hash = '#/inventory' }
+
+// All items plus every stock movement, and where stock is recorded: Add item (a delivery) and Release stock, for admins
+// and encoders. `open` is the form the address asks for. Admins also edit and delete items.
+export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; open: 'add' | 'release' | null }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [movements, setMovements] = useState<Movement[] | null>(null)
+  const [departments, setDepartments] = useState<Department[] | null>(null)
   const itemFilter = useFilters({ q: '', stock: '', price: '', unit: '', user: '', from: '', to: '' })
   const moveFilter = useFilters({ q: '', direction: '', place: '', user: '', from: '', to: '' })
   const [editing, setEditing] = useState<Item | null>(null)
@@ -24,7 +31,28 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
   }
-  useEffect(load, [])
+  useEffect(() => {
+    load()
+    api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
+  }, [])
+
+  function onReceived({ item, movement }: Received, isNew: boolean) {
+    setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
+    setMovements((list) => [movement, ...(list ?? [])])
+    const received = `${qty(movement.quantity)} ${movement.unit?.name ?? ''}`
+    const unpriced = movement.unit?.price === null ? ` ${movement.unit.name} needs a price before it can be released.` : ''
+    setDone(isNew
+      ? `Added “${item.name}” with ${received} in stock.${unpriced}`
+      : `Added ${received} of ${item.name}. Now ${stockText(item)} in stock.${unpriced}`)
+    closeForm()
+  }
+
+  function onReleased(m: Movement) {
+    setItems((list) => list?.map((i) => (i.id === m.item_id ? adjust(i, m.unit_id, -m.quantity) : i)) ?? null)
+    setMovements((list) => [m, ...(list ?? [])])
+    setDone(`Released ${qty(m.quantity)} ${m.unit?.name ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
+    closeForm()
+  }
 
   async function remove(item: Item) {
     setDeleting(null)
@@ -76,7 +104,10 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Overall Inventory</h1>
-        {isAdmin && <AddItemButton />}
+        <div className="flex flex-wrap gap-3">
+          <ActionLink href="#/inventory/release" icon="M5 12h14">Release stock</ActionLink>
+          <AddItemButton />
+        </div>
       </div>
 
       {/* Tabs, with the "needs a price" notice on the same line so it takes no extra height. */}
@@ -113,7 +144,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           empty={items?.length
             ? itemFilter.active ? <NoMatches onClear={itemFilter.clear} />
               : <>Nothing is in stock at central. <button onClick={() => itemFilter.setFilters((x) => ({ ...x, stock: 'all' }))} className="font-semibold text-blue-700 hover:underline">Show all items</button></>
-            : isAdmin ? <>No items yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add your first item</a>.</> : 'No items yet.'}
+            : isAdmin ? <>No items yet. <a href="#/inventory/add" className="font-semibold text-blue-700 hover:underline">Add your first item</a>.</> : 'No items yet.'}
         />
         {items && <Pager pager={itemPage} total={f.stock ? items.length : stocked!.length} noun={['item', 'items']} />}
       </>) : (<>
@@ -174,6 +205,12 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
 
       <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item">
         {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <Modal open={open === 'add'} onClose={closeForm} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
+        <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} onCancel={closeForm} />
+      </Modal>
+      <Modal open={open === 'release'} onClose={closeForm} title="Release stock" description="Record stock going to a department. Central’s quantity goes down right away.">
+        <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} onCancel={closeForm} />
       </Modal>
       <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
       <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />

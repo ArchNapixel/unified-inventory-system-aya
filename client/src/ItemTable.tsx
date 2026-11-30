@@ -77,7 +77,7 @@ function NotReady({ item, onEdit }: { item: Item; onEdit?: (item: Item) => void 
     : <span className={`${style} w-fit`}>{text}</span>
 }
 
-export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 5v14M5 12h14">Add item</ActionLink>
+export const AddItemButton = () => <ActionLink href="#/inventory/add" icon="M12 5v14M5 12h14">Add item</ActionLink>
 
 type Props = {
   items: Item[] | null

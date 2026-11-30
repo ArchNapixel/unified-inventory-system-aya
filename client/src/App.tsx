@@ -170,16 +170,16 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : staff ? (own
               ? <DepartmentInventory id={own.id} staff />
               : <p role="alert" className="text-sm text-red-600">Your account isn’t linked to a department. Ask an admin to set it on the Accounts page, then sign in again.</p>)
-            : route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
+            : route === '#/supply-in' ? <SupplyIn isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
-            : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
+            : route === '#/supply-out' ? <SupplyOut isAdmin={isAdmin} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
-            : route === '#/inventory' ? <OverallInventory isAdmin={isAdmin} />
+            : route.startsWith('#/inventory') ? <OverallInventory isAdmin={isAdmin} open={route === '#/inventory/add' ? 'add' : route === '#/inventory/release' ? 'release' : null} />
             : isAdmin ? <Dashboard />
-            : <OverallInventory isAdmin={false} />}
+            : <OverallInventory isAdmin={false} open={null} />}
         </div>
       </main>
     </div>

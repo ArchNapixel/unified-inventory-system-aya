@@ -1,43 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
-import { AddItemButton, UnitList, useItemName } from './ItemTable'
+import { UnitList, useItemName } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
+import { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { adjust, ordered, qty, stockText } from './units'
+import { ordered, qty, stockText } from './units'
 
-// The modal is open while the URL is #/supply-in/new, so the dashboard's button can open it directly.
-const close = () => { if (location.hash === '#/supply-in/new') location.hash = '#/supply-in' }
+export type Received = { item: Item; movement: Movement }
 
-type Received = { item: Item; movement: Movement }
-
-export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin: boolean }) {
+// Every delivery to central, to view. Stock is added from Overall Inventory; admins can reverse a delivery here.
+export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
-  const [items, setItems] = useState<Item[] | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
   const [reversing, setReversing] = useState<Movement | null>(null)
 
   useEffect(() => {
     api<Movement[]>('/supply-in').then(setMovements, (e) => setError(e.message))
-    api<Item[]>('/items').then(setItems, (e) => setError(e.message))
   }, [])
-
-  function onReceived({ item, movement }: Received, isNew: boolean) {
-    setMovements((list) => [movement, ...(list ?? [])])
-    setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
-    const received = `${qty(movement.quantity)} ${movement.unit?.name ?? ''}`
-    const unpriced = movement.unit?.price === null ? ` ${movement.unit.name} needs a price before it can be released.` : ''
-    setDone(isNew
-      ? `Added “${item.name}” with ${received} in stock.${unpriced}`
-      : `Added ${received} of ${item.name}. Now ${stockText(item)} in stock.${unpriced}`)
-    close()
-  }
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
-    setItems((list) => list?.map((i) => (i.id === original.item_id ? adjust(i, original.unit_id, -original.quantity) : i)) ?? null)
     setDone(`Reversed the ${describe(original)}. The stock is out of the central inventory.`)
     setReversing(null)
   }
@@ -56,10 +40,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold">Supply In</h1>
-        </div>
-        <AddItemButton />
+        <h1 className="font-display text-2xl font-bold">Supply In</h1>
       </div>
 
       <FilterBar
@@ -103,7 +84,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add item</a> when stock arrives.</>}</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. Record arriving stock with Add item on <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Overall Inventory</a>.</>}</td></tr>
             )}
             {!movements && !error && (
               <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
@@ -113,17 +94,15 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
       </div>
       {movements && <Pager pager={page} total={movements.length} noun={['delivery', 'deliveries']} />}
 
-      <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
-        <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} />
-      </Modal>
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
     </section>
   )
 }
 
-type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Received, isNew: boolean) => void }
+type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Received, isNew: boolean) => void; onCancel: () => void }
 
-function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
+// Stock arriving at central. Used by Overall Inventory's Add item button.
+export function AddItemForm({ items, isAdmin, onReceived, onCancel }: FormProps) {
   const [code, setCode] = useState('')
   const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
   const [picked, setPicked] = useState('') // which item, when several share the typed name
@@ -222,7 +201,7 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
 
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || !items} className={primaryButton}>{busy ? 'Saving…' : existing ? 'Add stock' : 'Add item'}</button>
-        <button type="button" onClick={close} className={secondaryButton}>Cancel</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>
   )
