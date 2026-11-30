@@ -71,7 +71,6 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
                   name="password"
                   type="password"
                   required
-                  minLength={mode === 'reset' ? 6 : undefined}
                   autoFocus={mode === 'reset'}
                   autoComplete={mode === 'reset' ? 'new-password' : 'current-password'}
                   className={field}

@@ -106,7 +106,7 @@ export default function Departments({ adding }: { adding: boolean }) {
                     ? <span className="rounded-sm border border-blue-700 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800">Active</span>
                     : <span className="rounded-sm border border-slate-400 bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-600">Inactive</span>}
                 </td>
-                <td className={`${cell} text-right tabular-nums`}>{releaseCount(d).toLocaleString()}</td>
+                <td className={`${cell} text-right tabular-nums`}>{releaseCount(d).toLocaleString('en-US')}</td>
                 <td className={cell}>{d.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap tabular-nums`}>{new Date(d.created_at).toLocaleDateString('en-CA')}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>

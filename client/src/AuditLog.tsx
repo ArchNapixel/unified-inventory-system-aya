@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
-import { api, money, type AuditEntry, type Department, type Item } from './api'
+import { api, money, settings, type AuditEntry, type Department, type Item } from './api'
 
-const LIMIT = 500 // matches the server's cap
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity', unit: 'Unit', price: 'Price' },
   stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier',note: 'Note' },
   departments: { name: 'Name', code: 'Code', active: 'Active' },
+  settings: {
+    low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', recent_deliveries: 'Recent deliveries',
+    history_limit: 'Rows in history lists', min_password_length: 'Minimum password length', currency: 'Currency',
+  },
 }
 const actions = {
   insert: { label: 'Added', className: 'border-blue-700 bg-blue-50 text-blue-800' },
@@ -22,7 +25,7 @@ const badge = (e: AuditEntry) =>
   e.table_name === 'stock_movements' && e.action === 'insert' ? movementActions[e.after?.direction === 'in' ? 'in' : 'out'] : actions[e.action]
 
 const show = (v: unknown) =>
-  v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString() : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v)
+  v === null || v === undefined || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString('en-US') : typeof v === 'boolean' ? (v ? 'yes' : 'no') : Array.isArray(v) ? v.join(', ') : String(v)
 
 // Department names change; look them up from the current list so entries show today's name.
 type Names = Record<string, { name: string }>
@@ -143,7 +146,7 @@ export default function AuditLog() {
                     <span className={`rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap ${b.className}`}>{b.label}</span>
                   </td>
                   <td className={cell}>
-                    <div className="font-bold">{show(item?.name)}</div>
+                    <div className="font-bold">{show(e.table_name === 'settings' ? 'Settings' : item?.name)}</div>
                     <div className="font-mono text-xs text-slate-500" title={e.record_id}>{show(item?.product_code ?? (item as Record<string, unknown> | undefined)?.code ?? e.record_id.slice(0, 8))}</div>
                   </td>
                   <td className={cell}><Changes entry={e} departments={departmentNames} /></td>
@@ -162,8 +165,8 @@ export default function AuditLog() {
 
       {entries && entries.length > 0 && (
         <p className="mt-6 text-sm text-slate-500">
-          Showing {entries.length.toLocaleString()} entr{entries.length === 1 ? 'y' : 'ies'}, newest first
-          {entries.length === LIMIT && ' (only the newest 500; narrow the dates to see older ones)'}
+          Showing {entries.length.toLocaleString('en-US')} entr{entries.length === 1 ? 'y' : 'ies'}, newest first
+          {entries.length === settings.history_limit && ` (only the newest ${settings.history_limit.toLocaleString('en-US')}; narrow the dates to see older ones)`}
         </p>
       )}
     </section>

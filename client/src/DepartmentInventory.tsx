@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, plural, type Department, type Movement } from './api'
-import { LOW_STOCK, Price } from './ItemTable'
+import { api, plural, settings, type Department, type Movement } from './api'
+import { Price } from './ItemTable'
 
 type StockRow = {
   item_id: string
@@ -10,7 +10,6 @@ type StockRow = {
   item: { id: string; name: string; product_code: string | null; unit: string; price: number | null } | null
 }
 
-const RECENT = 20
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
 
 export default function DepartmentInventory({ id }: { id: string }) {
@@ -27,7 +26,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
       (rows) => setStock(rows.sort((a, b) => (a.item?.name ?? '').localeCompare(b.item?.name ?? ''))),
       fail,
     )
-    api<Movement[]>(`/supply-out?department=${id}`).then((m) => setDeliveries(m.slice(0, RECENT)), fail)
+    api<Movement[]>(`/supply-out?department=${id}`).then((m) => setDeliveries(m.slice(0, settings.recent_deliveries)), fail)
   }, [id])
 
   if (department === null) {
@@ -56,7 +55,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
       <dl className="mb-7 grid gap-3 sm:grid-cols-3">
         {[
           ['Items', stock ? plural(stock.length) : '…'],
-          ['Total units', stock ? totalUnits.toLocaleString() : '…'],
+          ['Total units', stock ? totalUnits.toLocaleString('en-US') : '…'],
           ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
         ].map(([label, value]) => (
           <div key={label} className="border border-navy-100 bg-white px-5 py-4">
@@ -99,14 +98,14 @@ export default function DepartmentInventory({ id }: { id: string }) {
                 <td className={`${cell} font-bold`}>{r.item?.name ?? '—'}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{r.item?.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
-                  {r.quantity <= LOW_STOCK && (
+                  {r.quantity <= settings.low_stock_level && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{r.quantity.toLocaleString()}</span> <span className="text-slate-500">{r.item?.unit}</span>
+                  <span className="font-bold tabular-nums">{r.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{r.item?.unit}</span>
                 </td>
                 {/* Always the item's current price, so the owner's changes show here right away. */}
                 <td className={`${cell} text-right`}>{r.item && <Price price={r.item.price} unit={r.item.unit} />}</td>
-                <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString()}</td>
+                <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString('en-US')}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{day(r.last_received_at)}</td>
               </tr>
             ))}
@@ -144,7 +143,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
                   <tr key={m.id} className="border-t border-navy-50">
                     <td className="px-4 py-2.5 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-4 py-2.5 font-semibold">{m.item?.name ?? '—'}</td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                     <td className="px-4 py-2.5 text-slate-600">{m.note ?? '—'}</td>
                     <td className="px-4 py-2.5">{m.recorded_by?.username ?? '—'}</td>
                   </tr>
@@ -154,7 +153,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
           </table>
         </div>
       )}
-      {deliveries?.length === RECENT && <p className="mt-3 text-sm text-slate-500">Showing the latest {RECENT}. <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></p>}
+      {deliveries?.length === settings.recent_deliveries && <p className="mt-3 text-sm text-slate-500">Showing the latest {settings.recent_deliveries.toLocaleString('en-US')}. <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></p>}
     </section>
   )
 }

@@ -21,7 +21,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
   function onReleased(m: Movement) {
     setMovements((list) => [m, ...(list ?? [])])
     setItems((list) => list?.map((i) => (i.id === m.item_id ? { ...i, quantity: i.quantity - m.quantity } : i)) ?? null)
-    setDone(`Released ${m.quantity.toLocaleString()} ${m.item?.unit ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
+    setDone(`Released ${m.quantity.toLocaleString('en-US')} ${m.item?.unit ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
     close()
   }
 
@@ -33,7 +33,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
       <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-4xl font-bold">Supply Out</h1>
-          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString()} release${count === 1 ? '' : 's'}, newest first` : 'Loading…'}</p>
+          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString('en-US')} release${count === 1 ? '' : 's'}, newest first` : 'Loading…'}</p>
         </div>
         <ActionLink href="#/supply-out/new" icon="M5 12h14">Release stock</ActionLink>
       </div>
@@ -60,7 +60,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                   <td className={cell}>{m.department?.name ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
@@ -129,7 +129,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
           {items?.map((i) => (
             // Out-of-stock and unpriced items can't be released (the server checks too).
             <option key={i.id} value={i.id} disabled={i.quantity === 0 || i.price === null}>
-              {[i.name, i.product_code, `${i.quantity.toLocaleString()} ${i.unit} in stock`, i.price === null && 'needs price'].filter(Boolean).join(' · ')}
+              {[i.name, i.product_code, `${i.quantity.toLocaleString('en-US')} ${i.unit} in stock`, i.price === null && 'needs price'].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
@@ -152,7 +152,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         <textarea name="note" rows={2} className={field} />
       </label>
 
-      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString()} {selected.unit} of {selected.name} in stock.</p>}
+      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString('en-US')} {selected.unit} of {selected.name} in stock.</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">

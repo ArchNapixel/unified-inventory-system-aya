@@ -10,9 +10,10 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Master Dashboard** (admins only): a summary of item count, low-stock count and items needing a price, with Add item and Add department.
 - **Overall Inventory**: all items (search, price filter; admins edit and delete) and every stock movement, in (+) and out (−), newest first (latest 500). Encoders see it read-only and land here instead of the Master Dashboard.
 - **Supply In**: one "Add item" form for all stock arriving (item name, quantity, optional supplier and note). Typing a name suggests existing items: an existing item gets the quantity added, a new name creates the item (with an optional product code). Every delivery, including a new item's first stock, is an `in` movement in `stock_movements`, and the trigger raises the quantity. The page lists deliveries received, newest first; they also appear in the audit log.
-- **Navigation**: Master Dashboard (admins only) · Overall Inventory · Supply In · Supply Out · Departments, Audit Log and Accounts (admins only).
+- **Navigation**: Master Dashboard (admins only) · Overall Inventory · Supply In · Supply Out · Departments, Audit Log, Accounts and Settings (admins only).
+- **Settings** (admins only, last in the sidebar): low stock level, unit suggestions, default unit, recent deliveries on department pages, rows in history lists, minimum password length, and currency. Stored in a one-row `settings` table and applied everywhere right away; changes are recorded in the audit log. Every number shows comma thousands separators (1,000; ₱1,250.00).
 - **Accounts** (admins only): add accounts (username, password, role), edit username, role or password, and deactivate or reactivate. A deactivated account can't sign in and its open session ends on its next request. Accounts are never deleted, so the audit history keeps their names. You can't deactivate yourself or remove your own admin role.
-- **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at 10 or fewer units.
+- **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at or below the low stock level (Settings, default 10).
 - **Audit log**: a database trigger records every add, edit and delete on items with the date and time, the user, the action, and the values before and after. Entries can't be edited or deleted. The admin-only page filters by date range, user and item, and shows the newest 500 entries.
 - **Supply Out**: release stock to a department through a modal (item, quantity, department, note), and see the history of releases. Admins and encoders can both release stock. Each release is saved in a `stock_movements` table, and a database trigger lowers the item's quantity. Quantities can't go below 0, so you can't release more than is in stock. Items with movements can't be deleted. Releases also appear in the audit log.
 - **Departments** (admins only): add, rename, deactivate and reactivate the departments stock is released to. Supply Out lists active departments only. A department with releases can't be deleted, only deactivated, so the history always shows where stock went. Department changes are recorded in the audit log.
@@ -37,7 +38,7 @@ From a business-owner review of the app. These are optional jobs, not commitment
 
 ### 3. Per-item reorder levels
 
-- Each item has its own low-stock level; the LOW tag uses it instead of the fixed 10.
+- Each item has its own low-stock level; the LOW tag uses it instead of the one low stock level in Settings.
 
 ### 4. User management (admin)
 

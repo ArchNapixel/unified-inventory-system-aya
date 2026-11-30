@@ -129,3 +129,21 @@ create view department_stock with (security_invoker = true) as
   from stock_movements
   where direction = 'out'
   group by department_id, item_id;
+
+-- App settings: business values (thresholds, limits, lists, defaults, currency) that admins change on the Settings page.
+-- Exactly one row. Changes are recorded in the audit log.
+create table settings (
+  id uuid primary key default gen_random_uuid(),
+  singleton boolean not null default true unique check (singleton),
+  low_stock_level integer not null default 10 check (low_stock_level >= 0),
+  units text[] not null default array['pcs', 'box', 'ream', 'pack', 'bottle', 'set', 'kg', 'L'],
+  default_unit text not null default 'pcs' check (default_unit <> ''),
+  recent_deliveries integer not null default 20 check (recent_deliveries between 1 and 500),
+  history_limit integer not null default 500 check (history_limit between 50 and 5000),
+  min_password_length integer not null default 6 check (min_password_length between 6 and 72),
+  currency text not null default 'PHP' check (currency ~ '^[A-Z]{3}$')
+);
+alter table settings enable row level security;
+insert into settings default values;
+create trigger settings_audit after update on settings
+  for each row execute function log_change();

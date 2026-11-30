@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Account } from './api'
+import { api, post, settings, type Account } from './api'
 import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 // Admins add, edit, deactivate and reactivate accounts. Accounts are never deleted: their names stay on the audit history.
@@ -133,8 +133,8 @@ function AccountForm({ account, isMe, onSaved, onCancel }: FormProps) {
         <input name="username" required autoComplete="off" autoCapitalize="none" defaultValue={account?.username} autoFocus className={field} />
       </label>
       <label className="mb-4 block text-sm font-semibold">
-        {account ? 'New password' : 'Password'} <span className="font-normal text-slate-400">({account ? 'leave empty to keep the current one; ' : ''}at least 6 characters)</span>
-        <input name="password" type="password" required={!account} minLength={6} autoComplete="new-password" className={field} />
+        {account ? 'New password' : 'Password'} <span className="font-normal text-slate-400">({account ? 'leave empty to keep the current one; ' : ''}at least {settings.min_password_length.toLocaleString('en-US')} characters)</span>
+        <input name="password" type="password" required={!account} minLength={settings.min_password_length} autoComplete="new-password" className={field} />
       </label>
       <label className="mb-6 block text-sm font-semibold">
         Role

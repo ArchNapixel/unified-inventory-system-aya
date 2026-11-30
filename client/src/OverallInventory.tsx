@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, plural, type Item, type Movement } from './api'
+import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
 import ItemTable, { AddItemButton, UnitList } from './ItemTable'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton } from './Modal'
 
@@ -84,7 +84,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           : isAdmin ? <>No items yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add your first item</a>.</> : 'No items yet.'}
       />
 
-      {items && items.length > 0 && <p className="mt-6 text-sm text-slate-500">Showing {shown!.length.toLocaleString()} of {plural(items.length)}</p>}
+      {items && items.length > 0 && <p className="mt-6 text-sm text-slate-500">Showing {shown!.length.toLocaleString('en-US')} of {plural(items.length)}</p>}
 
       <h2 className="mt-12 font-display text-2xl font-bold">Stock movements</h2>
       <p className="mt-1 mb-5 text-sm text-slate-500">Every stock in and stock out, newest first.</p>
@@ -113,7 +113,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
                   </td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <span className={`font-bold tabular-nums ${isIn ? 'text-green-700' : 'text-red-700'}`}>
-                      <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{m.quantity.toLocaleString()}
+                      <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{m.quantity.toLocaleString('en-US')}
                     </span> <span className="text-slate-500">{m.item?.unit}</span>
                   </td>
                   <td className={cell}>{(isIn ? m.supplier : m.department?.name) ?? '—'}</td>
@@ -132,7 +132,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         </table>
       </div>
 
-      {movements?.length === 500 && <p className="mt-6 text-sm text-slate-500">Showing the newest 500 movements.</p>}
+      {movements?.length === settings.history_limit && <p className="mt-6 text-sm text-slate-500">Showing the newest {settings.history_limit.toLocaleString('en-US')} movements.</p>}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} title="Edit item" description="Change the item’s details and price. The new price applies everywhere, including every department.">
         {editing && <EditItemForm item={editing} onSaved={saved} onCancel={() => setEditing(null)} />}
@@ -177,7 +177,7 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
       </div>
       <UnitList />
       <label className="mb-6 block text-sm font-semibold">
-        Price per unit (₱) <span className="font-normal text-slate-400">(leave empty if not priced yet)</span>
+        Price per unit ({currencySymbol()}) <span className="font-normal text-slate-400">(leave empty if not priced yet)</span>
         <input name="price" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={item.price ?? ''} className={field} />
       </label>
 

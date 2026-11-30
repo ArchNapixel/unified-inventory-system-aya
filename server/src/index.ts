@@ -26,6 +26,29 @@ function friendly({ message, code, details }: DbError) {
   return message
 }
 
+type Settings = {
+  low_stock_level: number
+  units: string[]
+  default_unit: string
+  recent_deliveries: number
+  history_limit: number
+  min_password_length: number
+  currency: string
+}
+const settingsColumns = 'low_stock_level, units, default_unit, recent_deliveries, history_limit, min_password_length, currency'
+// Read per request so a change on the Settings page applies right away.
+async function getSettings() {
+  const { data, error } = await db.from('settings').select(settingsColumns).single()
+  if (error) throw new Error(`Settings could not be loaded: ${error.message}`)
+  return data as Settings
+}
+const historyLimit = async () => (await getSettings()).history_limit
+const n = (x: number) => x.toLocaleString('en-US')
+const shortPassword = async (p: unknown) => {
+  const min = (await getSettings()).min_password_length
+  return typeof p !== 'string' || p.length < min ? `Use a password of at least ${n(min)} characters.` : null
+}
+
 const send = (res: express.Response, { data, error }: { data: unknown; error: DbError | null }) =>
   error ? res.status(400).json({ error: friendly(error) }) : res.json(data)
 
@@ -71,7 +94,8 @@ app.post('/api/forgot-password', async (req, res) => {
 // `token` is the one-time access token from the reset email link.
 app.post('/api/reset-password', async (req, res) => {
   const { token, password } = req.body ?? {}
-  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'Use at least 6 characters.' })
+  const tooShort = await shortPassword(password)
+  if (tooShort) return res.status(400).json({ error: tooShort })
   const user = await userFor(token)
   if (!user) return res.status(400).json({ error: 'This reset link has expired. Request a new one from the sign-in screen.' })
   const { error } = await auth.admin.updateUserById(user.id, { password })
@@ -113,7 +137,11 @@ function itemFields(body: Record<string, unknown>) {
     fields.name = name
   }
   if ('product_code' in body) fields.product_code = text(body.product_code)
-  if ('unit' in body) fields.unit = text(body.unit) ?? 'pcs'
+  if ('unit' in body) {
+    const unit = text(body.unit)
+    if (!unit) return 'Enter the unit.'
+    fields.unit = unit
+  }
   if ('price' in body) {
     const raw = body.price
     const price = raw === null || raw === '' ? null : Number(raw)
@@ -139,14 +167,14 @@ app.delete('/api/items/:id', async (req, res) => {
 const movementColumns = '*, item:items(name, product_code, unit, price), department:departments(name, code), recorded_by:profiles(username)'
 
 // Every stock movement, in and out, for Overall Inventory.
-// ponytail: newest 500 only; add paging when history outgrows that.
+// ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/movements', async (_req, res) => {
-  send(res, await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(500))
+  send(res, await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(await historyLimit()))
 })
 
-// ponytail: newest 500 only; add paging when history outgrows that.
+// ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
-  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(500))
+  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(await historyLimit()))
 })
 
 // Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code, unit) creates one.
@@ -176,12 +204,12 @@ app.post('/api/supply-in', async (req, res) => {
   res.json({ item: item.data, movement: movement.data })
 })
 
-// ponytail: newest 500 only; add paging when history outgrows that.
+// ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 // Optional ?department=<id> narrows to one department's deliveries.
 app.get('/api/supply-out', async (req, res) => {
   let query = db.from('stock_movements').select(movementColumns).eq('direction', 'out')
   if (typeof req.query.department === 'string') query = query.eq('department_id', req.query.department)
-  send(res, await query.order('created_at', { ascending: false }).limit(500))
+  send(res, await query.order('created_at', { ascending: false }).limit(await historyLimit()))
 })
 
 // The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.
@@ -271,11 +299,11 @@ app.use('/api/audit-log', (_req, res, next) => {
 })
 
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code).
-// ponytail: newest 500 only; add paging when the log outgrows that.
+// ponytail: newest `history_limit` rows only (Settings); add paging when the log outgrows that.
 app.get('/api/audit-log', async (req, res) => {
   const { from, to, user, q } = req.query
   const columns: string = `*, user:profiles${user ? '!inner' : ''}(username)`
-  let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(500)
+  let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(await historyLimit())
   if (typeof from === 'string' && from) query = query.gte('at', from)
   if (typeof to === 'string' && to) query = query.lt('at', to)
   if (typeof user === 'string' && user) query = query.eq('user.username', user)
@@ -311,7 +339,6 @@ function accountFields(body: Record<string, unknown>) {
   if ('active' in body) fields.active = body.active === true
   return fields
 }
-const badPassword = (p: unknown) => typeof p !== 'string' || p.length < 6
 
 app.get('/api/accounts', async (_req, res) => {
   send(res, await db.from('profiles').select(accountColumns).order('username'))
@@ -322,7 +349,8 @@ app.post('/api/accounts', async (req, res) => {
   const fields = accountFields({ role: 'encoder', ...req.body, active: true })
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   if (!fields.username) return res.status(400).json({ error: 'Enter a username.' })
-  if (badPassword(req.body?.password)) return res.status(400).json({ error: 'Use a password of at least 6 characters.' })
+  const tooShort = await shortPassword(req.body?.password)
+  if (tooShort) return res.status(400).json({ error: tooShort })
   const taken = await db.from('profiles').select('id').eq('username', fields.username).maybeSingle()
   if (taken.data) return res.status(400).json({ error: 'That username is already taken.' })
   const created = await auth.admin.createUser({ email: `${fields.username}@inventory.local`, password: req.body.password, email_confirm: true })
@@ -337,7 +365,8 @@ app.patch('/api/accounts/:id', async (req, res) => {
   const { password, ...rest } = req.body ?? {}
   const fields = accountFields(rest)
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  if (password && badPassword(password)) return res.status(400).json({ error: 'Use a password of at least 6 characters.' })
+  const tooShort = password ? await shortPassword(password) : null
+  if (tooShort) return res.status(400).json({ error: tooShort })
   if (req.params.id === res.locals.userId && (fields.active === false || (fields.role && fields.role !== 'admin')))
     return res.status(400).json({ error: 'You can’t deactivate your own account or remove your own admin role.' })
   if (password) {
@@ -345,6 +374,52 @@ app.patch('/api/accounts/:id', async (req, res) => {
     if (error) return res.status(400).json({ error: error.message })
   }
   send(res, await db.from('profiles').update(fields).eq('id', req.params.id).select(accountColumns).single())
+})
+
+// Settings: every signed-in user reads them (their screens use them); only admins change them.
+app.get('/api/settings', async (_req, res) => {
+  send(res, await db.from('settings').select(settingsColumns).single())
+})
+
+const settingRanges = {
+  low_stock_level: ['Low stock level', 0, 1_000_000],
+  recent_deliveries: ['Recent deliveries', 1, 500],
+  history_limit: ['Rows in history lists', 50, 5_000],
+  min_password_length: ['Minimum password length', 6, 72],
+} as const
+
+// Validates the settings sent in `body`; returns only those fields, or an error message.
+function settingsFields(body: Record<string, unknown>) {
+  const fields: Partial<Settings> = {}
+  for (const [key, [label, min, max]] of Object.entries(settingRanges)) {
+    if (!(key in body)) continue
+    const value = Number(body[key])
+    if (!Number.isInteger(value) || value < min || value > max) return `${label} must be a whole number from ${n(min)} to ${n(max)}.`
+    fields[key as keyof typeof settingRanges] = value
+  }
+  if ('units' in body) {
+    const units = Array.isArray(body.units) ? [...new Set(body.units.map(text).filter((u): u is string => !!u))] : []
+    if (!units.length) return 'Add at least one unit.'
+    fields.units = units
+  }
+  if ('default_unit' in body) {
+    const unit = text(body.default_unit)
+    if (!unit) return 'Enter the default unit.'
+    fields.default_unit = unit
+  }
+  if ('currency' in body) {
+    const currency = text(body.currency)?.toUpperCase()
+    if (!currency || !Intl.supportedValuesOf('currency').includes(currency)) return 'Enter a 3-letter currency code, such as PHP or USD.'
+    fields.currency = currency
+  }
+  return fields
+}
+
+app.patch('/api/settings', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can change settings.' })
+  const fields = settingsFields(req.body ?? {})
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  send(res, await db.from('settings').update(fields).setHeader(...actor(res)).eq('singleton', true).select(settingsColumns).single())
 })
 
 const port = process.env.PORT ?? 3000

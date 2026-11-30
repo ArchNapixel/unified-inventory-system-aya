@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react'
-import { money, UNITS, type Item } from './api'
+import { money, settings, type Item } from './api'
 import { rowButton } from './Modal'
-
-export const LOW_STOCK = 10
 
 export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
   return (
@@ -17,12 +15,12 @@ export const NeedsPrice = () => (
   <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Needs price</span>
 )
 
-// "₱250.00 / ream", or the Needs price tag.
+// "₱250.00 / ream" (currency from Settings), or the Needs price tag.
 export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
   price === null ? <NeedsPrice /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
 
 // Suggestions for unit inputs: <input list="units">.
-export const UnitList = () => <datalist id="units">{UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+export const UnitList = () => <datalist id="units">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
 
 export const AddItemButton = () => <ActionLink href="#/supply-in/new" icon="M12 5v14M5 12h14">Add item</ActionLink>
 
@@ -62,10 +60,10 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
                 <td className={`${cell} font-bold`}>{i.name}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{i.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
-                  {i.quantity <= LOW_STOCK && (
+                  {i.quantity <= settings.low_stock_level && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{i.quantity.toLocaleString()}</span> <span className="text-slate-500">{i.unit}</span>
+                  <span className="font-bold tabular-nums">{i.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{i.unit}</span>
                 </td>
                 <td className={`${cell} text-right`}><Price price={i.price} unit={i.unit} /></td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>

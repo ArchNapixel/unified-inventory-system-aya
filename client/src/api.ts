@@ -66,10 +66,26 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
-export const plural = (n: number) => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`
+export const plural = (n: number) => `${n.toLocaleString('en-US')} item${n === 1 ? '' : 's'}`
 
-const peso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' })
-export const money = (n: number) => peso.format(n)
+export type Settings = {
+  low_stock_level: number
+  units: string[]
+  default_unit: string
+  recent_deliveries: number
+  history_limit: number
+  min_password_length: number
+  currency: string
+}
 
-// Units the Add item and Edit item forms suggest; any other unit can be typed.
-export const UNITS = ['pcs', 'box', 'ream', 'pack', 'bottle', 'set', 'kg', 'L']
+// Business values from the Settings page. App loads them right after sign-in, before any page renders,
+// and the Settings page updates this object when an admin saves.
+export const settings = {} as Settings
+
+// "₱1,250.00": en-US grouping (commas) and the currency's own symbol.
+export const money = (n: number, currency = settings.currency) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(n)
+
+// "₱", for labels such as "Price per unit (₱)".
+export const currencySymbol = () => new Intl.NumberFormat('en-US', { style: 'currency', currency: settings.currency, currencyDisplay: 'narrowSymbol' })
+  .formatToParts(0).find((p) => p.type === 'currency')?.value ?? settings.currency

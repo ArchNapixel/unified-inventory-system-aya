@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, plural, type Item } from './api'
-import { AddItemButton, LOW_STOCK } from './ItemTable'
+import { api, plural, settings, type Item } from './api'
+import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
 
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
@@ -15,7 +15,7 @@ export default function Dashboard() {
   const unpriced = items?.filter((i) => i.price === null).length ?? 0
   const stats = [
     { label: 'Items', value: items?.length },
-    { label: `Low stock (${LOW_STOCK} or fewer)`, value: items?.filter((i) => i.quantity <= LOW_STOCK).length },
+    { label: `Low stock (${settings.low_stock_level.toLocaleString('en-US')} or fewer)`, value: items?.filter((i) => i.quantity <= settings.low_stock_level).length },
     { label: 'Need a price', value: unpriced },
   ]
 
@@ -45,7 +45,7 @@ export default function Dashboard() {
         {stats.map((s) => (
           <div key={s.label} className="border border-navy-100 bg-white px-5 py-4">
             <dt className="text-sm text-slate-500">{s.label}</dt>
-            <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{items ? s.value!.toLocaleString() : '…'}</dd>
+            <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{items ? s.value!.toLocaleString('en-US') : '…'}</dd>
           </div>
         ))}
       </dl>

@@ -1,11 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { api, post, savedSession, type Department, type Session } from './api'
+import { api, post, savedSession, settings, type Department, type Session, type Settings as SettingsType } from './api'
 import Login from './Login'
 import Dashboard from './Dashboard'
 import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
 import Accounts from './Accounts'
+import Settings from './Settings'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
 import DepartmentInventory from './DepartmentInventory'
@@ -22,6 +23,7 @@ const pages = [
   { href: '#/departments', label: 'Departments', icon: 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2', adminOnly: true },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
   { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75', adminOnly: true },
+  { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', adminOnly: true },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -69,7 +71,17 @@ function useActiveDepartments(enabled: boolean) {
   return departments
 }
 
+// Pages read business values from `settings`, so nothing renders until they've loaded.
+function useSettings() {
+  const [state, setState] = useState<'loading' | 'ready' | string>('loading')
+  useEffect(() => {
+    api<SettingsType>('/settings').then((s) => { Object.assign(settings, s); setState('ready') }, (e) => setState(e.message))
+  }, [])
+  return state
+}
+
 function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  const settingsState = useSettings()
   const isAdmin = session.role === 'admin'
   const hashRoute = useSyncExternalStore(subscribe, () => location.hash || '#/')
   // Encoders don't see the Master Dashboard; their home is Overall Inventory.
@@ -142,9 +154,12 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
 
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-12">
         <div className="mx-auto max-w-5xl">
-          {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
+          {settingsState === 'loading' ? <p className="text-sm text-slate-500">Loading…</p>
+            : settingsState !== 'ready' ? <p role="alert" className="text-sm text-red-600">Settings couldn’t be loaded: {settingsState}. Refresh the page to try again.</p>
+            : route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
+            : route === '#/settings' && isAdmin ? <Settings />
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />

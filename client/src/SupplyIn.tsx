@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Item, type Movement } from './api'
+import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
 import { AddItemButton, UnitList } from './ItemTable'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
@@ -23,8 +23,8 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
     setMovements((list) => [movement, ...(list ?? [])])
     setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
     setDone(isNew
-      ? `Added “${item.name}” with ${item.quantity.toLocaleString()} ${item.unit} in stock.${item.price === null ? ' It needs a price before it can be released.' : ''}`
-      : `Added ${movement.quantity.toLocaleString()} ${item.unit} of ${item.name}. Now ${item.quantity.toLocaleString()} ${item.unit} in stock.`)
+      ? `Added “${item.name}” with ${item.quantity.toLocaleString('en-US')} ${item.unit} in stock.${item.price === null ? ' It needs a price before it can be released.' : ''}`
+      : `Added ${movement.quantity.toLocaleString('en-US')} ${item.unit} of ${item.name}. Now ${item.quantity.toLocaleString('en-US')} ${item.unit} in stock.`)
     close()
   }
 
@@ -36,7 +36,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
       <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-4xl font-bold">Supply In</h1>
-          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString()} deliver${count === 1 ? 'y' : 'ies'} received, newest first` : 'Loading…'}</p>
+          <p className="mt-1 text-sm text-slate-500">{movements ? `${count.toLocaleString('en-US')} deliver${count === 1 ? 'y' : 'ies'} received, newest first` : 'Loading…'}</p>
         </div>
         <AddItemButton />
       </div>
@@ -63,7 +63,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString()}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
                   <td className={cell}>{m.supplier ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}>{m.note ?? '—'}</td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
@@ -117,11 +117,11 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
         <input name="name" required autoFocus list="item-names" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} className={field} />
       </label>
       <datalist id="item-names">
-        {items?.map((i) => <option key={i.id} value={i.name}>{[i.product_code, `${i.quantity.toLocaleString()} in stock`].filter(Boolean).join(' · ')}</option>)}
+        {items?.map((i) => <option key={i.id} value={i.name}>{[i.product_code, `${i.quantity.toLocaleString('en-US')} in stock`].filter(Boolean).join(' · ')}</option>)}
       </datalist>
       <p className="mb-4 text-sm text-slate-500">
         {existing
-          ? <>Existing item · {existing.quantity.toLocaleString()} {existing.unit} in stock. This adds to it.</>
+          ? <>Existing item · {existing.quantity.toLocaleString('en-US')} {existing.unit} in stock. This adds to it.</>
           : typed ? 'New item.' : 'Start typing to pick an existing item.'}
       </p>
 
@@ -144,14 +144,14 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
         ) : (
           <label className="block text-sm font-semibold">
             Unit
-            <input name="unit" required list="units" autoComplete="off" defaultValue="pcs" className={field} />
+            <input name="unit" required list="units" autoComplete="off" defaultValue={settings.default_unit} className={field} />
             <UnitList />
           </label>
         )}
       </div>
       {!existing && isAdmin && (
         <label className="mb-4 block text-sm font-semibold">
-          Price per unit (₱) <span className="font-normal text-slate-400">(optional, you can set it later)</span>
+          Price per unit ({currencySymbol()}) <span className="font-normal text-slate-400">(optional, you can set it later)</span>
           <input name="price" type="number" min={0} step="0.01" inputMode="decimal" className={field} />
         </label>
       )}
