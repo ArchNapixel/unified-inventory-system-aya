@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
-import { AddItemButton, UnitList } from './ItemTable'
+import { AddItemButton, UnitList, useItemName } from './ItemTable'
 import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
@@ -114,7 +114,7 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
       </div>
       {movements && <Pager pager={page} total={movements.length} noun={['delivery', 'deliveries']} />}
 
-      <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Pick an existing item to add to it, or type a new name to create one.">
+      <Modal open={adding} onClose={close} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
         <AddItemForm items={items} isAdmin={isAdmin} onReceived={onReceived} />
       </Modal>
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
@@ -125,13 +125,20 @@ export default function SupplyIn({ adding, isAdmin }: { adding: boolean; isAdmin
 type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Received, isNew: boolean) => void }
 
 function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
-  const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
+  const [picked, setPicked] = useState('') // which item, when several share the typed name
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // The product code decides the item: a known code adds to that item, a new one creates an item (even when the
+  // name is taken under another code). No code: matched by name (any case), after the spelling fix on leaving the box.
+  const codeTyped = code.trim().toUpperCase()
+  const byCode = codeTyped ? items?.find((i) => i.product_code?.toUpperCase() === codeTyped) : undefined
+  const name = byCode?.name ?? nameBox.name
   const typed = name.trim().toLowerCase()
-  // ponytail: exact name match (any case); a near-miss spelling creates a new item.
-  const existing = typed ? items?.find((i) => i.name.toLowerCase() === typed) : undefined
+  const sameName = !codeTyped && typed ? items?.filter((i) => i.name.toLowerCase() === typed) ?? [] : []
+  const existing = byCode ?? (sameName.length === 1 ? sameName[0] : sameName.find((i) => i.id === picked))
   // Guess from each saved item's largest unit (what stock usually arrives in).
   const guess = !existing && typedUnit === null
     ? guessUnit(name, (items ?? []).flatMap((i) => ordered(i.units).slice(0, 1).map((u) => ({ name: i.name, unit: u.name }))))
@@ -156,25 +163,37 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
 
   return (
     <form onSubmit={add}>
+      <label className="mb-4 block text-sm font-semibold">
+        Product code <span className="font-normal text-slate-400">(optional)</span>
+        <input name="product_code" autoFocus list="item-codes" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
+      </label>
+      <datalist id="item-codes">
+        {items?.filter((i) => i.product_code).map((i) => <option key={i.id} value={i.product_code!}>{i.name}</option>)}
+      </datalist>
       <label className="mb-1 block text-sm font-semibold">
         Item name
-        <input name="name" required autoFocus list="item-names" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} className={field} />
+        <input name="name" required list="item-names" autoComplete="off" value={name} readOnly={!!byCode} onChange={nameBox.onChange} onBlur={byCode ? undefined : nameBox.onBlur} className={`${field} read-only:bg-slate-100`} />
+        {!byCode && nameBox.note}
       </label>
       <datalist id="item-names">
-        {items?.map((i) => <option key={i.id} value={i.name}>{[i.product_code, `${stockText(i)} in stock`].filter(Boolean).join(' · ')}</option>)}
+        {items?.map((i) => <option key={i.id} value={i.name}>{[i.product_code ?? 'No code', `${stockText(i)} in stock`].join(' · ')}</option>)}
       </datalist>
-      <p className="mb-4 text-sm text-slate-500">
-        {existing
-          ? <>Existing item · {stockText(existing)} in stock. This adds to it.</>
-          : typed ? 'New item.' : 'Start typing to pick an existing item.'}
-      </p>
-
-      {!existing && (
-        <label className="mb-4 block text-sm font-semibold">
-          Product code <span className="font-normal text-slate-400">(optional)</span>
-          <input name="product_code" className={field} />
+      {sameName.length > 1 && (
+        <label className="mt-3 block text-sm font-semibold">
+          {sameName.length.toLocaleString('en-US')} items are called “{sameName[0].name}”. Which one arrived?
+          <select required value={picked} onChange={(e) => setPicked(e.target.value)} className={field}>
+            <option value="">Choose by product code</option>
+            {sameName.map((i) => <option key={i.id} value={i.id}>{i.product_code ?? 'No code'} · {stockText(i)} in stock</option>)}
+          </select>
         </label>
       )}
+      <p className="mt-1 mb-4 text-sm text-slate-500">
+        {existing
+          ? <>Existing item{existing.product_code && <> <span className="font-mono">{existing.product_code}</span></>} · {stockText(existing)} in stock. This adds to it.</>
+          : sameName.length > 1 ? null
+          : typed ? (codeTyped ? <>New item with code <span className="font-mono">{codeTyped}</span>.</> : 'New item.')
+          : 'Enter a product code, or start typing a name to pick an existing item.'}
+      </p>
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
           Quantity

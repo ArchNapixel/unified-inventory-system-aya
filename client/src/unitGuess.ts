@@ -28,6 +28,9 @@ const starter: Record<string, string> = {
   shirt: 'pcs', pants: 'pcs', fabric: 'm', cloth: 'm', thread: 'spool', button: 'pack',
 }
 
+// Also the spelling checker's first dictionary (spelling.ts).
+export const starterWords = [...Object.keys(starter), ...Object.values(starter)].flatMap((k) => k.split(' '))
+
 const filler = new Set(['a', 'an', 'and', 'with', 'of', 'the', 'for', 'in', 'sa', 'ng', 'at', 'na'])
 
 // "Ball-Pens (Blue)" → ['ball', 'pen', 'blue']: lowercase, no punctuation or filler words, simple plurals made singular.

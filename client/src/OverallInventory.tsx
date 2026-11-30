@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
-import ItemTable, { AddItemButton } from './ItemTable'
-import { inStock, isLow, needsPrice, ordered, qty } from './units'
+import ItemTable, { AddItemButton, useItemName } from './ItemTable'
+import { inStock, needsPrice, ordered, qty } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import ItemHistory from './ItemHistory'
 import { MovementNote } from './Reversal'
@@ -45,10 +45,9 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
 
   const unpriced = items?.filter(needsPrice).length ?? 0
   const f = itemFilter.filters
-  const low = settings.low_stock_level
   const shown = items && items.filter((i) =>
     matches(f.q, i.name, i.product_code, i.added_by?.username)
-    && (!f.stock || (f.stock === 'out' ? !inStock(i) : f.stock === 'low' ? isLow(i, low) : inStock(i)))
+    && (!f.stock || (f.stock === 'out') !== inStock(i))
     && (!f.price || (f.price === 'none') === needsPrice(i))
     && (!f.unit || i.units.some((u) => u.name === f.unit))
     && (!f.user || i.added_by?.username === f.user)
@@ -95,7 +94,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           filter={itemFilter}
           search={{ key: 'q', label: 'Search items', placeholder: 'Search items by name, code or user' }}
           fields={[
-            { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'Out of stock'], ['in', 'In stock']] },
+            { key: 'stock', label: 'Stock', options: [['in', 'In stock'], ['out', 'Out of stock']] },
             { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
             { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
@@ -170,7 +169,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
       </>)}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item" description="Change the item’s details and each unit’s price. New prices apply everywhere, including every department.">
-        {editing && <EditItemForm item={editing} onSaved={saved} onCancel={() => setEditing(null)} />}
+        {editing && <EditItemForm item={editing} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
       <ConfirmDelete name={deleting?.name} noun="item" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
@@ -180,7 +179,9 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
 
 // Admins edit the item's name and code, and per unit: price, contents ("1 box = 50 pc") and decimals.
 // Stock is never edited here; it changes only through deliveries, releases and reversals.
-function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item: Item) => void; onCancel: () => void }) {
+// `names`: the other items' names, for the spelling fix (its own old name isn't one, so fixing a typo in it sticks).
+function EditItemForm({ item, names, onSaved, onCancel }: { item: Item; names: string[]; onSaved: (item: Item) => void; onCancel: () => void }) {
+  const nameBox = useItemName(item.name, names)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [newName, setNewName] = useState('') // Add unit row: once named, the Contains lists offer it
@@ -218,11 +219,12 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
       <div className="mb-5 grid gap-4 sm:grid-cols-[1fr_16rem]">
         <label className="block text-sm font-semibold">
           Name
-          <input name="name" required defaultValue={item.name} autoFocus className={field} />
+          <input name="name" required value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus className={field} />
+          {nameBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Product code <span className="font-normal text-slate-400">(optional)</span>
-          <input name="product_code" defaultValue={item.product_code ?? ''} className={field} />
+          <input name="product_code" defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
         </label>
       </div>
 

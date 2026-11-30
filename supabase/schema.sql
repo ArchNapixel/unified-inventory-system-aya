@@ -21,6 +21,34 @@ create table items (
 );
 alter table items enable row level security;
 
+-- Title Case that keeps the rest of each word as typed (PVC, iPhone, 750ml): the first letter after a space or
+-- punctuation is capitalized. Same rule as titleCase in client/src/spelling.ts.
+create function title_case(s text) returns text language plpgsql immutable as $$
+declare
+  result text := '';
+  prev text := ' ';
+  ch text;
+begin
+  for i in 1..coalesce(length(s), 0) loop
+    ch := substr(s, i, 1);
+    if prev !~ '[[:alnum:]''’]' then ch := upper(ch); end if;
+    result := result || ch;
+    prev := ch;
+  end loop;
+  return result;
+end $$;
+
+-- Every save, from any path: names tidied to single spaces and Title Case, product codes uppercase (blank = none).
+create function normalize_item() returns trigger language plpgsql as $$
+begin
+  new.name := title_case(regexp_replace(trim(new.name), '\s+', ' ', 'g'));
+  new.product_code := nullif(upper(trim(new.product_code)), '');
+  return new;
+end $$;
+
+create trigger items_normalize before insert or update of name, product_code on items
+  for each row execute function normalize_item();
+
 -- Audit log: every insert/update/delete on audited tables, written by a trigger so no write path can skip it.
 create table audit_log (
   id bigint generated always as identity primary key,

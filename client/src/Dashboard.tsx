@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api, plural, settings, type Item } from './api'
+import { api, plural, type Item } from './api'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
-import { isLow, needsPrice } from './units'
+import { needsPrice } from './units'
 
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
@@ -16,7 +16,6 @@ export default function Dashboard() {
   const unpriced = items?.filter(needsPrice).length ?? 0
   const stats = [
     { label: 'Items', value: items?.length },
-    { label: `Low stock (${settings.low_stock_level.toLocaleString('en-US')} or fewer)`, value: items?.filter((i) => isLow(i, settings.low_stock_level)).length },
     { label: 'Need a price', value: unpriced },
   ]
 
@@ -42,7 +41,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <dl className="grid gap-4 sm:grid-cols-3">
+      <dl className="grid gap-4 sm:grid-cols-2">
         {stats.map((s) => (
           <div key={s.label} className="border border-navy-100 bg-white px-5 py-4">
             <dt className="text-sm text-slate-500">{s.label}</dt>
