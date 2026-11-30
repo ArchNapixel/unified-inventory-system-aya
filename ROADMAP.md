@@ -7,9 +7,10 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Login**: username or email + password, through the Express API (Supabase Auth behind it).
 - **Forgot password**: emailed reset link → "Set a new password" screen.
 - **Roles**: `admin` and `encoder`, stored in `profiles`. Only admins can delete items.
-- **Master Dashboard**: all items with who added them and when.
+- **Master Dashboard** (admins only): a summary of item count, low-stock count and items needing a price, with Add item and Add department.
+- **Overall Inventory**: all items (search, price filter; admins edit and delete) and every stock movement, in (+) and out (−), newest first (latest 500). Encoders see it read-only and land here instead of the Master Dashboard.
 - **Supply In**: one "Add item" form for all stock arriving (item name, quantity, optional supplier and note). Typing a name suggests existing items: an existing item gets the quantity added, a new name creates the item (with an optional product code). Every delivery, including a new item's first stock, is an `in` movement in `stock_movements`, and the trigger raises the quantity. The page lists deliveries received, newest first; they also appear in the audit log.
-- **Navigation**: Master Dashboard · Supply In · Supply Out · Departments and Audit Log (admins only).
+- **Navigation**: Master Dashboard (admins only) · Overall Inventory · Supply In · Supply Out · Departments and Audit Log (admins only).
 - **Master Dashboard design**: navy sidebar, search by name, code or user, LOW tag at 10 or fewer units.
 - **Audit log**: a database trigger records every add, edit and delete on items with the date and time, the user, the action, and the values before and after. Entries can't be edited or deleted. The admin-only page filters by date range, user and item, and shows the newest 500 entries.
 - **Supply Out**: release stock to a department through a modal (item, quantity, department, note), and see the history of releases. Admins and encoders can both release stock. Each release is saved in a `stock_movements` table, and a database trigger lowers the item's quantity. Quantities can't go below 0, so you can't release more than is in stock. Items with movements can't be deleted. Releases also appear in the audit log.

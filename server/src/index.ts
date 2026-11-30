@@ -129,6 +129,12 @@ app.delete('/api/items/:id', async (req, res) => {
 
 const movementColumns = '*, item:items(name, product_code, unit, price), department:departments(name, code), recorded_by:profiles(username)'
 
+// Every stock movement, in and out, for Overall Inventory.
+// ponytail: newest 500 only; add paging when history outgrows that.
+app.get('/api/movements', async (_req, res) => {
+  send(res, await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(500))
+})
+
 // ponytail: newest 500 only; add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
   send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'in').order('created_at', { ascending: false }).limit(500))

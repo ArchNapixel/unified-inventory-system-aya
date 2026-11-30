@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api, post, savedSession, type Department, type Session } from './api'
 import Login from './Login'
 import Dashboard from './Dashboard'
+import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
 import SupplyOut from './SupplyOut'
@@ -13,7 +14,8 @@ const hash = new URLSearchParams(location.hash.slice(1))
 if (hash.has('access_token') || hash.has('error')) history.replaceState(null, '', location.pathname)
 
 const pages = [
-  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', adminOnly: true },
+  { href: '#/inventory', label: 'Overall Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
   { href: '#/departments', label: 'Departments', icon: 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2', adminOnly: true },
@@ -66,8 +68,10 @@ function useActiveDepartments(enabled: boolean) {
 }
 
 function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
-  const route = useSyncExternalStore(subscribe, () => location.hash || '#/')
   const isAdmin = session.role === 'admin'
+  const hashRoute = useSyncExternalStore(subscribe, () => location.hash || '#/')
+  // Encoders don't see the Master Dashboard; their home is Overall Inventory.
+  const route = !isAdmin && hashRoute === '#/' ? '#/inventory' : hashRoute
   const departments = useActiveDepartments(isAdmin)
   const inDepartment = route.startsWith('#/departments/') && route !== '#/departments/new'
   // null = follow the route (open while viewing a department); the toggle overrides it.
@@ -141,7 +145,9 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
-            : <Dashboard session={session} />}
+            : route === '#/inventory' ? <OverallInventory isAdmin={isAdmin} />
+            : isAdmin ? <Dashboard />
+            : <OverallInventory isAdmin={false} />}
         </div>
       </main>
     </div>
