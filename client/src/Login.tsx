@@ -50,7 +50,7 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
   // Same navy frame as the app's sidebar and table headers, so sign-in looks like the same product.
   return (
     <main className="flex min-h-screen items-center justify-center bg-navy-50 p-6 text-navy-900">
-      <form onSubmit={submit} className="w-full max-w-sm border border-t-4 border-navy-100 border-t-navy-900 bg-white p-8">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-lg border border-t-4 border-navy-100 border-t-navy-900 bg-white p-8">
         <h1 className="font-display text-4xl font-bold">Inventory</h1>
         <p className="mb-6 text-sm text-slate-500">{subtitle[mode]}</p>
 

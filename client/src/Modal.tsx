@@ -26,7 +26,7 @@ export default function Modal({ open, onClose, title, description, children, wid
       aria-label={title}
       onClose={onClose}
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
-      className={`m-auto w-[calc(100%-2rem)] ${wide ? 'max-w-5xl' : 'max-w-xl'} border border-navy-100 bg-white p-0 text-navy-900 shadow-xl backdrop:bg-navy-950/50`}
+      className={`m-auto w-[calc(100%-2rem)] ${wide ? 'max-w-5xl' : 'max-w-xl'} rounded-lg border border-navy-100 bg-white p-0 text-navy-900 shadow-xl backdrop:bg-navy-950/50`}
     >
       <div className="p-6 sm:p-8">
         <h2 className={`font-display text-3xl font-bold ${description ? '' : 'mb-6'}`}>{title}</h2>
@@ -48,7 +48,7 @@ export function Toast({ message, onClose }: { message: string; onClose: () => vo
   return (
     <div role="status" className="pointer-events-none fixed top-4 right-4 z-50 max-w-sm">
       {message && (
-        <div className="pointer-events-auto flex items-start gap-3 rounded-sm border border-navy-100 bg-white py-3 pr-2 pl-4 text-sm font-semibold text-navy-900 shadow-lg motion-safe:animate-toast-in">
+        <div className="pointer-events-auto flex items-start gap-3 rounded-lg border border-navy-100 bg-white py-3 pr-2 pl-4 text-sm font-semibold text-navy-900 shadow-lg motion-safe:animate-toast-in">
           <span aria-hidden className="text-blue-700">✓</span>
           <p className="flex-1">{message}</p>
           <button onClick={onClose} aria-label="Close message" className="-my-1 rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">×</button>

@@ -97,7 +97,7 @@ export function FilterBar<T extends Filters>({ filter, search, fields }: BarProp
           id={panelId}
           role="group"
           aria-label="Filters"
-          className="absolute top-full right-0 z-20 mt-2 w-full border border-navy-100 bg-white shadow-lg sm:w-[32rem]"
+          className="absolute top-full right-0 z-20 mt-2 w-full rounded-lg border border-navy-100 bg-white shadow-lg sm:w-[32rem]"
         >
           <div className="grid gap-4 p-5 sm:grid-cols-2">
             {fields.map((field) => 'key' in field ? (

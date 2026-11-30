@@ -132,7 +132,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           [`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…'],
           ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
         ].map(([label, value]) => (
-          <div key={label} className="border border-navy-100 bg-white px-4 py-2">
+          <div key={label} className="rounded-lg border border-navy-100 bg-white px-4 py-2">
             <dt className="text-sm text-slate-500">{label}</dt>
             <dd className="font-display text-2xl font-bold tabular-nums">{value}</dd>
           </div>
@@ -157,7 +157,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         ]}
       />
 
-      <div className="overflow-x-auto border border-navy-900 bg-white">
+      <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
@@ -233,7 +233,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />
-        <div className="overflow-x-auto border border-navy-100 bg-white">
+        <div className="overflow-x-auto rounded-lg border border-navy-100 bg-white">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-navy-100 bg-navy-50 text-slate-600">
               <tr>

@@ -36,7 +36,7 @@ export default function Dashboard() {
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {notReady > 0 && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
           <p><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'isn’t' : 'aren’t'} ready to release.</span> Set every unit’s price and what each pack holds before stock can go to a department.</p>
           <a href="#/inventory" className="font-semibold underline underline-offset-2">Go to Overall Inventory</a>
         </div>
@@ -44,7 +44,7 @@ export default function Dashboard() {
 
       <dl className="grid gap-4 sm:grid-cols-2">
         {stats.map((s) => (
-          <div key={s.label} className="border border-navy-100 bg-white px-5 py-4">
+          <div key={s.label} className="rounded-lg border border-navy-100 bg-white px-5 py-4">
             <dt className="text-sm text-slate-500">{s.label}</dt>
             <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{items ? s.value!.toLocaleString('en-US') : '…'}</dd>
           </div>

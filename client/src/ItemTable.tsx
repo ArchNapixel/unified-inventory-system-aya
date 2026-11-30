@@ -94,7 +94,7 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
   const columns = 7 + (actions ? 1 : 0)
 
   return (
-    <div className="overflow-x-auto border border-navy-900 bg-white">
+    <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
       <table className="w-full text-left text-sm">
         <thead className="bg-navy-900 text-white">
           <tr>

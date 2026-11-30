@@ -108,7 +108,7 @@ export default function Settings() {
         </nav>
 
         {/* Keyed by category so each form starts from the saved values. */}
-        <form key={category.id} onSubmit={save} className="min-w-0 border border-navy-100 bg-white">
+        <form key={category.id} onSubmit={save} className="min-w-0 rounded-lg border border-navy-100 bg-white">
           <h2 className="px-6 py-3 font-display text-xl font-bold">{category.title}</h2>
 
           {category.rows.map((r) => r.name === 'currency' ? <CurrencyRow key={r.name} /> : (

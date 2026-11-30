@@ -69,7 +69,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
       <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
-      <div className="overflow-x-auto border border-navy-900 bg-white">
+      <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-navy-900 text-white">
             <tr>
@@ -206,7 +206,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
       </div>
 
       {selected && (missing.length
-        ? <p role="status" className="-mt-3 mb-5 border border-amber-700 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        ? <p role="status" className="-mt-3 mb-5 rounded-lg border border-amber-700 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <span className="font-bold">{selected.name} isn’t ready to release.</span> Set {missing.join(', ')} first.{' '}
             {isAdmin ? <a href="#/inventory" className="font-semibold underline underline-offset-2">Edit it in Overall Inventory</a> : 'Ask the owner to set them.'}
           </p>
