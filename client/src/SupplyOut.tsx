@@ -4,7 +4,7 @@ import { ActionLink } from './ItemTable'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { adjust, ordered, qty, stockText } from './units'
+import { adjust, missingSetup, ordered, qty, stockText } from './units'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
 
@@ -123,14 +123,17 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const selected = items?.find((i) => i.id === itemId)
-  // A unit can be released when it has stock and a price (the server checks too).
-  const releasable = (u: Unit) => u.stock > 0 && u.price !== null
+  // What the chosen item still needs before it can leave central (release_stock checks the same).
+  const missing = selected ? missingSetup(selected) : []
+  // A unit can be released when it has stock and its item is ready, which includes every unit's price.
+  const releasable = (u: Unit) => u.stock > 0 && !missing.length
   const unit = selected?.units.find((u) => u.id === unitId)
 
   function pickItem(id: string) {
     setItemId(id)
     // Preselect the unit when only one can be released.
-    const choices = items?.find((i) => i.id === id)?.units.filter(releasable) ?? []
+    const item = items?.find((i) => i.id === id)
+    const choices = item && !missingSetup(item).length ? item.units.filter((u) => u.stock > 0) : []
     setUnitId(choices.length === 1 ? choices[0].id : '')
   }
 
@@ -146,17 +149,17 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
     }
   }
 
-  const missing = items?.length === 0
+  const blocked = items?.length === 0
     ? <>There are no items to release yet. <a href="#/supply-in/new" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</>
     : departments?.length === 0
       ? isAdmin
         ? <>No departments yet. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">Add a department</a> to release stock to.</>
         : <>No departments yet. Ask an admin to add the departments stock is released to.</>
       : null
-  if (missing) {
+  if (blocked) {
     return (
       <div>
-        <p className="mb-6 text-sm">{missing}</p>
+        <p className="mb-6 text-sm">{blocked}</p>
         <button type="button" onClick={close} className={secondaryButton}>Close</button>
       </div>
     )
@@ -169,8 +172,8 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         <select required value={itemId} onChange={(e) => pickItem(e.target.value)} autoFocus className={field}>
           <option value="" disabled>{items ? 'Choose an item' : 'Loading items…'}</option>
           {items?.map((i) => (
-            <option key={i.id} value={i.id} disabled={!i.units.some(releasable)}>
-              {[i.name, i.product_code, `${stockText(i)} in stock`].filter(Boolean).join(' · ')}
+            <option key={i.id} value={i.id} disabled={!i.units.some((u) => u.stock > 0)}>
+              {[i.name, i.product_code, `${stockText(i)} in stock`, missingSetup(i).length ? 'not ready' : ''].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
@@ -202,11 +205,16 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         </label>
       </div>
 
-      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{stockText(selected)} of {selected.name} in stock.{selected.units.some((u) => u.price === null) && ' Units without a price can’t be released yet.'}</p>}
+      {selected && (missing.length
+        ? <p role="status" className="-mt-3 mb-5 border border-amber-700 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <span className="font-bold">{selected.name} isn’t ready to release.</span> Set {missing.join(', ')} first.{' '}
+            {isAdmin ? <a href="#/inventory" className="font-semibold underline underline-offset-2">Edit it in Overall Inventory</a> : 'Ask the owner to set them.'}
+          </p>
+        : <p className="-mt-3 mb-5 text-sm text-slate-500">{stockText(selected)} of {selected.name} in stock.</p>)}
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">
-        <button disabled={busy || !items || !departments} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
+        <button disabled={busy || !items || !departments || missing.length > 0} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
         <button type="button" onClick={close} className={secondaryButton}>Cancel</button>
       </div>
     </form>

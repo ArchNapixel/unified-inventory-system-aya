@@ -26,6 +26,18 @@ export const ordered = <U extends UnitLike>(units: U[]) =>
 export const inStock = (item: ItemLike) => item.units.some((u) => u.stock > 0)
 export const needsPrice = (item: ItemLike) => item.units.some((u) => u.price === null)
 
+// What an item still needs before central can release it ("the price of pc", "what 1 box holds"); empty = ready.
+// Every unit needs a price, and every unit but the newest one without contents (usually the smaller unit the admin
+// added last) needs what it holds. Same rule as item_setup_missing in supabase/schema.sql, which enforces it.
+export function missingSetup(item: ItemLike) {
+  const byAge = [...item.units].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  return [
+    ...byAge.filter((u) => u.price === null).map((u) => `the price of ${u.name}`),
+    ...byAge.filter((u) => !u.contains_unit_id).slice(0, -1).map((u) => `what 1 ${u.name} holds`),
+  ]
+}
+export const isReady = (item: ItemLike) => missingSetup(item).length === 0
+
 // "2 case · 4 box", or "0 box" when there's no stock.
 export function stockText(item: ItemLike) {
   const units = ordered(item.units)

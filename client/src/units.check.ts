@@ -1,5 +1,5 @@
 // Self-check for units.ts. Run: node client/src/units.check.ts
-import { adjust, ordered, stockText, type UnitLike } from './units.ts'
+import { adjust, missingSetup, ordered, stockText, type UnitLike } from './units.ts'
 
 const unit = (id: string, stock: number, contains: number | null = null, inner: string | null = null, created_at = '2026-01-01'): UnitLike =>
   ({ id, name: id, contains, contains_unit_id: inner, price: 1, stock, created_at })
@@ -24,6 +24,12 @@ check('unlinked after linked, oldest first', ordered(mixed.units).map((u) => u.i
 check('no stock shows 0 in the largest unit', stockText({ units: [unit('pc', 0), unit('box', 0, 50, 'pc')] }), '0 box')
 check('decimals and commas', stockText({ units: [{ ...unit('kg', 1250.5), name: 'kg' }] }), '1,250.5 kg')
 check('adjust one unit', adjust(pen, 'box', -2).units.map((u) => u.stock), [35, 1, 1])
+
+// Ready to release: every unit priced, and every unit but the newest without contents says what it holds.
+check('linked and priced chain is ready', missingSetup(pen), [])
+check('one priced unit is ready', missingSetup({ units: [unit('box', 5)] }), [])
+check('unpriced and unlinked units are named', missingSetup({ units: [unit('box', 5), { ...unit('pc', 0, null, null, '2026-02-01'), price: null }] }),
+  ['the price of pc', 'what 1 box holds'])
 
 if (failed) throw new Error(`${failed} unit checks failed`)
 console.log('All unit checks pass.')

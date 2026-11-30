@@ -27,7 +27,7 @@ begin
     perform release_stock(box, 1, dept, null, null);
     raise exception 'releasing an unpriced unit should fail';
   exception when raise_exception then
-    if sqlerrm not like '%has no price yet%' then raise; end if;
+    if sqlerrm not like '%isn''t ready to release: set the price of box.' then raise; end if;
   end;
 
   update item_units set price = 450 where id = box;
@@ -102,6 +102,14 @@ begin
   assert (select b.quantity from stock_balances b join item_units u on u.id = b.unit_id
           where u.item_id = pen and u.name = 'kg' and b.department_id is null) = 2.5, 'receiving 2.5 kg adds a kg unit with 2.5';
 
+  -- The item now has an unpriced kg not linked to box: none of it can leave central until both are set.
+  begin
+    perform release_stock(box, 1, dept, null, null);
+    raise exception 'releasing an item that isn''t ready should fail';
+  exception when raise_exception then
+    if sqlerrm not like '%isn''t ready to release: set the price of kg, what 1 box holds.' then raise; end if;
+  end;
+
   -- Opening packs at the department (it holds 15 box from the release above).
   declare
     pc uuid;
@@ -160,24 +168,16 @@ begin
     select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
     assert box_at = 12 and pc_at = 150, 'reversing the short-box opening returns 1 box and removes 48 pc';
 
-    -- One department price per unit.
-    insert into department_prices (department_id, unit_id, price) values (dept, pc, 12);
-    begin
-      insert into department_prices (department_id, unit_id, price) values (dept, pc, 13);
-      raise exception 'a second price for the same unit and department should fail';
-    exception when unique_violation then null;
-    end;
-
-    -- Sales record the price that applies at the department: its own price, else the normal one.
+    -- Sales record the unit's central price.
     declare
       sold uuid;
       other uuid;
     begin
       -- Ids go in variables first: a function in a where clause runs once per row checked.
       sold := record_sale(dept, box, 2, 'sale', null, null);
-      assert (select price from stock_lines where entry_id = sold) = 450, 'a box sale records the normal price, 450';
+      assert (select price from stock_lines where entry_id = sold) = 450, 'a box sale records the box price, 450';
       other := record_sale(dept, pc, 30, 'sale', null, null);
-      assert (select price from stock_lines where entry_id = other) = 12, 'a pc sale records the department price, 12';
+      assert (select price from stock_lines where entry_id = other) = 10, 'a pc sale records the pc price, 10';
       other := record_sale(dept, pc, 5, 'use', 'cleaning', null);
       assert (select price from stock_lines where entry_id = other) is null, 'using stock records no price';
       select quantity into box_at from stock_balances where unit_id = box and department_id = dept;

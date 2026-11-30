@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, money, plural, post, settings, type Department } from './api'
+import { api, money, plural, post, settings, type Department } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
@@ -18,9 +18,7 @@ type StockRow = {
   opens_into: { name: string; price: number | null } | null
   unit: {
     name: string
-    price: number | null // what applies here: the department price, else the normal price
-    normal_price: number | null
-    department_price: number | null
+    price: number | null // the central price: one price per unit everywhere
     contains: number | null // "1 box = 50 pc", set by the admin at central; null = can't be opened yet
     decimals: boolean
   }
@@ -55,14 +53,13 @@ const changes = (e: HistoryEntry) => e.lines.map((l) =>
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
-// can both open packs and record sales and use; only admins set department prices and reverse entries.
+// can both open packs and record sales and use; only admins reverse entries.
 export default function DepartmentInventory({ id, staff = false }: { id: string; staff?: boolean }) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [opening, setOpening] = useState<StockRow | null>(null)
-  const [pricing, setPricing] = useState<StockRow | null>(null)
   const [selling, setSelling] = useState<{ row: StockRow; kind: 'sale' | 'use' } | null>(null)
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
   const filter = useFilters({ q: '', stock: '', price: '', from: '', to: '' })
@@ -88,7 +85,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 
   function changed(message: string) {
     setOpening(null)
-    setPricing(null)
     setSelling(null)
     setReversing(null)
     setError('')
@@ -185,11 +181,8 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   )}
                   <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
                 </td>
-                {/* Always the current price, so the owner's changes show here right away. Admins see when it's this department's own. */}
-                <td className={`${cell} text-right`}>
-                  <Price price={r.unit.price} unit={r.unit.name} />
-                  {isAdmin && r.unit.department_price !== null && <span className="mt-0.5 block text-xs text-slate-500">{name} price</span>}
-                </td>
+                {/* Always the current central price, so the owner's changes show here right away. */}
+                <td className={`${cell} text-right`}><Price price={r.unit.price} unit={r.unit.name} /></td>
                 <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString('en-US')}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{r.last_received_at ? day(r.last_received_at) : '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
@@ -207,7 +200,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                       title={canOpen(r) ? undefined : !r.opens_into ? `The owner hasn’t set what 1 ${r.unit.name} holds yet` : `The owner hasn’t priced a ${r.opens_into.name} yet`}
                       className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
                     >Open</button>
-                    {isAdmin && <button onClick={() => setPricing(r)} className={`${rowButton} text-blue-700`}>Set price</button>}
                   </div>
                 </td>
               </tr>
@@ -284,9 +276,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         description={`${qty(selling?.row.quantity ?? 0)} ${selling?.row.unit.name ?? ''} at ${name}${selling?.kind === 'use' ? '. For supplies the business uses up itself: no money is recorded.' : ''}`}
       >
         {selling && <SaleForm departmentId={id} departmentName={name} row={selling.row} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)} />}
-      </Modal>
-      <Modal open={!!pricing} onClose={() => setPricing(null)} title={`Price per ${pricing?.unit.name ?? ''} at ${name}`} description={`${pricing?.item?.name ?? ''}. Applies only here; other departments keep the normal price.`}>
-        {pricing && <PriceForm departmentId={id} departmentName={name} row={pricing} onDone={changed} onCancel={() => setPricing(null)} />}
       </Modal>
       <ReverseEntryDialog
         entry={reversing && { id: reversing.id, created_at: reversing.created_at, noun: noun[reversing.kind], summary: `${what[reversing.kind].toLowerCase()} of ${reversing.lines[0]?.item?.name ?? 'an item'} (${changes(reversing)})` }}
@@ -395,43 +384,6 @@ function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }:
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
         <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : `${kind === 'sale' ? 'Sell' : 'Use'} ${qty(n)} ${unit.name}`}</button>
-        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
-      </div>
-    </form>
-  )
-}
-
-// Admins set this unit's price at this department; empty goes back to the normal price.
-function PriceForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    const price = new FormData(e.currentTarget).get('price')
-    try {
-      await api(`/departments/${departmentId}/prices/${row.unit_id}`, { method: 'PUT', body: JSON.stringify({ price }) })
-      onDone(price ? `Set ${row.item?.name ?? 'the item'} to ${money(Number(price))} per ${row.unit.name} at ${departmentName}.` : `${row.item?.name ?? 'The item'} uses the normal price at ${departmentName} again.`)
-    } catch (err) {
-      setError((err as Error).message)
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form onSubmit={save}>
-      <label className="mb-2 block text-sm font-semibold">
-        Price per {row.unit.name} ({currencySymbol()})
-        <input name="price" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={row.unit.department_price ?? ''} autoFocus className={field} />
-      </label>
-      <p className="mb-6 text-sm text-slate-500">
-        Normal price: {row.unit.normal_price === null ? 'not set yet' : money(row.unit.normal_price)}. Leave empty to use it.
-      </p>
-      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
-      <div className="flex flex-wrap gap-3">
-        <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save price'}</button>
         <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>

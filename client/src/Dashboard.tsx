@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, plural, type Item } from './api'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
-import { needsPrice } from './units'
+import { inStock, isReady } from './units'
 
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
@@ -13,10 +13,11 @@ export default function Dashboard() {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
   }, [])
 
-  const unpriced = items?.filter(needsPrice).length ?? 0
+  // In-stock items central can't release yet (a unit without a price, or a pack without its contents).
+  const notReady = items?.filter((i) => inStock(i) && !isReady(i)).length ?? 0
   const stats = [
     { label: 'Items', value: items?.length },
-    { label: 'Need a price', value: unpriced },
+    { label: 'Not ready to release', value: notReady },
   ]
 
   return (
@@ -34,9 +35,9 @@ export default function Dashboard() {
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
-      {unpriced > 0 && (
+      {notReady > 0 && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
-          <p><span className="font-bold">{plural(unpriced)} need{unpriced === 1 ? 's' : ''} a price</span> for at least one unit. An unpriced unit can’t be released to a department.</p>
+          <p><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'isn’t' : 'aren’t'} ready to release.</span> Set every unit’s price and what each pack holds before stock can go to a department.</p>
           <a href="#/inventory" className="font-semibold underline underline-offset-2">Go to Overall Inventory</a>
         </div>
       )}

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
 import ItemTable, { AddItemButton, useItemName } from './ItemTable'
-import { inStock, needsPrice, ordered, qty } from './units'
+import { inStock, isReady, needsPrice, ordered, qty } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import ItemHistory from './ItemHistory'
 import { ReversalTag } from './Reversal'
@@ -44,18 +44,19 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
   }
 
   // Central only passes stock through, so the list shows items in stock there unless the Stock filter says otherwise.
-  // Only in-stock unpriced items count: those are the ones that block a release.
+  // In-stock items that aren't ready to release (missing a price or what a pack holds) come first: they block releases.
   const stocked = items?.filter(inStock)
-  const unpriced = stocked?.filter(needsPrice).length ?? 0
+  const notReady = stocked?.filter((i) => !isReady(i)).length ?? 0
   const f = itemFilter.filters
   const shown = items && items.filter((i) =>
     matches(f.q, i.name, i.product_code, i.added_by?.username)
     && (f.stock === 'all' || (f.stock === 'out') !== inStock(i))
-    && (!f.price || (f.price === 'none') === needsPrice(i))
+    && (!f.price || (f.price === 'notready' ? !isReady(i) : (f.price === 'none') === needsPrice(i)))
     && (!f.unit || i.units.some((u) => u.name === f.unit))
     && (!f.user || i.added_by?.username === f.user)
     && inDateRange(i.created_at, f.from, f.to))
-  const showUnpriced = () => itemFilter.setFilters((x) => ({ ...x, price: x.price === 'none' ? '' : 'none' }))
+    .sort((a, b) => Number(isReady(a)) - Number(isReady(b)))
+  const showNotReady = () => itemFilter.setFilters((x) => ({ ...x, price: x.price === 'notready' ? '' : 'notready' }))
 
   const m = moveFilter.filters
   // Supplier for deliveries; department for releases and reversed releases.
@@ -81,10 +82,10 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
       {/* Tabs, with the "needs a price" notice on the same line so it takes no extra height. */}
       <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
         <Tabs tabs={[['items', 'Items'], ['movements', 'Stock movements']]} active={tab} onChange={setTab} />
-        {isAdmin && unpriced > 0 && tab === 'items' && (
+        {isAdmin && notReady > 0 && tab === 'items' && (
           <p className="pb-1.5 text-sm text-amber-900">
-            <span className="font-bold">{plural(unpriced)} need{unpriced === 1 ? 's' : ''} a price</span> before release.{' '}
-            <button onClick={showUnpriced} className="font-semibold underline underline-offset-2">{f.price === 'none' ? 'Show all' : 'Show them'}</button>
+            <span className="font-bold">{plural(notReady)} {notReady === 1 ? 'isn’t' : 'aren’t'} ready to release</span>: set every unit’s price and what each pack holds.{' '}
+            <button onClick={showNotReady} className="font-semibold underline underline-offset-2">{f.price === 'notready' ? 'Show all' : 'Show them'}</button>
           </p>
         )}
       </div>
@@ -98,7 +99,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           search={{ key: 'q', label: 'Search items', placeholder: 'Search items by name, code or user' }}
           fields={[
             { key: 'stock', label: 'Stock', options: [['out', 'Out of stock'], ['all', 'All items']] },
-            { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
+            { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price'], ['notready', 'Not ready to release']] },
             { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
             { from: 'from', to: 'to', label: 'Added' },

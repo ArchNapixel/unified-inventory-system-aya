@@ -264,12 +264,27 @@ begin
   return v_entry;
 end $$;
 
--- Central inventory → a department, in one unit. The unit needs a price, so nothing reaches a department unpriced.
+-- What an item still needs before central can release it, as "the price of pc, what 1 box holds"; null = ready.
+-- Every unit needs a price, and every unit but one needs what it holds, so the units form one chain (case → box → pc).
+-- The one exempt is the newest unit without contents: usually the smaller unit the admin added last.
+-- Same rule as missingSetup in client/src/units.ts.
+create function item_setup_missing(p_item_id uuid) returns text language sql stable as $$
+  select nullif(concat_ws(', ',
+    (select string_agg('the price of ' || name, ', ' order by created_at) from item_units where item_id = p_item_id and price is null),
+    (select string_agg('what 1 ' || name || ' holds', ', ' order by created_at)
+       from (select name, created_at from item_units where item_id = p_item_id and contains_unit_id is null
+             order by created_at desc offset 1) older)
+  ), '')
+$$;
+
+-- Central inventory → a department, in one unit. The whole item must be ready first (item_setup_missing), so a
+-- department can sell and open whatever arrives without waiting on the owner.
 create function release_stock(p_unit_id uuid, p_quantity numeric, p_department_id uuid, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
   unit item_units;
   dept departments;
+  v_missing text;
   v_entry uuid;
 begin
   if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
@@ -278,8 +293,9 @@ begin
   select * into dept from departments where id = p_department_id;
   if not found then raise exception 'That department no longer exists. Refresh the page and try again.'; end if;
   if not dept.active then raise exception 'That department is inactive. Choose another one.'; end if;
-  if unit.price is null then
-    raise exception '% (%) has no price yet. Ask the owner to set one before releasing it.', (select name from items where id = unit.item_id), unit.name;
+  v_missing := item_setup_missing(unit.item_id);
+  if v_missing is not null then
+    raise exception '% isn''t ready to release: set %.', (select name from items where id = unit.item_id), v_missing;
   end if;
   insert into stock_entries (kind, department_id, note, created_by) values ('release', p_department_id, p_note, p_user) returning id into v_entry;
   insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity) values
@@ -332,7 +348,7 @@ begin
     raise exception 'Ask the owner to set what 1 % holds and its price before opening it.', unit.name;
   end if;
   select * into inner_unit from item_units where id = unit.contains_unit_id;
-  if coalesce((select price from department_prices where department_id = p_department_id and unit_id = inner_unit.id), inner_unit.price) is null then
+  if inner_unit.price is null then
     raise exception 'Ask the owner to set the price of a % before opening this %.', inner_unit.name, unit.name;
   end if;
 
@@ -353,21 +369,9 @@ begin
   return v_entry;
 end $$;
 
--- A department's own selling price for a unit, set by admins. No row = the unit's normal price applies.
-create table department_prices (
-  id uuid primary key default gen_random_uuid(),
-  department_id uuid not null references departments(id) on delete cascade,
-  unit_id uuid not null references item_units(id) on delete cascade,
-  price numeric(12,2) not null check (price >= 0),
-  unique (department_id, unit_id)
-);
-alter table department_prices enable row level security;
-create trigger department_prices_audit after insert or update or delete on department_prices
-  for each row execute function log_change();
-
 -- A department sells p_quantity of one unit (p_kind 'sale') or uses it up itself ('use': supplies it consumes, no money).
--- A sale records the price that applies there at that moment (the department price, else the unit's normal price) on
--- its line; a unit with no price can't be sold. Admins undo either with reverse_entry. Returns the entry id.
+-- A sale records the unit's central price at that moment on its line, so later price changes don't rewrite it;
+-- a unit with no price can't be sold. Admins undo either with reverse_entry. Returns the entry id.
 create function record_sale(p_department_id uuid, p_unit_id uuid, p_quantity numeric, p_kind text, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
@@ -383,7 +387,7 @@ begin
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
   if p_kind = 'sale' then
-    v_price := coalesce((select price from department_prices where department_id = p_department_id and unit_id = unit.id), unit.price);
+    v_price := unit.price;
     if v_price is null then
       raise exception '% (%) has no price yet. Ask the owner to set one before selling it.', (select name from items where id = unit.item_id), unit.name;
     end if;

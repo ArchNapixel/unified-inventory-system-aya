@@ -13,7 +13,6 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/departments/d2/history', false],
   ['POST', '/api/departments/d2/open', false],
   ['POST', '/api/departments/d2/sales', false],
-  ['PUT', '/api/departments/d1/prices/u1', false], // department prices are admin-only
   ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],
   ['GET', '/api/items', false], // central inventory

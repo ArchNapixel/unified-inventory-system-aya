@@ -432,18 +432,14 @@ app.get('/api/departments', async (_req, res) => {
   send(res, await query.order('name'))
 })
 
-// One department's mini inventory: its stock per item and unit (from stock_balances), with the price that applies
-// there (its department price, else the unit's normal price), what the unit opens into (`opens_into`: the smaller
-// unit and its price here; null until the admin sets the contents), how many releases brought it (reversed ones
-// left out) and when the last one arrived.
+// One department's mini inventory: its stock per item and unit (from stock_balances), with the unit's central price
+// (one price everywhere), what the unit opens into (`opens_into`: the smaller unit and its price; null until the admin
+// sets the contents), how many releases brought it (reversed ones left out) and when the last one arrived.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
     .select('item_id, unit_id, quantity, item:items(id, name, product_code, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
-  const prices = await db.from('department_prices').select('unit_id, price').eq('department_id', req.params.id)
-  if (prices.error) return send(res, prices)
-  const departmentPrice = new Map(prices.data.map((p) => [p.unit_id, Number(p.price)]))
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
     .eq('department_id', req.params.id).eq('entry.kind', 'release')
   if (released.error) return send(res, released)
@@ -464,18 +460,15 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     item: { units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
-  // The price that applies here: this department's own, else the unit's normal price.
-  const priceHere = (unitId: string, normal: number | null) => departmentPrice.get(unitId) ?? (normal === null ? null : Number(normal))
+  const price = (p: number | null) => (p === null ? null : Number(p))
   res.json((stock.data as unknown as Row[]).map(({ unit, ...r }) => {
-    const normal = unit.price === null ? null : Number(unit.price)
-    const own = departmentPrice.get(r.unit_id) ?? null
     const inner = r.item?.units.find((u) => u.id === unit.contains_unit_id)
     return {
       ...r,
-      opens_into: inner ? { name: inner.name, price: priceHere(inner.id, inner.price) } : null,
+      opens_into: inner ? { name: inner.name, price: price(inner.price) } : null,
       quantity: Number(r.quantity),
       ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
-      unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: own ?? normal, normal_price: normal, department_price: own },
+      unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: price(unit.price) },
     }
   }))
 })
@@ -492,17 +485,6 @@ app.get('/api/departments/:id/history', async (req, res) => {
   const byId = await reversalsById()
   if (byId.error) return send(res, byId)
   res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data.get(e.id) ?? null })))
-})
-
-// Admins set a unit's price at one department; an empty `price` goes back to the unit's normal price.
-app.put('/api/departments/:id/prices/:unitId', async (req, res) => {
-  const p = priceField(req.body?.price)
-  if (p.error) return res.status(400).json({ error: p.error })
-  const row = { department_id: req.params.id, unit_id: req.params.unitId }
-  const result = p.price === null
-    ? await db.from('department_prices').delete().setHeader(...actor(res)).match(row)
-    : await db.from('department_prices').upsert({ ...row, price: p.price }, { onConflict: 'department_id,unit_id' }).setHeader(...actor(res))
-  send(res, { data: result.error ? null : { price: p.price }, error: result.error })
 })
 
 // Validates name/code/active from the body; returns only the fields that were sent.
