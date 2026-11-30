@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, post, settings, type Item, type Movement } from './api'
 import { AddItemButton, UnitList } from './ItemTable'
+import { guessUnit } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 
@@ -109,11 +110,13 @@ type FormProps = { items: Item[] | null; isAdmin: boolean; onReceived: (r: Recei
 
 function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
   const [name, setName] = useState('')
+  const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const typed = name.trim().toLowerCase()
   // ponytail: exact name match (any case); a near-miss spelling creates a new item.
   const existing = typed ? items?.find((i) => i.name.toLowerCase() === typed) : undefined
+  const guess = !existing && typedUnit === null ? guessUnit(name, items ?? []) : null
 
   async function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -162,8 +165,9 @@ function AddItemForm({ items, isAdmin, onReceived }: FormProps) {
         ) : (
           <label className="block text-sm font-semibold">
             Unit
-            <input name="unit" required list="units" autoComplete="off" defaultValue={settings.default_unit} className={field} />
+            <input name="unit" required list="units" autoComplete="off" value={typedUnit ?? guess?.unit ?? settings.default_unit} onChange={(e) => setTypedUnit(e.target.value)} className={field} />
             <UnitList />
+            {guess && <span className="mt-1 block text-xs font-normal text-slate-500">{guess.from ? `Suggested from “${guess.from}”` : `Common unit for “${guess.keyword}”`}</span>}
           </label>
         )}
       </div>
