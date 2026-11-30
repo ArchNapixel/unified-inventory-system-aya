@@ -80,3 +80,19 @@ export function guessUnit(name: string, items: { name: string; unit: string }[])
   // A strong match (2+ shared) beats the starter list; a one-word match only fills in when the list has nothing.
   return (best >= 2 ? similar : null) ?? known ?? similar
 }
+
+// The saved item whose name shares the most words with `name`, ignoring numbers ("Eraser5" matches "Eraser1");
+// ties go to the first in the list (the API lists newest first). null when nothing shares a word.
+// Used to suggest a new item's brand and type.
+export function mostSimilar<T extends { name: string }>(name: string, items: T[]): T | null {
+  const plain = (s: string) => s.replace(/\d+/g, ' ')
+  const typed = tokens(plain(name))
+  let best = 0
+  let found: T | null = null
+  for (const item of items) {
+    let score = 0
+    for (const t of tokens(plain(item.name))) if (typed.has(t)) score++
+    if (score > best) [best, found] = [score, item]
+  }
+  return found
+}

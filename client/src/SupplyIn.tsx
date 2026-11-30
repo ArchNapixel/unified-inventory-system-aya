@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, settings, type Item, type Movement } from './api'
 import { UnitList, useItemName } from './ItemTable'
-import { guessUnit } from './unitGuess'
+import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
@@ -29,7 +29,7 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   const filter = useFilters({ q: '', place: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const shown = movements?.filter((x) =>
-    matches(f.q, x.item?.name, x.item?.product_code)
+    matches(f.q, x.item?.name, x.item?.product_code, x.item?.brand, x.item?.type)
     && (!f.place || x.supplier === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
@@ -45,7 +45,7 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
 
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search deliveries', placeholder: 'Item or code' }}
+        search={{ key: 'q', label: 'Search deliveries', placeholder: 'Item, brand, type or code' }}
         fields={[
           { key: 'place', label: 'Supplier', options: distinct(movements?.map((x) => x.supplier) ?? []) },
           { key: 'user', label: 'Recorded by', options: distinct(movements?.map((x) => x.recorded_by?.username) ?? []) },
@@ -107,6 +107,13 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const [holds, setHolds] = useState('') // pack contents count; once typed, the smaller unit is required
   const [code, setCode] = useState('')
   const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
+  // Brand and type: suggested from the most similar saved item when the name box is left, picked from saved values,
+  // and spell-checked against them. They decide which items departments see as one product.
+  const brands = [...new Set((items ?? []).flatMap((i) => (i.brand ? [i.brand] : [])))].sort()
+  const types = [...new Set((items ?? []).flatMap((i) => (i.type ? [i.type] : [])))].sort()
+  const brandBox = useItemName('', brands)
+  const typeBox = useItemName('', types)
+  const [suggestedFrom, setSuggestedFrom] = useState<string | null>(null)
   const [picked, setPicked] = useState('') // which item, when several share the typed name
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
@@ -127,9 +134,29 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const known = existing?.units.find((u) => u.name.toLowerCase() === unit.trim().toLowerCase())
   // Contents already set for this unit: shown, not asked again (admins change them in Edit item).
   const inner = known?.contains_unit_id ? existing!.units.find((u) => u.id === known.contains_unit_id) : undefined
+  // Contents the item's brand + type group already has for this unit: the database copies them in, so not asked.
+  const brand = existing ? existing.brand ?? '' : brandBox.name
+  const type = existing ? existing.type ?? '' : typeBox.name
+  const inGroup = (i: Item) => !!brand && !!type && i.brand?.toLowerCase() === brand.trim().toLowerCase() && i.type?.toLowerCase() === type.trim().toLowerCase()
+  const groupContents = inner ? undefined : (items ?? []).filter((i) => i.id !== existing?.id && inGroup(i)).flatMap((i) => {
+    const u = i.units.find((x) => x.contains_unit_id && x.name.toLowerCase() === unit.trim().toLowerCase())
+    const held = u && i.units.find((x) => x.id === u.contains_unit_id)
+    return u && held ? [{ contains: u.contains ?? 0, name: held.name }] : []
+  })[0]
   const inline = field.replace('mt-1.5 w-full ', '')
   // A unit allows decimals (2.5 kg) when the item already says so, or for a new unit when Settings lists its name.
   const decimals = known ? known.decimals : settings.decimal_units.some((u) => u.toLowerCase() === unit.trim().toLowerCase())
+
+  // Leaving the name box: fix its spelling, then suggest brand and type from the most similar item while both are empty.
+  function nameLeft() {
+    const final = nameBox.onBlur()
+    if (brandBox.name || typeBox.name) return
+    const like = mostSimilar(final, (items ?? []).filter((i) => i.brand && i.type))
+    if (!like) return
+    brandBox.set(like.brand!)
+    typeBox.set(like.type!)
+    setSuggestedFrom(like.name)
+  }
 
   async function add(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -155,7 +182,7 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
       </datalist>
       <label className="mb-1 block text-sm font-semibold">
         Item name
-        <input name="name" required list="item-names" autoComplete="off" value={name} readOnly={!!byCode} onChange={nameBox.onChange} onBlur={byCode ? undefined : nameBox.onBlur} className={`${field} read-only:bg-slate-100`} />
+        <input name="name" required list="item-names" autoComplete="off" value={name} readOnly={!!byCode} onChange={nameBox.onChange} onBlur={byCode ? undefined : nameLeft} className={`${field} read-only:bg-slate-100`} />
         {!byCode && nameBox.note}
       </label>
       <datalist id="item-names">
@@ -177,6 +204,26 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           : typed ? (codeTyped ? <>New item with code <span className="font-mono">{codeTyped}</span>.</> : 'New item.')
           : 'Enter a product code, or start typing a name to pick an existing item.'}
       </p>
+      <div className="mb-4 grid grid-cols-2 gap-4">
+        <label className="block text-sm font-semibold">
+          Brand
+          {existing
+            ? <input value={brand || 'Not set'} readOnly className={`${field} bg-slate-100`} />
+            : <input name="brand" required list="brands" autoComplete="off" value={brandBox.name} onChange={(e) => { brandBox.onChange(e); setSuggestedFrom(null) }} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
+          {!existing && brandBox.note}
+        </label>
+        <label className="block text-sm font-semibold">
+          Type
+          {existing
+            ? <input value={type || 'Not set'} readOnly className={`${field} bg-slate-100`} />
+            : <input name="type" required list="types" autoComplete="off" value={typeBox.name} onChange={(e) => { typeBox.onChange(e); setSuggestedFrom(null) }} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
+          {!existing && typeBox.note}
+        </label>
+        <datalist id="brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
+        <datalist id="types">{types.map((t) => <option key={t} value={t} />)}</datalist>
+        {!existing && suggestedFrom && <p className="col-span-2 -mt-3 text-xs text-slate-500">Suggested from “{suggestedFrom}”. Change them if this is a different product.</p>}
+        {existing && !(existing.brand && existing.type) && <p className="col-span-2 -mt-3 text-xs text-slate-500">An admin sets this item’s brand and type in Edit item.</p>}
+      </div>
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
           Quantity
@@ -192,6 +239,8 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
       </div>
       {inner ? (
         <p className="mb-4 text-sm text-slate-600">1 {known!.name} holds <span className="font-bold tabular-nums">{qty(known!.contains ?? 0)}</span> {inner.name}.</p>
+      ) : groupContents ? (
+        <p className="mb-4 text-sm text-slate-600">1 {unit.trim()} holds <span className="font-bold tabular-nums">{qty(groupContents.contains)}</span> {groupContents.name}, as for other {brand} {type}.</p>
       ) : (
         <fieldset className="mb-4">
           <legend className="text-sm font-semibold">Pack contents <span className="font-normal text-slate-400">(leave empty if it isn’t opened into smaller units)</span></legend>

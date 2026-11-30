@@ -3,17 +3,24 @@ import { api, money, plural, post, settings, type Department } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
-import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
+import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
-// One row per item and unit: a department can hold boxes and loose pieces of the same item.
+// One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
+// stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
+// product stay separate rows.
 type StockRow = {
+  key: string
+  name: string // brand + type, or the item's name when it has none
+  codes: string[] // product codes of the merged items
+  unit_ids: string[] // the merged units, oldest item first: Sell and Use take from them in this order
   item_id: string
-  unit_id: string
+  unit_id: string // the oldest merged unit: Open opens from it
+  open_max: number // how many of it are here
   quantity: number
   deliveries: number
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
-  item: { id: string; name: string; product_code: string | null } | null
+  item: { id: string; name: string; product_code: string | null; brand: string | null; type: string | null } | null
   // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
   opens_into: { name: string; price: number | null } | null
   unit: {
@@ -32,7 +39,7 @@ type HistoryEntry = {
   reverses: string | null
   created_at: string
   recorded_by: { username: string } | null
-  lines: { id: number; quantity: number; price: number | null; unit_id: string; item: { name: string; product_code: string | null } | null; unit: { name: string } | null }[]
+  lines: { id: number; quantity: number; price: number | null; unit_id: string; item: { name: string; product_code: string | null; brand: string | null; type: string | null } | null; unit: { name: string } | null }[]
   reversal: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
@@ -45,9 +52,22 @@ const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   sale: 'The stock comes back to this department.',
   use: 'The stock comes back to this department.',
 }
-// "−1 box · +50 pc"; a sale adds its amount: "−3 pc · ₱30.00"
-const changes = (e: HistoryEntry) => e.lines.map((l) =>
-  `${l.quantity < 0 ? '−' : '+'}${qty(Math.abs(l.quantity))} ${l.unit?.name ?? ''}${l.price === null ? '' : ` · ${money(Math.abs(l.quantity) * l.price)}`}`).join(' · ')
+// The product an entry is about, as the stock list names it: brand + type, else the item's name.
+const productName = (e: HistoryEntry) => {
+  const item = e.lines[0]?.item
+  return item?.brand && item.type ? `${item.brand} ${item.type}` : item?.name
+}
+// "−1 box · +50 pc"; a sale adds its amount: "−3 pc · ₱30.00". Lines of the same unit and direction are added up, so a
+// sale taken from two merged items reads as one.
+function changes(e: HistoryEntry) {
+  const sums = new Map<string, { quantity: number; amount: number | null }>()
+  for (const l of e.lines) {
+    const key = `${l.quantity < 0 ? '−' : '+'} ${l.unit?.name ?? ''}`
+    const s = sums.get(key) ?? { quantity: 0, amount: null }
+    sums.set(key, { quantity: s.quantity + Math.abs(l.quantity), amount: l.price === null ? s.amount : (s.amount ?? 0) + Math.abs(l.quantity) * l.price })
+  }
+  return [...sums].map(([key, s]) => `${key[0]}${qty(s.quantity)} ${key.slice(2)}${s.amount === null ? '' : ` · ${money(s.amount)}`}`).join(' · ')
+}
 
 // A pack opens only once the admin has set what it holds and priced the smaller unit (open_pack checks it too).
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
@@ -62,7 +82,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [opening, setOpening] = useState<StockRow | null>(null)
   const [selling, setSelling] = useState<{ row: StockRow; kind: 'sale' | 'use' } | null>(null)
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
-  const filter = useFilters({ q: '', stock: '', price: '', from: '', to: '' })
+  const filter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', from: '', to: '' })
   const historyFilter = useFilters({ q: '', kind: '', from: '', to: '' })
   const hf = historyFilter.filters
   const { filters: f, clear } = filter
@@ -73,7 +93,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   function load() {
     const fail = (e: Error) => setError(e.message)
     api<StockRow[]>(`/departments/${id}/stock`).then(
-      (rows) => setStock(rows.sort((a, b) => (a.item?.name ?? '').localeCompare(b.item?.name ?? '') || a.unit.name.localeCompare(b.unit.name))),
+      (rows) => setStock(rows.sort((a, b) => a.name.localeCompare(b.name) || a.unit.name.localeCompare(b.unit.name))),
       fail,
     )
     api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, fail)
@@ -94,16 +114,18 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 
   const low = settings.low_stock_level
   const shown = stock?.filter((r) =>
-    matches(f.q, r.item?.name, r.item?.product_code)
+    matches(f.q, r.name, r.item?.name, ...r.codes)
+    && (!f.brand || r.item?.brand === f.brand)
+    && (!f.type || r.item?.type === f.type)
     && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
     && inDateRange(r.last_received_at ?? '', f.from, f.to))
-  const itemCount = new Set(stock?.map((r) => r.item_id)).size
+  const itemCount = new Set(stock?.map((r) => r.name)).size
   const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
   const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const page = usePage(shown, f)
   const historyShown = history?.filter((e) =>
-    e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code))
+    e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code, l.item?.brand, l.item?.type))
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
@@ -149,9 +171,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       {tab === 'stock' && (<>
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name or code' }}
+        search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
         fields={[
           { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['ok', `Above ${low.toLocaleString('en-US')}`]] },
+          { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
+          { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
@@ -162,7 +186,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           <thead className="bg-navy-900 text-white">
             <tr>
               <th className={`${cell} font-bold`}>Name</th>
-              <th className={`${cell} font-bold`}>Product code</th>
+              <th className={`${cell} font-bold`}>Product codes</th>
               <th className={`${cell} text-right font-bold`}>Qty</th>
               <th className={`${cell} text-right font-bold`}>Price</th>
               <th className={`${cell} text-right font-bold`}>Deliveries</th>
@@ -172,9 +196,12 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           </thead>
           <tbody>
             {page.rows?.map((r) => (
-              <tr key={r.unit_id} className="border-t border-navy-100 even:bg-navy-50/60">
-                <td className={`${cell} font-bold`}>{r.item?.name ?? '—'}</td>
-                <td className={`${cell} font-mono text-[13px]`}>{r.item?.product_code ?? '—'}</td>
+              <tr key={r.key} className="border-t border-navy-100 even:bg-navy-50/60">
+                <td className={`${cell} font-bold`}>{r.name}</td>
+                {/* Merged items: the first code, "+2" for the rest (all on hover). */}
+                <td className={`${cell} font-mono text-[13px] whitespace-nowrap`} title={r.codes.join(', ') || undefined}>
+                  {r.codes[0] ?? '—'}{r.codes.length > 1 && <span className="ml-1.5 font-sans text-xs text-slate-500">+{(r.codes.length - 1).toLocaleString('en-US')}</span>}
+                </td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
                   {r.quantity <= settings.low_stock_level && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
@@ -248,7 +275,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   <tr key={e.id} className="border-t border-navy-50">
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(e.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}</td>
-                    <td className="px-3 py-2 font-semibold">{e.lines[0]?.item?.name ?? '—'}</td>
+                    <td className="px-3 py-2 font-semibold">{productName(e) ?? '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}<ReversalTag m={e} /></td>
                     <td className="px-3 py-2">{e.recorded_by?.username ?? '—'}</td>
                     {isAdmin && <td className="px-3 py-2 text-right">{canReverse(e) && <ReverseButton onClick={() => setReversing(e)} />}</td>}
@@ -266,19 +293,19 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       {history?.length === settings.history_limit && <p className="text-sm text-slate-500">The latest {settings.history_limit.toLocaleString('en-US')} are shown.</p>}
       </>)}
 
-      <Modal open={!!opening} onClose={() => setOpening(null)} title={`Open ${opening?.unit.name ?? ''}`} description={`${opening?.item?.name ?? ''} · ${qty(opening?.quantity ?? 0)} ${opening?.unit.name ?? ''} at ${name}`}>
+      <Modal open={!!opening} onClose={() => setOpening(null)} title={`Open ${opening?.unit.name ?? ''}`} description={`${opening?.name ?? ''} · ${qty(opening?.open_max ?? 0)} ${opening?.unit.name ?? ''} at ${name}`}>
         {opening && <OpenForm departmentId={id} departmentName={name} row={opening} onDone={changed} onCancel={() => setOpening(null)} />}
       </Modal>
       <Modal
         open={!!selling}
         onClose={() => setSelling(null)}
-        title={`${selling?.kind === 'use' ? 'Use' : 'Sell'} ${selling?.row.item?.name ?? ''}`}
+        title={`${selling?.kind === 'use' ? 'Use' : 'Sell'} ${selling?.row.name ?? ''}`}
         description={`${qty(selling?.row.quantity ?? 0)} ${selling?.row.unit.name ?? ''} at ${name}${selling?.kind === 'use' ? '. For supplies the business uses up itself: no money is recorded.' : ''}`}
       >
         {selling && <SaleForm departmentId={id} departmentName={name} row={selling.row} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)} />}
       </Modal>
       <ReverseEntryDialog
-        entry={reversing && { id: reversing.id, created_at: reversing.created_at, noun: noun[reversing.kind], summary: `${what[reversing.kind].toLowerCase()} of ${reversing.lines[0]?.item?.name ?? 'an item'} (${changes(reversing)})` }}
+        entry={reversing && { id: reversing.id, created_at: reversing.created_at, noun: noun[reversing.kind], summary: `${what[reversing.kind].toLowerCase()} of ${productName(reversing) ?? 'an item'} (${changes(reversing)})` }}
         description={`${(reversing && undoes[reversing.kind]) ?? 'The stock returns to the central inventory.'} Both entries stay in the history.`}
         onClose={() => setReversing(null)}
         onReversed={() => changed(`Reversed the ${reversing ? noun[reversing.kind] : 'entry'}.`)}
@@ -292,7 +319,7 @@ type FormProps = { departmentId: string; departmentName: string; row: StockRow; 
 // Opening packs, using what the admin set ("1 box = 50 pc"): how many to open, and the count actually found for a
 // short box (a reason is then required).
 function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
-  const { unit, item } = row
+  const { unit } = row
   const [count, setCount] = useState('1')
   const [actual, setActual] = useState<string | null>(null) // null until typed: then the expected count shows
   const [error, setError] = useState('')
@@ -311,7 +338,7 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
     const form = Object.fromEntries(new FormData(e.currentTarget))
     try {
       await post(`/departments/${departmentId}/open`, { ...form, unit_id: row.unit_id, actual: actual === null ? '' : actual })
-      onDone(`Opened ${qty(Number(count))} ${unit.name} of ${item?.name ?? 'the item'}: +${qty(found)} ${innerName} at ${departmentName}.`)
+      onDone(`Opened ${qty(Number(count))} ${unit.name} of ${row.name}: +${qty(found)} ${innerName} at ${departmentName}.`)
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -324,7 +351,7 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
       <div className="mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
           {unit.name} to open
-          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus className={field} />
+          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.open_max} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus className={field} />
         </label>
         <label className="block text-sm font-semibold">
           {innerName} actually inside
@@ -350,7 +377,7 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
 
 // Selling (at the price that applies here, which staff can't change) or using up stock. The server records the price.
 function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }: FormProps & { kind: 'sale' | 'use' }) {
-  const { unit, item } = row
+  const { unit } = row
   const [quantity, setQuantity] = useState('1')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -361,8 +388,8 @@ function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }:
     setBusy(true)
     setError('')
     try {
-      await post(`/departments/${departmentId}/sales`, { ...Object.fromEntries(new FormData(e.currentTarget)), unit_id: row.unit_id, kind })
-      onDone(`${kind === 'sale' ? 'Sold' : 'Used'} ${qty(n)} ${unit.name} of ${item?.name ?? 'the item'} at ${departmentName}${kind === 'sale' && unit.price !== null ? ` for ${money(n * unit.price)}` : ''}.`)
+      await post(`/departments/${departmentId}/sales`, { ...Object.fromEntries(new FormData(e.currentTarget)), unit_ids: row.unit_ids, kind })
+      onDone(`${kind === 'sale' ? 'Sold' : 'Used'} ${qty(n)} ${unit.name} of ${row.name} at ${departmentName}${kind === 'sale' && unit.price !== null ? ` for ${money(n * unit.price)}` : ''}.`)
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)

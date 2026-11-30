@@ -18,7 +18,7 @@ begin
   insert into departments (name) values ('__ledger check') returning id into dept;
 
   -- Receiving creates the item and its unit, and adds the stock at the central inventory.
-  received := receive_stock(null, '__ledger check pen', null, 'box', false, null, null, null, 20, 'Supplier', null, null);
+  received := receive_stock(null, '__ledger check pen', null, '__Check', 'Ledger Pen', 'box', false, null, null, null, 20, 'Supplier', null, null);
   select item_id, unit_id into pen, box from stock_lines where entry_id = received;
   assert (select quantity from stock_balances where unit_id = box and department_id is null) = 20, 'receiving 20 box gives 20 at central';
 
@@ -98,7 +98,7 @@ begin
   end;
 
   -- A decimal unit accepts 2.5, and a new unit name is added to the same item.
-  perform receive_stock(pen, null, null, 'kg', true, null, null, null, 2.5, null, null, null);
+  perform receive_stock(pen, null, null, null, null, 'kg', true, null, null, null, 2.5, null, null, null);
   assert (select b.quantity from stock_balances b join item_units u on u.id = b.unit_id
           where u.item_id = pen and u.name = 'kg' and b.department_id is null) = 2.5, 'receiving 2.5 kg adds a kg unit with 2.5';
 
@@ -212,15 +212,43 @@ begin
   declare
     cup uuid;
   begin
-    received := receive_stock(null, '__ledger check cup', null, 'case', false, 12, 'pc', false, 1, null, null, null);
+    received := receive_stock(null, '__ledger check cup', null, '__Check', 'Ledger Cup', 'case', false, 12, 'pc', false, 1, null, null, null);
     select item_id into cup from stock_lines where entry_id = received;
     assert (select contains from item_units where item_id = cup and name = 'case') = 12
       and exists (select 1 from item_units where item_id = cup and name = 'pc' and price is null), 'receiving with contents adds pc and sets 1 case = 12 pc';
     begin
-      perform receive_stock(cup, null, null, 'pc', false, 2, 'case', false, 1, null, null, null);
+      perform receive_stock(cup, null, null, null, null, 'pc', false, 2, 'case', false, 1, null, null, null);
       raise exception 'a pc holding a case should fail';
     exception when raise_exception then
       if sqlerrm not like 'A pc can''t hold a case%' then raise; end if;
+    end;
+  end;
+
+  -- Items with the same brand + type share each unit's price and pack contents.
+  declare
+    twin uuid;
+    twin_box uuid;
+  begin
+    update item_units set price = 450 where id = box;
+    received := receive_stock(null, '__ledger check pen 2', null, '__check', 'ledger pen', 'box', false, null, null, null, 3, null, null, null);
+    select item_id, unit_id into twin, twin_box from stock_lines where entry_id = received;
+    assert (select price from item_units where id = twin_box) = 450, 'a new item in the group takes the box price';
+    assert (select contains from item_units where id = twin_box) = 50
+      and (select price from item_units where item_id = twin and name = 'pc') = 10, 'and the box contents, adding its pc unit at the pc price';
+    update item_units set price = 470 where id = twin_box;
+    assert (select price from item_units where id = box) = 470, 'a price change reaches the whole group';
+    assert item_setup_missing(twin) is null, 'a new item joining a ready group is ready';
+
+    -- A merged department row sells oldest item first: the department has 11 pen box; 2 twin box arrive.
+    perform release_stock(twin_box, 2, dept, null, null);
+    perform record_sale_fifo(dept, array[box, twin_box], 12, 'use', null, null);
+    assert (select quantity from stock_balances where unit_id = box and department_id = dept) = 0
+      and (select quantity from stock_balances where unit_id = twin_box and department_id = dept) = 1, 'using 12 box takes the 11 older ones, then 1 newer';
+    begin
+      perform record_sale_fifo(dept, array[box, twin_box], 2, 'use', null, null);
+      raise exception 'using more than the merged row has should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Not enough stock: only 1 here.' then raise; end if;
     end;
   end;
 

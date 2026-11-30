@@ -44,17 +44,20 @@ export function Stock({ item }: { item: Item }) {
 // Suggestions for unit inputs: <input list="units">.
 export const UnitList = () => <datalist id="units">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
 
-// An item name box (Supply In, Edit item): on leaving it, typos are fixed against `names` (spelling.ts) and the
-// name is title-cased. `note` says what changed, with Undo to put back exactly what was typed.
+// A name, brand or type box (Add item, Edit item): on leaving it, typos are fixed against `names`, the values already
+// saved (spelling.ts), and the text is title-cased. `note` says what changed, with Undo to put back exactly what was
+// typed. onBlur returns the final text; `set` fills the box (a suggested brand or type).
 export function useItemName(initial: string, names: string[]) {
   const [name, setName] = useState(initial)
   const [fix, setFix] = useState<{ typed: string; changes: Change[] } | null>(null)
   const [kept, setKept] = useState<string | null>(null) // what Undo restored: not corrected again
   const onBlur = () => {
-    if (name === kept || !name.trim()) return
+    if (name === kept || !name.trim()) return name
     const { text, changes } = correct(name, names)
-    setName(titleCase(text))
+    const final = titleCase(text)
+    setName(final)
     setFix(changes.length ? { typed: name, changes } : null)
+    return final
   }
   const undo = () => {
     setName(fix!.typed)
@@ -67,7 +70,7 @@ export function useItemName(initial: string, names: string[]) {
       <button type="button" onClick={undo} className="font-semibold text-blue-700 hover:underline">Undo</button>
     </span>
   )
-  return { name, onChange: (e: { target: { value: string } }) => { setName(e.target.value); setFix(null) }, onBlur, note }
+  return { name, set: setName, onChange: (e: { target: { value: string } }) => { setName(e.target.value); setFix(null) }, onBlur, note }
 }
 
 // Under an item's name while a pack's contents are missing (missing prices show as Needs price tags instead).
@@ -96,7 +99,7 @@ type Props = {
 export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }: Props) {
   const cell = 'px-3 py-2'
   const actions = !!(onHistory || onEdit || onDelete)
-  const columns = 7 + (actions ? 1 : 0)
+  const columns = 9 + (actions ? 1 : 0)
 
   return (
     <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
@@ -105,6 +108,8 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
           <tr>
             <th className={`${cell} font-bold`}>ID</th>
             <th className={`${cell} font-bold`}>Name</th>
+            <th className={`${cell} font-bold`}>Brand</th>
+            <th className={`${cell} font-bold`}>Type</th>
             <th className={`${cell} font-bold`}>Product code</th>
             <th className={`${cell} text-right font-bold`}>Qty</th>
             <th className={`${cell} text-right font-bold`}>Price</th>
@@ -125,6 +130,8 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                   {i.name}
                   <NotReady item={i} onEdit={onEdit} />
                 </td>
+                <td className={cell}>{i.brand ?? '—'}</td>
+                <td className={cell}>{i.type ?? '—'}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{i.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}><Stock item={i} /></td>
                 {/* One line per unit, largest first. */}

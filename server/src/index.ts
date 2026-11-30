@@ -168,22 +168,31 @@ function priceField(raw: unknown) {
 
 type UnitChange = { id: string; price?: unknown; contains?: unknown; contains_unit_id?: unknown; decimals?: unknown }
 
-// Admins (the owner) edit an item's name and product code, and each unit's price, contents ("1 box = 50 pc")
-// and whether it allows decimals. Everything is checked before anything is saved. Stock never changes here.
+// Admins (the owner) edit an item's name, product code, brand and type, and each unit's price, contents
+// ("1 box = 50 pc") and whether it allows decimals. Everything is checked before anything is saved. Stock never
+// changes here. Only what actually changed is saved: a unit change reaches every item with the same brand + type
+// (share_with_group), so resending an unchanged price must not overwrite the group's.
 app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
-  const fields: { name?: string; product_code?: string | null } = {}
+  const fields: { name?: string; product_code?: string | null; brand?: string; type?: string } = {}
   if ('name' in body) {
     const name = text(body.name)
     if (!name) return res.status(400).json({ error: 'Enter the item name.' })
     fields.name = name
   }
   if ('product_code' in body) fields.product_code = text(body.product_code)
+  for (const key of ['brand', 'type'] as const) {
+    if (!(key in body)) continue
+    const value = text(body[key])
+    if (!value) return res.status(400).json({ error: 'Enter the brand and type.' })
+    fields[key] = value
+  }
 
-  const { data: units, error } = await db.from('item_units').select('id, name, contains_unit_id').eq('item_id', req.params.id)
+  const { data: units, error } = await db.from('item_units').select('id, name, price, contains, contains_unit_id, decimals').eq('item_id', req.params.id)
   if (error) return send(res, { data: null, error })
   const byId = new Map(units.map((u) => [u.id, u]))
+  const saved = new Map(units.map((u) => [u.id, u as Record<string, unknown>]))
 
   // `new_unit` ({ name, price }) adds a unit, usually the smaller one a pack holds; a unit change can point its
   // contents at it with contains_unit_id 'new' in the same save. Decimals follow Settings, as on Supply In.
@@ -196,7 +205,7 @@ app.patch('/api/items/:id', async (req, res) => {
       if (p.error) return res.status(400).json({ error: `${name}: ${p.error}` })
       const decimals = (await getSettings()).decimal_units.some((u) => u.toLowerCase() === name.toLowerCase())
       newUnit = { name, price: p.price ?? null, decimals }
-      byId.set('new', { id: 'new', name, contains_unit_id: null })
+      byId.set('new', { id: 'new', name, price: null, contains: null, contains_unit_id: null, decimals })
     }
   }
   const changes: [string, Record<string, unknown>][] = []
@@ -226,6 +235,9 @@ app.patch('/api/items/:id', async (req, res) => {
       }
     }
     if ('decimals' in change) update.decimals = change.decimals === true
+    // Drop what's unchanged (numbers come back from the database as strings or numbers).
+    const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b))
+    for (const key of Object.keys(update)) if (same(update[key], saved.get(change.id)?.[key])) delete update[key]
     if (Object.keys(update).length) changes.push([change.id, update])
   }
 
@@ -256,7 +268,7 @@ app.delete('/api/items/:id', async (req, res) => {
 // Stock ledger entries, shaped like the movements the pages show: one item, one unit, a direction and quantity
 // as seen from the central inventory (a release is "out", its reversal "in"), plus the department if any.
 const entryColumns = 'id, kind, department_id, supplier, note, reverses, created_at, department:departments(name, code), recorded_by:profiles(username), '
-  + 'lines:stock_lines!inner(item_id, unit_id, department_id, quantity, item:items(name, product_code), unit:item_units(name, price))'
+  + 'lines:stock_lines!inner(item_id, unit_id, department_id, quantity, item:items(name, product_code, brand, type), unit:item_units(name, price))'
 type Line = { item_id: string; unit_id: string; department_id: string | null; quantity: number; item: unknown; unit: { name: string; price: number | null } | null }
 
 type Entry = { id: string; lines: Line[] }
@@ -327,14 +339,15 @@ app.get('/api/supply-in', async (_req, res) => {
 })
 
 // Stock arriving at the central inventory, in the bulk unit it came in (box, case, sack). `item_id` restocks an
-// existing item, otherwise `name` (+ optional product_code) creates one. A unit the item doesn't have yet is added;
+// existing item, otherwise `name`, `brand` and `type` (+ optional product_code) create one. A unit the item doesn't have yet is added;
 // it allows decimals when its name is in Settings' decimal units. `contains` + `inner_unit` say what 1 of the unit
 // holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, unit, contains, inner_unit, quantity, supplier, note } = req.body ?? {}
+  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note } = req.body ?? {}
   const itemId = text(item_id)
   if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
+  if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
   const unitName = text(unit)
   if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
   const qty = Number(quantity)
@@ -344,7 +357,7 @@ app.post('/api/supply-in', async (req, res) => {
   if (holds !== null && !(Number.isFinite(holds) && holds > 0)) return res.status(400).json({ error: `Enter how many ${innerName} are in 1 ${unitName}.` })
   const decimalUnits = (await getSettings()).decimal_units.map((u) => u.toLowerCase())
   const { data: entryId, error } = await db.rpc('receive_stock', {
-    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
+    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_brand: text(brand), p_type: text(type), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
     p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
     p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
@@ -407,13 +420,14 @@ app.post('/api/departments/:id/sales', async (req, res) => {
   const { role, department } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
     return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
-  const { unit_id, quantity, kind, note } = req.body ?? {}
-  if (!text(unit_id)) return res.status(400).json({ error: 'Choose what was sold or used.' })
+  // `unit_ids`: a merged row's units, oldest item first; record_sale_fifo takes from them in that order.
+  const { unit_ids, quantity, kind, note } = req.body ?? {}
+  if (!Array.isArray(unit_ids) || !unit_ids.length || !unit_ids.every((u) => text(u))) return res.status(400).json({ error: 'Choose what was sold or used.' })
   if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
   const n = Number(quantity)
   if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
-  const { data, error } = await db.rpc('record_sale', {
-    p_department_id: req.params.id, p_unit_id: unit_id, p_quantity: n, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
+  const { data, error } = await db.rpc('record_sale_fifo', {
+    p_department_id: req.params.id, p_unit_ids: unit_ids, p_quantity: n, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { id: data }, error })
 })
@@ -437,12 +451,15 @@ app.get('/api/departments', async (_req, res) => {
   send(res, await query.order('name'))
 })
 
-// One department's mini inventory: its stock per item and unit (from stock_balances), with the unit's central price
-// (one price everywhere), what the unit opens into (`opens_into`: the smaller unit and its price; null until the admin
-// sets the contents), how many releases brought it (reversed ones left out) and when the last one arrived.
+// One department's mini inventory, one row per product: items with the same brand + type are merged per unit name
+// ("Faber-Castell Dust-Free Eraser · pcs"), stock summed; an item without brand/type is its own row. Each row has the
+// unit's central price (shared across the group), what it opens into (`opens_into`: the smaller unit and its price;
+// null until contents are set), how many releases brought it (reversed ones left out) and when the last one arrived.
+// `unit_ids` lists the merged units oldest item first (sales take from them in that order); `unit_id` / `open_max`
+// are the oldest one, which Open opens from.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, item:items(id, name, product_code, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, item:items(id, name, product_code, brand, type, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
@@ -462,20 +479,39 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   }
   type Row = {
     item_id: string; unit_id: string; quantity: number
-    item: { units: { id: string; name: string; price: number | null }[] } | null
+    item: { name: string; product_code: string | null; brand: string | null; type: string | null; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
   const price = (p: number | null) => (p === null ? null : Number(p))
-  res.json((stock.data as unknown as Row[]).map(({ unit, ...r }) => {
+  const rows = (stock.data as unknown as Row[]).sort((a, b) => (a.item?.created_at ?? '').localeCompare(b.item?.created_at ?? ''))
+  const merged = new Map<string, ReturnType<typeof toRow>>()
+  function toRow({ unit, ...r }: Row) {
     const inner = r.item?.units.find((u) => u.id === unit.contains_unit_id)
+    const grouped = r.item?.brand && r.item.type
     return {
       ...r,
+      name: grouped ? `${r.item!.brand} ${r.item!.type}` : r.item?.name ?? '—',
+      codes: r.item?.product_code ? [r.item.product_code] : [] as string[],
+      unit_ids: [r.unit_id],
+      open_max: Number(r.quantity),
       opens_into: inner ? { name: inner.name, price: price(inner.price) } : null,
       quantity: Number(r.quantity),
-      ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
+      ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null as string | null }),
       unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: price(unit.price) },
     }
-  }))
+  }
+  for (const r of rows) {
+    const key = r.item?.brand && r.item.type ? `${r.item.brand}|${r.item.type}|${r.unit.name}`.toLowerCase() : r.unit_id
+    const row = toRow(r)
+    const into = merged.get(key)
+    if (!into) { merged.set(key, row); continue }
+    into.quantity += row.quantity
+    into.deliveries += row.deliveries
+    into.unit_ids.push(...row.unit_ids)
+    into.codes.push(...row.codes)
+    if (row.last_received_at && (!into.last_received_at || row.last_received_at > into.last_received_at)) into.last_received_at = row.last_received_at
+  }
+  res.json([...merged.entries()].map(([key, row]) => ({ key, ...row })))
 })
 
 // Everything that changed one department's stock, newest first: deliveries from central, openings, sales, uses and reversals,
@@ -483,7 +519,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/departments/:id/history', async (req, res) => {
   const result = await db.from('stock_entries')
-    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code), unit:item_units(name))')
+    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code, brand, type), unit:item_units(name))')
     .eq('lines.department_id', req.params.id)
     .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
   if (result.error) return send(res, result)

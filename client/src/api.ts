@@ -17,6 +17,9 @@ export type Item = {
   id: string
   name: string
   product_code: string | null
+  // Items with the same brand + type are one product to departments and share unit prices and pack contents.
+  brand: string | null // null on items saved before brands: not ready until an admin sets it
+  type: string | null
   units: Unit[]
   created_at: string
   added_by: { username: string } | null
@@ -36,7 +39,7 @@ export type Movement = {
   supplier: string | null
   reverses: string | null // set on a reversal: the entry it undoes; its note is the reason
   created_at: string
-  item: { name: string; product_code: string | null } | null
+  item: { name: string; product_code: string | null; brand: string | null; type: string | null } | null
   unit: { name: string; price: number | null } | null
   department: { name: string; code: string | null } | null
   recorded_by: { username: string } | null

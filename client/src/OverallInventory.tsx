@@ -18,7 +18,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const [items, setItems] = useState<Item[] | null>(null)
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [departments, setDepartments] = useState<Department[] | null>(null)
-  const itemFilter = useFilters({ q: '', stock: '', price: '', unit: '', user: '', from: '', to: '' })
+  const itemFilter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', unit: '', user: '', from: '', to: '' })
   const moveFilter = useFilters({ q: '', direction: '', place: '', user: '', from: '', to: '' })
   const [editing, setEditing] = useState<Item | null>(null)
   const [priceUnitId, setPriceUnitId] = useState<string>() // a Needs price tag opens Edit item on that unit's price
@@ -78,7 +78,9 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const notReady = stocked?.filter((i) => !isReady(i)).length ?? 0
   const f = itemFilter.filters
   const shown = items && items.filter((i) =>
-    matches(f.q, i.name, i.product_code, i.added_by?.username)
+    matches(f.q, i.name, i.product_code, i.brand, i.type, i.added_by?.username)
+    && (!f.brand || i.brand === f.brand)
+    && (!f.type || i.type === f.type)
     && (f.stock === 'all' || (f.stock === 'out') !== inStock(i))
     && (!f.price || (f.price === 'notready' ? !isReady(i) : (f.price === 'none') === needsPrice(i)))
     && (!f.unit || i.units.some((u) => u.name === f.unit))
@@ -91,7 +93,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   // Supplier for deliveries; department for releases and reversed releases.
   const place = (x: Movement) => x.department?.name ?? x.supplier
   const shownMoves = movements && movements.filter((x) =>
-    matches(m.q, x.item?.name, x.item?.product_code)
+    matches(m.q, x.item?.name, x.item?.product_code, x.item?.brand, x.item?.type)
     && (!m.direction || x.direction === m.direction)
     && (!m.place || place(x) === m.place)
     && (!m.user || x.recorded_by?.username === m.user)
@@ -128,9 +130,11 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       {tab === 'items' ? (<>
         <FilterBar
           filter={itemFilter}
-          search={{ key: 'q', label: 'Search items', placeholder: 'Search items by name, code or user' }}
+          search={{ key: 'q', label: 'Search items', placeholder: 'Search items by name, brand, type, code or user' }}
           fields={[
             { key: 'stock', label: 'Stock', options: [['out', 'Out of stock'], ['all', 'All items']] },
+            { key: 'brand', label: 'Brand', options: distinct(items?.map((i) => i.brand) ?? []) },
+            { key: 'type', label: 'Type', options: distinct(items?.map((i) => i.type) ?? []) },
             { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price'], ['notready', 'Not ready to release']] },
             { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
@@ -151,7 +155,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       </>) : (<>
         <FilterBar
           filter={moveFilter}
-          search={{ key: 'q', label: 'Search movements', placeholder: 'Search movements by item or code' }}
+          search={{ key: 'q', label: 'Search movements', placeholder: 'Search movements by item, brand, type or code' }}
           fields={[
             { key: 'direction', label: 'Direction', options: [['in', 'Stock in (+)'], ['out', 'Stock out (−)']] },
             { key: 'place', label: 'From / to', options: distinct(movements?.map(place) ?? []) },
@@ -205,7 +209,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       </>)}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item">
-        {editing && <EditItemForm item={editing} priceUnitId={priceUnitId} names={items?.filter((i) => i.id !== editing.id).map((i) => i.name) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
+        {editing && <EditItemForm item={editing} priceUnitId={priceUnitId} others={items?.filter((i) => i.id !== editing.id) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <Modal open={open === 'add'} onClose={closeForm} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
         <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
@@ -219,11 +223,19 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   )
 }
 
-// Admins edit the item's name and code, and per unit: price, contents ("1 box = 50 pc") and decimals.
-// Stock is never edited here; it changes only through deliveries, releases and reversals.
-// `names`: the other items' names, for the spelling fix (its own old name isn't one, so fixing a typo in it sticks).
-function EditItemForm({ item, priceUnitId, names, onSaved, onCancel }: { item: Item; priceUnitId?: string; names: string[]; onSaved: (item: Item) => void; onCancel: () => void }) {
-  const nameBox = useItemName(item.name, names)
+// Admins edit the item's name, code, brand and type, and per unit: price, contents ("1 box = 50 pc") and decimals.
+// Stock is never edited here; it changes only through deliveries, releases and reversals. Prices and contents are
+// shared by every item with the same brand + type (the database copies a change to all of them).
+// `others`: the other items, for the spelling fix and suggestions (its own old values aren't used, so fixing a typo sticks).
+function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: Item; priceUnitId?: string; others: Item[]; onSaved: (item: Item) => void; onCancel: () => void }) {
+  const nameBox = useItemName(item.name, others.map((i) => i.name))
+  const brands = [...new Set(others.flatMap((i) => (i.brand ? [i.brand] : [])))].sort()
+  const types = [...new Set(others.flatMap((i) => (i.type ? [i.type] : [])))].sort()
+  const brandBox = useItemName(item.brand ?? '', brands)
+  const typeBox = useItemName(item.type ?? '', types)
+  const lower = (s: string | null) => (s ?? '').trim().toLowerCase()
+  const moved = lower(brandBox.name) !== lower(item.brand) || lower(typeBox.name) !== lower(item.type)
+  const joins = moved && others.find((i) => lower(i.brand) === lower(brandBox.name) && lower(i.type) === lower(typeBox.name))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [newName, setNewName] = useState('') // Add unit row: once named, the Contains lists offer it
@@ -239,6 +251,8 @@ function EditItemForm({ item, priceUnitId, names, onSaved, onCancel }: { item: I
     const body = {
       name: form.get('name'),
       product_code: form.get('product_code'),
+      brand: form.get('brand'),
+      type: form.get('type'),
       units: units.map((u) => ({
         id: u.id,
         price: form.get(`price-${u.id}`),
@@ -268,6 +282,19 @@ function EditItemForm({ item, priceUnitId, names, onSaved, onCancel }: { item: I
           Product code
           <input name="product_code" defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
         </label>
+        <label className="block text-sm font-semibold">
+          Brand
+          <input name="brand" required list="edit-brands" autoComplete="off" value={brandBox.name} onChange={brandBox.onChange} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
+          {brandBox.note}
+        </label>
+        <label className="block text-sm font-semibold">
+          Type
+          <input name="type" required list="edit-types" autoComplete="off" value={typeBox.name} onChange={typeBox.onChange} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
+          {typeBox.note}
+        </label>
+        <datalist id="edit-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
+        <datalist id="edit-types">{types.map((t) => <option key={t} value={t} />)}</datalist>
+        {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}
       </div>
 
       <h3 className="mb-1 text-sm font-semibold">Units</h3>

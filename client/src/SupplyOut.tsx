@@ -25,7 +25,7 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
   const filter = useFilters({ q: '', place: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const shown = movements?.filter((x) =>
-    matches(f.q, x.item?.name, x.item?.product_code)
+    matches(f.q, x.item?.name, x.item?.product_code, x.item?.brand, x.item?.type)
     && (!f.place || x.department?.name === f.place)
     && (!f.user || x.recorded_by?.username === f.user)
     && inDateRange(x.created_at, f.from, f.to))
@@ -41,7 +41,7 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
 
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search releases', placeholder: 'Item or code' }}
+        search={{ key: 'q', label: 'Search releases', placeholder: 'Item, brand, type or code' }}
         fields={[
           { key: 'place', label: 'Department', options: distinct(movements?.map((x) => x.department?.name) ?? []) },
           { key: 'user', label: 'Recorded by', options: distinct(movements?.map((x) => x.recorded_by?.username) ?? []) },

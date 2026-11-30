@@ -1,5 +1,5 @@
 // Self-check for guessUnit. Run: node client/src/unitGuess.check.ts
-import { guessUnit } from './unitGuess.ts'
+import { guessUnit, mostSimilar } from './unitGuess.ts'
 
 const cases: [name: string, items: { name: string; unit: string }[], want: string | null][] = [
   ['Long bond paper', [{ name: 'Short bond paper', unit: 'ream' }], 'ream'],
@@ -26,5 +26,10 @@ for (const [name, items, want] of cases) {
     console.error(`FAIL "${name}": got ${got}, want ${want}`)
   }
 }
-if (failed) throw new Error(`${failed} of ${cases.length} cases failed`)
-console.log(`All ${cases.length} unit guess cases pass.`)
+// mostSimilar: brand/type suggestions ignore numbers, and nothing shared means no suggestion.
+const saved = [{ name: 'Eraser1', brand: 'Faber-Castell' }, { name: 'Gel Pen', brand: 'Pilot' }]
+if (mostSimilar('Eraser5', saved)?.brand !== 'Faber-Castell') { failed++; console.error('FAIL mostSimilar Eraser5') }
+if (mostSimilar('Stapler', saved) !== null) { failed++; console.error('FAIL mostSimilar Stapler') }
+
+if (failed) throw new Error(`${failed} unit guess checks failed`)
+console.log(`All ${cases.length + 2} unit guess checks pass.`)
