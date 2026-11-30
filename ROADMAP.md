@@ -17,44 +17,74 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Departments** (admins only): add, rename, deactivate and reactivate the departments stock is released to. Supply Out lists active departments only. A department with releases can't be deleted, only deactivated, so the history always shows where stock went. Department changes are recorded in the audit log.
 - **Department inventories** (admins only): the sidebar's Departments entry opens a list of active departments, each with its own inventory page. The page shows totals (items, total units, last delivery), a searchable item table with LOW tags, and recent deliveries. Stock comes from the `department_stock` view, which adds up releases per department and item; releases count as received immediately.
 
-## Next
+## Next (optional, in priority order)
 
-### 1. Business logins (each department's own users)
+From a business-owner review of the app. These are optional jobs, not commitments: pick them up in any order, but this is the order that unblocks day-to-day use soonest.
+
+### 1. Supply In: restock existing items
+
+There's no way to add stock to an item that already exists, so a supplier delivery can't be recorded.
+
+- Choose an existing item, enter the quantity received, and optionally the supplier, a reference number (DR/invoice), and a note.
+- Records an `in` movement in `stock_movements`; the existing trigger raises the quantity.
+- Adding a brand-new item stays on this page.
+
+### 2. Movements are the only way quantities change
+
+- `PATCH /api/items/:id` stops accepting `quantity` (today any signed-in user can overwrite it with no movement behind it).
+- A new item's opening quantity is recorded as an `in` movement, so item history starts from zero and always adds up.
+
+### 3. Item history and correcting a mistaken release
+
+- Each item gets a history view on the dashboard: every stock in and stock out, with a running total.
+- Correcting a mistaken release: record a correcting (reversal) movement rather than editing or deleting the old one, so the history always adds up.
+
+### 4. Stay signed in, and a searchable item picker
+
+- Sessions that stay signed in past the 1-hour token lifetime (refresh tokens), so encoders don't lose a half-filled form.
+- Type-to-search item picker on Release stock (e.g. a native `<datalist>`) instead of one long dropdown.
+
+### 5. Units and per-item reorder levels
+
+- Each item has a unit (pcs, box, ream, kg).
+- Each item has its own low-stock level; the LOW tag uses it instead of the fixed 10.
+
+### 6. User management (admin)
+
+- Create users, assign roles, and deactivate accounts (users with audit history can't be deleted) from the app (today this is done with `npm run create-user` in `server/`), so a leaver's login can be shut off right away.
+- Change password while signed in.
+
+### 7. Multi-item releases with a printable slip
+
+- One release holds several items under one reference number.
+- A printable release slip the receiving business signs.
+
+### 8. Department reports and CSV export
+
+- Per-department release reports (what each department received, by date range).
+- Export to CSV.
+
+### 9. Business logins (each department's own users)
 
 The departments are the client's businesses, each running its own minor inventory inside this app.
 
 - A department role (or a `department_id` on `profiles`) so a business's users sign in and land on their own department page.
 - They see only their department's stock and deliveries, not the central inventory, the other departments, or the admin pages.
-- Later: recording what each business uses, sells or returns, subtracted in the `department_stock` view.
+- Confirm receipt of a release, so stock lost in transit shows up.
+- Then: recording what each business uses, sells or returns, subtracted in the `department_stock` view. Until then, label department stock as "total received".
 
-### 2. Supply In: restock existing items
+### 10. Stock-count adjustments
 
-- Choose an existing item, enter the quantity received, and optionally the supplier, a reference number, and a note.
-- Records an `in` movement in `stock_movements`; the existing trigger raises the quantity.
-- Adding a brand-new item stays on this page.
-
-### 3. Item history
-
-- Each item gets a history view on the dashboard: every stock in and stock out, with a running total.
-- Correcting a mistaken release: record a correcting movement rather than editing or deleting the old one, so the history always adds up.
-
-### 4. User management (admin)
-
-- Create users, assign roles, and deactivate accounts (users with audit history can't be deleted) from the app (today this is done with `npm run create-user` in `server/`).
-- Change password while signed in.
+- Admin-only adjustment movement with a required reason, so differences found in a physical count are on record.
 
 ## Later
 
-- Dashboard sorting.
+- Dashboard sorting (e.g. by quantity) and a summary: low-stock items first, this week's ins and outs.
 - Audit log item filter that also matches stock movements (it searches item names, which movement entries don't store).
 - Edit item details (name and product code); the audit log records them automatically.
 - Audit log paging past the newest 500 entries.
-- Per-department release reports (what each department received, by date range).
-- Export to CSV.
 - Custom email sender (SMTP) so reset emails aren't limited by Supabase's built-in email limits.
-- Sessions that stay signed in past the 1-hour token lifetime (refresh tokens).
 
 ## Open questions
 
-- Should items have a unit (pcs, box, kg) and a category?
-- Is a low-stock threshold needed per item?
+- Should items have a category? (Unit and per-item low-stock level: yes, see Next #5.)
