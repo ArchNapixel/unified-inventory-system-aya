@@ -34,6 +34,8 @@ export type Department = {
   releases: { count: number }[]
 }
 
+export type Account = { id: string; username: string; role: 'admin' | 'encoder'; active: boolean }
+
 export type AuditEntry = {
   id: number
   at: string

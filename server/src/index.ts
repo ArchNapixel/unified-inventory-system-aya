@@ -17,6 +17,7 @@ type DbError = { message: string; code?: string; details?: string }
 function friendly({ message, code, details }: DbError) {
   const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
   if (duplicate) return `Product code ${duplicate[1]} is already used by another item.`
+  if (code === '23505' && details?.includes('(username)')) return 'That username is already taken.'
   if (code === '23505' && details?.includes('(lower(name))')) return 'A department with that name already exists.'
   const deptCode = code === '23505' && details?.match(/^Key \(code\)=\((.*)\)/)
   if (deptCode) return `Department code ${deptCode[1]} is already used.`
@@ -40,18 +41,21 @@ async function userFor(token: unknown) {
   return typeof token === 'string' && token ? (await auth.getUser(token)).data.user : null
 }
 
-// What the client keeps after signing in. Users without a profile row count as encoders.
+// What the client keeps after signing in. Users without a profile row count as active encoders.
 async function session(token: string, user: { id: string; email?: string }) {
-  const { data } = await db.from('profiles').select('username, role').eq('id', user.id).maybeSingle()
-  return { token, username: data?.username ?? user.email ?? '', role: data?.role ?? 'encoder' }
+  const { data } = await db.from('profiles').select('username, role, active').eq('id', user.id).maybeSingle()
+  return { token, username: data?.username ?? user.email ?? '', role: data?.role ?? 'encoder', active: data?.active ?? true }
 }
+const inactive = 'This account is deactivated. Ask an admin to reactivate it.'
 
 app.post('/api/login', async (req, res) => {
   const { login, password } = req.body ?? {}
   const email = await emailFor(login)
   const result = email && typeof password === 'string' && (await auth.signInWithPassword({ email, password }))
   if (!result || result.error) return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
-  res.json(await session(result.data.session.access_token, result.data.user))
+  const { active, ...s } = await session(result.data.session.access_token, result.data.user)
+  if (!active) return res.status(403).json({ error: inactive })
+  res.json(s)
 })
 
 // Always answers the same way, so the form can't be used to find out which accounts exist.
@@ -72,15 +76,20 @@ app.post('/api/reset-password', async (req, res) => {
   if (!user) return res.status(400).json({ error: 'This reset link has expired. Request a new one from the sign-in screen.' })
   const { error } = await auth.admin.updateUserById(user.id, { password })
   if (error) return res.status(400).json({ error: error.message })
-  res.json(await session(token, user))
+  const { active, ...s } = await session(token, user)
+  if (!active) return res.status(403).json({ error: inactive })
+  res.json(s)
 })
 
-app.use(['/api/items', '/api/audit-log', '/api/supply-in', '/api/supply-out', '/api/departments'], async (req, res, next) => {
+// Every route below needs a signed-in, active user. A deactivated account's open session ends on its next request.
+app.use('/api', async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
+  const { role, active } = await session(token!, user)
+  if (!active) return res.status(401).json({ error: inactive })
   res.locals.userId = user.id
-  res.locals.role = (await session(token!, user)).role
+  res.locals.role = role
   next()
 })
 
@@ -277,6 +286,65 @@ app.get('/api/audit-log', async (req, res) => {
 
 app.get('/api/audit-log/users', async (_req, res) => {
   send(res, await db.from('profiles').select('username').order('username'))
+})
+
+// Accounts (admins only). Accounts are deactivated, never deleted: their names stay on the audit history.
+app.use('/api/accounts', (_req, res, next) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can manage accounts.' })
+  next()
+})
+
+const accountColumns = 'id, username, role, active'
+
+// Usernames sign in in place of an email, so no '@' and no spaces.
+function accountFields(body: Record<string, unknown>) {
+  const fields: { username?: string; role?: string; active?: boolean } = {}
+  if ('username' in body) {
+    const username = text(body.username)?.toLowerCase()
+    if (!username || /[@\s]/.test(username)) return 'Enter a username without spaces or @.'
+    fields.username = username
+  }
+  if ('role' in body) {
+    if (body.role !== 'admin' && body.role !== 'encoder') return 'Choose a role.'
+    fields.role = body.role
+  }
+  if ('active' in body) fields.active = body.active === true
+  return fields
+}
+const badPassword = (p: unknown) => typeof p !== 'string' || p.length < 6
+
+app.get('/api/accounts', async (_req, res) => {
+  send(res, await db.from('profiles').select(accountColumns).order('username'))
+})
+
+// Same as `npm run create-user`: the login email is <username>@inventory.local.
+app.post('/api/accounts', async (req, res) => {
+  const fields = accountFields({ role: 'encoder', ...req.body, active: true })
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  if (!fields.username) return res.status(400).json({ error: 'Enter a username.' })
+  if (badPassword(req.body?.password)) return res.status(400).json({ error: 'Use a password of at least 6 characters.' })
+  const taken = await db.from('profiles').select('id').eq('username', fields.username).maybeSingle()
+  if (taken.data) return res.status(400).json({ error: 'That username is already taken.' })
+  const created = await auth.admin.createUser({ email: `${fields.username}@inventory.local`, password: req.body.password, email_confirm: true })
+  if (created.error) return res.status(400).json({ error: created.error.message })
+  const profile = await db.from('profiles').insert({ id: created.data.user.id, ...fields }).select(accountColumns).single()
+  if (profile.error) await auth.admin.deleteUser(created.data.user.id)
+  send(res, profile)
+})
+
+// Change username, role, active and/or (when `password` is non-empty) the password.
+app.patch('/api/accounts/:id', async (req, res) => {
+  const { password, ...rest } = req.body ?? {}
+  const fields = accountFields(rest)
+  if (typeof fields === 'string') return res.status(400).json({ error: fields })
+  if (password && badPassword(password)) return res.status(400).json({ error: 'Use a password of at least 6 characters.' })
+  if (req.params.id === res.locals.userId && (fields.active === false || (fields.role && fields.role !== 'admin')))
+    return res.status(400).json({ error: 'You can’t deactivate your own account or remove your own admin role.' })
+  if (password) {
+    const { error } = await auth.admin.updateUserById(req.params.id, { password })
+    if (error) return res.status(400).json({ error: error.message })
+  }
+  send(res, await db.from('profiles').update(fields).eq('id', req.params.id).select(accountColumns).single())
 })
 
 const port = process.env.PORT ?? 3000

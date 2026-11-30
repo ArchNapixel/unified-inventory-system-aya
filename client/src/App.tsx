@@ -5,6 +5,7 @@ import Dashboard from './Dashboard'
 import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
+import Accounts from './Accounts'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
 import DepartmentInventory from './DepartmentInventory'
@@ -20,6 +21,7 @@ const pages = [
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
   { href: '#/departments', label: 'Departments', icon: 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2', adminOnly: true },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
+  { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75', adminOnly: true },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -142,6 +144,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         <div className="mx-auto max-w-5xl">
           {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
+            : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />

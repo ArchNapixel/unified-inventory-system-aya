@@ -1,10 +1,12 @@
 -- Server uses the service role key, so RLS stays on with no public policies.
 
--- One row per login. Create users with `npm run create-user` in server/.
+-- One row per login. Admins manage accounts on the Accounts page (or `npm run create-user` in server/).
 create table profiles (
   id uuid primary key references auth.users on delete cascade,
   username text not null unique check (username = lower(username)),
-  role text not null default 'encoder' check (role in ('admin', 'encoder'))
+  role text not null default 'encoder' check (role in ('admin', 'encoder')),
+  -- Deactivated accounts can't sign in; accounts are never deleted, so the audit history keeps their names.
+  active boolean not null default true
 );
 alter table profiles enable row level security;
 
