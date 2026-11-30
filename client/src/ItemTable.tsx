@@ -118,7 +118,8 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
             const at = new Date(i.created_at)
             const unpriced = ordered(i.units).find((u) => u.price === null)
             return (
-              <tr key={i.id} className="border-t border-navy-100 even:bg-navy-50/60">
+              // h-16: room for two price lines (or a name and its Not ready tag), so rows don't jump as prices change.
+              <tr key={i.id} className="h-16 border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-mono text-xs text-slate-500`} title={i.id}>{i.id.slice(0, 8)}</td>
                 <td className={`${cell} font-bold`}>
                   {i.name}
