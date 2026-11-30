@@ -109,3 +109,17 @@ create trigger stock_movements_apply after insert on stock_movements
   for each row execute function apply_stock_movement();
 create trigger stock_movements_audit after insert or update or delete on stock_movements
   for each row execute function log_change();
+
+-- Each department's stock: everything released to it, per item. A view, so it always matches the movement history.
+-- When departments start recording usage, subtract it here.
+-- security_invoker: the view obeys the underlying tables' RLS, so only the server can read it.
+create view department_stock with (security_invoker = true) as
+  select
+    department_id,
+    item_id,
+    sum(quantity)::int as quantity,
+    count(*)::int as deliveries,
+    max(created_at) as last_received_at
+  from stock_movements
+  where direction = 'out'
+  group by department_id, item_id;

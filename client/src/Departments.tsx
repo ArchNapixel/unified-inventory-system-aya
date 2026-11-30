@@ -23,6 +23,7 @@ export default function Departments() {
     setDone(message)
     setError('')
     setEditing(null)
+    dispatchEvent(new Event('departments-changed'))
   }
 
   async function setActive(d: Department, active: boolean) {
@@ -39,6 +40,7 @@ export default function Departments() {
       await api(`/departments/${d.id}`, { method: 'DELETE' })
       setDepartments((list) => list?.filter((x) => x.id !== d.id) ?? null)
       setDone(`Deleted “${d.name}”.`)
+      dispatchEvent(new Event('departments-changed'))
       setError('')
     } catch (err) {
       setError((err as Error).message)
@@ -89,7 +91,7 @@ export default function Departments() {
           <tbody>
             {shown?.map((d) => (
               <tr key={d.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${d.active ? '' : 'text-slate-500'}`}>
-                <td className={`${cell} font-bold`}>{d.name}</td>
+                <td className={`${cell} font-bold`}><a href={`#/departments/${d.id}`} className="hover:underline">{d.name}</a></td>
                 <td className={`${cell} font-mono text-[13px]`}>{d.code ?? '—'}</td>
                 <td className={cell}>
                   {d.active

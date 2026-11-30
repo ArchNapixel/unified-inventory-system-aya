@@ -112,8 +112,11 @@ app.delete('/api/items/:id', async (req, res) => {
 const movementColumns = '*, item:items(name, product_code), department:departments(name, code), recorded_by:profiles(username)'
 
 // ponytail: newest 500 only; add paging when history outgrows that.
-app.get('/api/supply-out', async (_req, res) => {
-  send(res, await db.from('stock_movements').select(movementColumns).eq('direction', 'out').order('created_at', { ascending: false }).limit(500))
+// Optional ?department=<id> narrows to one department's deliveries.
+app.get('/api/supply-out', async (req, res) => {
+  let query = db.from('stock_movements').select(movementColumns).eq('direction', 'out')
+  if (typeof req.query.department === 'string') query = query.eq('department_id', req.query.department)
+  send(res, await query.order('created_at', { ascending: false }).limit(500))
 })
 
 // The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.
@@ -152,6 +155,16 @@ app.use('/api/departments', (req, res, next) => {
 
 app.get('/api/departments', async (_req, res) => {
   send(res, await db.from('departments').select(departmentColumns).order('name'))
+})
+
+// One department's mini inventory, from the department_stock view plus each item's name and code.
+app.get('/api/departments/:id/stock', async (req, res) => {
+  const stock = await db.from('department_stock').select('item_id, quantity, deliveries, last_received_at').eq('department_id', req.params.id)
+  if (stock.error) return send(res, stock)
+  const items = await db.from('items').select('id, name, product_code').in('id', stock.data.map((r) => r.item_id))
+  if (items.error) return send(res, items)
+  const byId = new Map(items.data.map((i) => [i.id, i]))
+  res.json(stock.data.map((r) => ({ ...r, item: byId.get(r.item_id) ?? null })))
 })
 
 // Validates name/code/active from the body; returns only the fields that were sent.

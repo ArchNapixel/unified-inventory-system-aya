@@ -1,11 +1,12 @@
-import { useState, useSyncExternalStore } from 'react'
-import { post, savedSession, type Session } from './api'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { api, post, savedSession, type Department, type Session } from './api'
 import Login from './Login'
 import Dashboard from './Dashboard'
 import SupplyIn from './SupplyIn'
 import AuditLog from './AuditLog'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
+import DepartmentInventory from './DepartmentInventory'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -48,8 +49,30 @@ export default function App() {
   )
 }
 
+const linkClass =
+  'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:bg-white/10 focus-visible:outline-none aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
+
+// Active departments for the sidebar dropdown; the Departments page fires 'departments-changed' after edits.
+function useActiveDepartments(enabled: boolean) {
+  const [departments, setDepartments] = useState<Department[]>([])
+  useEffect(() => {
+    if (!enabled) return
+    const load = () => api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), () => {})
+    load()
+    addEventListener('departments-changed', load)
+    return () => removeEventListener('departments-changed', load)
+  }, [enabled])
+  return departments
+}
+
 function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const route = useSyncExternalStore(subscribe, () => location.hash || '#/')
+  const isAdmin = session.role === 'admin'
+  const departments = useActiveDepartments(isAdmin)
+  const inDepartment = route.startsWith('#/departments/')
+  // null = follow the route (open while viewing a department); the toggle overrides it.
+  const [deptOpen, setDeptOpen] = useState<boolean | null>(null)
+  const expanded = deptOpen ?? inDepartment
 
   return (
     <div className="min-h-screen bg-navy-50 text-navy-900 md:flex">
@@ -57,17 +80,53 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       <aside className="flex flex-wrap items-center bg-navy-900 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch">
         <div className="px-6 py-4 font-display text-2xl font-bold md:border-b md:border-white/10 md:py-7 md:text-3xl">Inventory</div>
         <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-4 md:flex-col">
-          {pages.filter((p) => !p.adminOnly || session.role === 'admin').map((p) => (
-            <a
-              key={p.href}
-              href={p.href}
-              aria-current={route === p.href || route.startsWith(`${p.href}/`) ? 'page' : undefined}
-              className="flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:bg-white/10 focus-visible:outline-none aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4"
-            >
-              <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
-              {p.label}
-            </a>
-          ))}
+          {pages.filter((p) => !p.adminOnly || isAdmin).map((p) => {
+            const isDepartments = p.href === '#/departments'
+            const link = (
+              <a
+                href={p.href}
+                // Departments highlights only on its own page; a department's page highlights its sub-link instead.
+                aria-current={route === p.href || (!isDepartments && route.startsWith(`${p.href}/`)) ? 'page' : undefined}
+                className={`${linkClass} ${isDepartments ? 'flex-1 md:pr-2' : ''}`}
+              >
+                <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
+                {p.label}
+              </a>
+            )
+            if (!isDepartments) return <div key={p.href}>{link}</div>
+            return (
+              <div key={p.href} className="flex md:block">
+                <div className="flex">
+                  {link}
+                  <button
+                    onClick={() => setDeptOpen(!expanded)}
+                    aria-expanded={expanded}
+                    aria-controls="department-links"
+                    aria-label={expanded ? 'Hide departments' : 'Show departments'}
+                    className="px-4 text-navy-100 hover:bg-white/5 hover:text-white focus-visible:bg-white/10 focus-visible:outline-none"
+                  >
+                    <svg aria-hidden viewBox="0 0 24 24" className={`size-4 fill-none stroke-current stroke-2 transition-transform ${expanded ? 'rotate-180' : ''}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  </button>
+                </div>
+                {expanded && (
+                  <ul id="department-links" className="flex md:block md:pb-2">
+                    {departments.map((d) => (
+                      <li key={d.id}>
+                        <a
+                          href={`#/departments/${d.id}`}
+                          aria-current={route === `#/departments/${d.id}` ? 'page' : undefined}
+                          className={`${linkClass} py-2 md:pl-14`}
+                        >
+                          <span className="truncate">{d.name}</span>
+                        </a>
+                      </li>
+                    ))}
+                    {departments.length === 0 && <li className="px-6 py-2 text-sm whitespace-nowrap text-navy-100/70 md:pl-14">No active departments</li>}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
         </nav>
         <div className="ml-auto flex items-center gap-4 px-6 py-4 text-sm md:mt-auto md:ml-0 md:block md:border-t md:border-white/10 md:py-6">
           <p className="text-navy-100">{session.username} · <span className="capitalize">{session.role}</span></p>
@@ -80,7 +139,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/supply-out' || route === '#/supply-out/new' ? <SupplyOut releasing={route === '#/supply-out/new'} isAdmin={session.role === 'admin'} />
-            : route === '#/departments' && session.role === 'admin' ? <Departments />
+            : route === '#/departments' && isAdmin ? <Departments />
+            : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
             : <Dashboard session={session} />}
         </div>
       </main>
