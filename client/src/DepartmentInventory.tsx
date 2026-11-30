@@ -17,7 +17,8 @@ type StockRow = {
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
 
-export default function DepartmentInventory({ id }: { id: string }) {
+// `staff`: shown to the department's own staff, without links to pages only admins and encoders have.
+export default function DepartmentInventory({ id, staff = false }: { id: string; staff?: boolean }) {
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
   const [deliveries, setDeliveries] = useState<Movement[] | null>(null)
@@ -58,7 +59,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
   return (
     <section>
       <div className="mb-3">
-        <a href="#/departments" className="text-sm font-semibold text-blue-700 hover:underline">← Departments</a>
+        {!staff && <a href="#/departments" className="text-sm font-semibold text-blue-700 hover:underline">← Departments</a>}
         <h1 className="mt-1 font-display text-2xl font-bold">
           {name}
           {department?.code && <span className="ml-3 align-middle font-mono text-base font-normal text-slate-500">{department.code}</span>}
@@ -130,6 +131,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
                 <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                   {stock?.length
                     ? <NoMatches onClear={clear} />
+                    : staff ? `No stock has been released to ${name} yet.`
                     : <>No stock released to {name} yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
                 </td>
               </tr>
@@ -172,7 +174,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
         </div>
       )}
       {deliveries && <Pager pager={deliveryPage} total={deliveries.length} noun={['delivery', 'deliveries']} />}
-      {deliveries?.length === settings.recent_deliveries && <p className="text-sm text-slate-500">The latest {settings.recent_deliveries.toLocaleString('en-US')} are shown. <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></p>}
+      {deliveries?.length === settings.recent_deliveries && <p className="text-sm text-slate-500">The latest {settings.recent_deliveries.toLocaleString('en-US')} are shown.{!staff && <> <a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See all releases</a></>}</p>}
       </>)}
     </section>
   )

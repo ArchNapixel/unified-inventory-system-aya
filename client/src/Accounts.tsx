@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Account } from './api'
+import { api, post, settings, type Account, type Department, type Role } from './api'
+
+const roleLabels: Record<Role, string> = { admin: 'Admin', encoder: 'Encoder', department: 'Department staff' }
 import { FilterBar, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // Admins add, edit, deactivate and reactivate accounts. Accounts are never deleted: their names stay on the audit history.
 export default function Accounts({ me }: { me: string }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null)
+  const [departments, setDepartments] = useState<Department[]>([])
   const [editing, setEditing] = useState<Account | 'new' | null>(null)
   const [deactivating, setDeactivating] = useState<Account | null>(null)
   const [error, setError] = useState('')
@@ -13,6 +16,7 @@ export default function Accounts({ me }: { me: string }) {
 
   useEffect(() => {
     api<Account[]>('/accounts').then(setAccounts, (e) => setError(e.message))
+    api<Department[]>('/departments').then(setDepartments, (e) => setError(e.message))
   }, [])
 
   function saved(a: Account, message: string) {
@@ -34,7 +38,7 @@ export default function Accounts({ me }: { me: string }) {
   const filter = useFilters({ q: '', role: '', status: '' })
   const { filters: f, clear } = filter
   const shown = accounts?.filter((a) =>
-    matches(f.q, a.username) && (!f.role || a.role === f.role) && (!f.status || (f.status === 'active') === a.active))
+    matches(f.q, a.username, a.department?.name) && (!f.role || a.role === f.role) && (!f.status || (f.status === 'active') === a.active))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
 
@@ -52,9 +56,9 @@ export default function Accounts({ me }: { me: string }) {
 
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search accounts', placeholder: 'Username' }}
+        search={{ key: 'q', label: 'Search accounts', placeholder: 'Username or department' }}
         fields={[
-          { key: 'role', label: 'Role', options: [['admin', 'Admin'], ['encoder', 'Encoder']] },
+          { key: 'role', label: 'Role', options: Object.entries(roleLabels) },
           { key: 'status', label: 'Status', options: [['active', 'Active'], ['inactive', 'Inactive']] },
         ]}
       />
@@ -76,7 +80,7 @@ export default function Accounts({ me }: { me: string }) {
               return (
                 <tr key={a.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${a.active ? '' : 'text-slate-500'}`}>
                   <td className={`${cell} font-bold`}>{a.username}{isMe && <span className="ml-2 font-normal text-slate-500">(you)</span>}</td>
-                  <td className={`${cell} capitalize`}>{a.role}</td>
+                  <td className={cell}>{roleLabels[a.role]}{a.department && <span className="text-slate-500"> · {a.department.name}</span>}</td>
                   <td className={cell}>
                     {a.active
                       ? <span className="rounded-sm border border-blue-700 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800">Active</span>
@@ -111,7 +115,7 @@ export default function Accounts({ me }: { me: string }) {
         title={editing === 'new' ? 'Add account' : 'Edit account'}
         description={editing === 'new' ? 'The person signs in with this username and password.' : 'Change the username or role, or set a new password.'}
       >
-        {editing && <AccountForm account={editing === 'new' ? null : editing} isMe={editing !== 'new' && editing.username === me} onSaved={saved} onCancel={() => setEditing(null)} />}
+        {editing && <AccountForm account={editing === 'new' ? null : editing} departments={departments} isMe={editing !== 'new' && editing.username === me} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
 
       <Modal open={!!deactivating} onClose={() => setDeactivating(null)} title={`Deactivate “${deactivating?.username}”?`} description="They’re signed out and can’t sign in until an admin reactivates the account. Their history stays.">
@@ -124,9 +128,12 @@ export default function Accounts({ me }: { me: string }) {
   )
 }
 
-type FormProps = { account: Account | null; isMe: boolean; onSaved: (a: Account, message: string) => void; onCancel: () => void }
+type FormProps = { account: Account | null; departments: Department[]; isMe: boolean; onSaved: (a: Account, message: string) => void; onCancel: () => void }
 
-function AccountForm({ account, isMe, onSaved, onCancel }: FormProps) {
+function AccountForm({ account, departments, isMe, onSaved, onCancel }: FormProps) {
+  const [role, setRole] = useState<Role>(account?.role ?? 'encoder')
+  // Active departments, plus the account's current one even if it has since been deactivated.
+  const choices = departments.filter((d) => d.active || d.id === account?.department_id)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -157,11 +164,21 @@ function AccountForm({ account, isMe, onSaved, onCancel }: FormProps) {
       <label className="mb-6 block text-sm font-semibold">
         Role
         {/* Your own role is locked so you can't remove your own admin access. */}
-        <select name="role" defaultValue={account?.role ?? 'encoder'} disabled={isMe} className={field}>
-          <option value="encoder">Encoder: records stock in and out</option>
+        <select name="role" value={role} onChange={(e) => setRole(e.target.value as Role)} disabled={isMe} className={field}>
+          <option value="encoder">Encoder: records stock in and out at the central inventory</option>
           <option value="admin">Admin: also prices, edits and manages everything</option>
+          <option value="department">Department staff: sees only their own department</option>
         </select>
       </label>
+      {role === 'department' && (
+        <label className="-mt-2 mb-6 block text-sm font-semibold">
+          Department
+          <select name="department_id" required defaultValue={account?.department_id ?? ''} className={field}>
+            <option value="" disabled>Choose a department</option>
+            {choices.map((d) => <option key={d.id} value={d.id}>{d.code ? `${d.name} (${d.code})` : d.name}{d.active ? '' : ' (inactive)'}</option>)}
+          </select>
+        </label>
+      )}
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 

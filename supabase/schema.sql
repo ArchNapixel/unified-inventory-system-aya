@@ -4,7 +4,8 @@
 create table profiles (
   id uuid primary key references auth.users on delete cascade,
   username text not null unique check (username = lower(username)),
-  role text not null default 'encoder' check (role in ('admin', 'encoder')),
+  -- admin: everything · encoder: central stock in and out · department: one department's own page (department_id, below)
+  role text not null default 'encoder' check (role in ('admin', 'encoder', 'department')),
   -- Deactivated accounts can't sign in; accounts are never deleted, so the audit history keeps their names.
   active boolean not null default true
 );
@@ -78,6 +79,12 @@ create unique index departments_name_key on departments (lower(name));
 alter table departments enable row level security;
 create trigger departments_audit after insert or update or delete on departments
   for each row execute function log_change();
+
+-- Department staff belong to exactly one department; admins and encoders to none.
+-- (Added here because profiles is created before departments.)
+alter table profiles
+  add column department_id uuid references departments(id) on delete restrict,
+  add constraint profiles_department_check check ((role = 'department') = (department_id is not null));
 
 -- The units an item comes in, each with its own price: "box" and "pc" of the same pen.
 -- The central encoder only adds the bulk unit stock arrives in; how many of a smaller unit one holds

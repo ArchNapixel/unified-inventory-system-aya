@@ -1,4 +1,6 @@
-export type Session = { token: string; username: string; role: 'admin' | 'encoder' }
+export type Role = 'admin' | 'encoder' | 'department'
+// Department staff carry their department; everyone else has none.
+export type Session = { token: string; username: string; role: Role; department?: { id: string; name: string } | null }
 // One unit an item comes in (box, pc, kg), with its own price and its stock at the central inventory.
 export type Unit = {
   id: string
@@ -52,7 +54,7 @@ export type Department = {
   releases: { count: number }[]
 }
 
-export type Account = { id: string; username: string; role: 'admin' | 'encoder'; active: boolean }
+export type Account = { id: string; username: string; role: Role; active: boolean; department_id: string | null; department: { name: string } | null }
 
 export type AuditEntry = {
   id: number

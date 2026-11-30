@@ -6,7 +6,8 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 - **Login**: username or email + password, through the Express API (Supabase Auth behind it).
 - **Forgot password**: emailed reset link → "Set a new password" screen.
-- **Roles**: `admin` and `encoder`, stored in `profiles`. Only admins can delete items.
+- **Roles**: `admin`, `encoder` and `department` (department staff), stored in `profiles`. Only admins can delete items.
+- **Department logins**: department staff belong to one department (`profiles.department_id`, required for them and only them). They sign in to a one-entry menu and their department's page: stock per unit, prices, LOW tags and recent deliveries, read-only. The server lets them reach only an allow-list (`server/src/access.ts`: settings, their own department and its deliveries) for the department on their account, never one from the request; every other route, including ones added later, answers 403. Admins add them on the Accounts page (role Department staff + department) or with `npm run create-user -- <user> <pass> department <code>`.
 - **Master Dashboard** (admins only): a summary of item count, low-stock count and items needing a price, with Add item and Add department.
 - **Overall Inventory**: all items (search, price filter; admins edit and delete) and every stock movement, in (+) and out (−), newest first (latest 500). Encoders see it read-only and land here instead of the Master Dashboard.
 - **Supply In**: one "Add item" form for all stock arriving (item name, quantity, optional supplier and note). Typing a name suggests existing items: an existing item gets the quantity added, a new name creates the item (with an optional product code). Every delivery, including a new item's first stock, is an `in` movement in `stock_movements`, and the trigger raises the quantity. The page lists deliveries received, newest first; they also appear in the audit log.
@@ -55,14 +56,12 @@ From a business-owner review of the app. These are optional jobs, not commitment
 - Per-department release reports (what each department received, by date range).
 - Export to CSV.
 
-### 7. Business logins (each department's own users)
+### 7. What department staff do (logins are done)
 
-The departments are the client's businesses, each running its own minor inventory inside this app.
+The departments are the client's businesses, each running its own minor inventory inside this app. Their staff can sign in and view their department; next they act on it.
 
-- A department role (or a `department_id` on `profiles`) so a business's users sign in and land on their own department page.
-- They see only their department's stock and deliveries, not the central inventory, the other departments, or the admin pages.
+- Opening packs at a department (−1 box, +50 pc; pieces per box asked the first time, with an actual count for short boxes), the admin's per-department price override, and recording what each business sells or uses (new ledger entry kinds).
 - Confirm receipt of a release, so stock lost in transit shows up.
-- Then: opening packs at a department (−1 box, +50 pc; pieces per box asked the first time, with an actual count for short boxes), the admin's per-department price override, and recording what each business sells or uses (new ledger entry kinds).
 
 ### 8. Stock-count adjustments
 

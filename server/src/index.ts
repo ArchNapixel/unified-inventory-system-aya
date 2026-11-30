@@ -1,5 +1,6 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
+import { departmentMayUse } from './access.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -13,7 +14,9 @@ app.use(express.json())
 
 type DbError = { message: string; code?: string; details?: string }
 
-// Turns Postgres errors people can hit into plain language. 23505 = unique violation, 23503 = foreign key.
+// Turns Postgres errors people can hit into plain language. 23505 = unique violation, 23503 = foreign key;
+// deleting a row an `on delete restrict` key still points at fails with 23001 instead.
+const stillUsed = (code?: string) => code === '23503' || code === '23001'
 function friendly({ message, code, details }: DbError) {
   const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
   if (duplicate) return `Product code ${duplicate[1]} is already used by another item.`
@@ -21,7 +24,7 @@ function friendly({ message, code, details }: DbError) {
   if (code === '23505' && details?.includes('(lower(name))')) return 'A department with that name already exists.'
   const deptCode = code === '23505' && details?.match(/^Key \(code\)=\((.*)\)/)
   if (deptCode) return `Department code ${deptCode[1]} is already used.`
-  if (code === '23503' && /referenced from table "stock_(lines|balances)"/.test(details ?? '')) return 'This item has stock history and can’t be deleted.'
+  if (stillUsed(code) && /referenced from table "stock_(lines|balances)"/.test(details ?? '')) return 'This item has stock history and can’t be deleted.'
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
   if (code === '23505' && details?.includes('(item_id, lower(name))')) return 'This item already has a unit with that name.'
@@ -69,9 +72,13 @@ async function userFor(token: unknown) {
 }
 
 // What the client keeps after signing in. Users without a profile row count as active encoders.
+// Department staff also get their department ({ id, name }); everyone else gets null.
 async function session(token: string, user: { id: string; email?: string }) {
-  const { data } = await db.from('profiles').select('username, role, active').eq('id', user.id).maybeSingle()
-  return { token, username: data?.username ?? user.email ?? '', role: data?.role ?? 'encoder', active: data?.active ?? true }
+  const { data, error } = await db.from('profiles').select('username, role, active, department:departments!department_id(id, name)').eq('id', user.id).maybeSingle()
+  // Fail loudly rather than treat everyone as an encoder (e.g. when migrate-department-logins.sql hasn't run yet).
+  if (error) throw new Error(`Account could not be loaded: ${error.message}`)
+  const department = (data?.department ?? null) as unknown as { id: string; name: string } | null
+  return { token, username: data?.username ?? user.email ?? '', role: data?.role ?? 'encoder', active: data?.active ?? true, department }
 }
 const inactive = 'This account is deactivated. Ask an admin to reactivate it.'
 
@@ -114,10 +121,14 @@ app.use('/api', async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
-  const { role, active } = await session(token!, user)
+  const { role, active, department } = await session(token!, user)
   if (!active) return res.status(401).json({ error: inactive })
   res.locals.userId = user.id
   res.locals.role = role
+  res.locals.department = department?.id ?? null
+  // Department staff reach only the allow-list in access.ts, for their own department.
+  if (role === 'department' && !(department && departmentMayUse(req.method, req.baseUrl + req.path, department.id)))
+    return res.status(403).json({ error: 'Your account can only see your own department.' })
   next()
 })
 
@@ -313,10 +324,11 @@ app.post('/api/supply-in', async (req, res) => {
 
 // Releases only; reversals show as a tag on the release they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
-// Optional ?department=<id> narrows to one department's deliveries.
+// Optional ?department=<id> narrows to one department's deliveries; department staff always get only their own.
 app.get('/api/supply-out', async (req, res) => {
   let query = entries().eq('kind', 'release')
-  if (typeof req.query.department === 'string') query = query.eq('department_id', req.query.department)
+  const department = res.locals.role === 'department' ? res.locals.department : req.query.department
+  if (typeof department === 'string') query = query.eq('department_id', department)
   send(res, await movements(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
@@ -334,7 +346,8 @@ app.post('/api/supply-out', async (req, res) => {
   send(res, await movement(data))
 })
 
-const departmentColumns = '*, added_by:profiles(username), releases:stock_entries(count)'
+// `!created_by`: departments and profiles are also linked the other way (a department's staff).
+const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
 
 // Everyone can list departments (encoders pick from them); only admins change them.
 app.use('/api/departments', (req, res, next) => {
@@ -342,8 +355,11 @@ app.use('/api/departments', (req, res, next) => {
   next()
 })
 
+// Department staff get only their own department.
 app.get('/api/departments', async (_req, res) => {
-  send(res, await db.from('departments').select(departmentColumns).order('name'))
+  let query = db.from('departments').select(departmentColumns)
+  if (res.locals.role === 'department') query = query.eq('id', res.locals.department)
+  send(res, await query.order('name'))
 })
 
 // One department's mini inventory: its stock per item and unit (from stock_balances), with each unit's price,
@@ -403,7 +419,7 @@ app.patch('/api/departments/:id', async (req, res) => {
 
 app.delete('/api/departments/:id', async (req, res) => {
   const result = await db.from('departments').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single()
-  if (result.error?.code === '23503') return res.status(400).json({ error: 'This department has releases, so it can’t be deleted. Deactivate it instead.' })
+  if (stillUsed(result.error?.code)) return res.status(400).json({ error: 'This department has stock history or staff accounts, so it can’t be deleted. Deactivate it instead.' })
   send(res, result)
 })
 
@@ -465,19 +481,27 @@ app.use('/api/accounts', (_req, res, next) => {
   next()
 })
 
-const accountColumns = 'id, username, role, active'
+const accountColumns = 'id, username, role, active, department_id, department:departments!department_id(name)'
 
 // Usernames sign in in place of an email, so no '@' and no spaces.
-function accountFields(body: Record<string, unknown>) {
-  const fields: { username?: string; role?: string; active?: boolean } = {}
+// Department staff need a department (`department_id`); setting any other role clears it.
+async function accountFields(body: Record<string, unknown>) {
+  const fields: { username?: string; role?: string; active?: boolean; department_id?: string | null } = {}
   if ('username' in body) {
     const username = text(body.username)?.toLowerCase()
     if (!username || /[@\s]/.test(username)) return 'Enter a username without spaces or @.'
     fields.username = username
   }
   if ('role' in body) {
-    if (body.role !== 'admin' && body.role !== 'encoder') return 'Choose a role.'
+    if (body.role !== 'admin' && body.role !== 'encoder' && body.role !== 'department') return 'Choose a role.'
     fields.role = body.role
+    fields.department_id = null
+    if (body.role === 'department') {
+      const id = text(body.department_id)
+      const { data } = id ? await db.from('departments').select('id').eq('id', id).maybeSingle() : { data: null }
+      if (!data) return 'Choose the department this person works in.'
+      fields.department_id = id
+    }
   }
   if ('active' in body) fields.active = body.active === true
   return fields
@@ -489,7 +513,7 @@ app.get('/api/accounts', async (_req, res) => {
 
 // Same as `npm run create-user`: the login email is <username>@inventory.local.
 app.post('/api/accounts', async (req, res) => {
-  const fields = accountFields({ role: 'encoder', ...req.body, active: true })
+  const fields = await accountFields({ role: 'encoder', ...req.body, active: true })
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   if (!fields.username) return res.status(400).json({ error: 'Enter a username.' })
   const tooShort = await shortPassword(req.body?.password)
@@ -506,7 +530,7 @@ app.post('/api/accounts', async (req, res) => {
 // Change username, role, active and/or (when `password` is non-empty) the password.
 app.patch('/api/accounts/:id', async (req, res) => {
   const { password, ...rest } = req.body ?? {}
-  const fields = accountFields(rest)
+  const fields = await accountFields(rest)
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   const tooShort = password ? await shortPassword(password) : null
   if (tooShort) return res.status(400).json({ error: tooShort })

@@ -15,12 +15,14 @@ import DepartmentInventory from './DepartmentInventory'
 const hash = new URLSearchParams(location.hash.slice(1))
 if (hash.has('access_token') || hash.has('error')) history.replaceState(null, '', location.pathname)
 
+const departmentIcon = 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2'
+
 const pages = [
   { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', adminOnly: true },
   { href: '#/inventory', label: 'Overall Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
-  { href: '#/departments', label: 'Departments', icon: 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2', adminOnly: true },
+  { href: '#/departments', label: 'Departments', icon: departmentIcon, adminOnly: true },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
   { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75', adminOnly: true },
   { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', adminOnly: true },
@@ -83,6 +85,9 @@ function useSettings() {
 function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const settingsState = useSettings()
   const isAdmin = session.role === 'admin'
+  // Department staff see only their own department's page, whatever the address says (the server enforces it too).
+  const staff = session.role === 'department'
+  const own = staff ? session.department ?? null : null
   const hashRoute = useSyncExternalStore(subscribe, () => location.hash || '#/')
   // Encoders don't see the Master Dashboard; their home is Overall Inventory.
   const route = !isAdmin && hashRoute === '#/' ? '#/inventory' : hashRoute
@@ -98,7 +103,13 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       <aside className="flex flex-wrap items-center bg-navy-900 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch">
         <div className="px-6 py-4 font-display text-2xl font-bold md:border-b md:border-white/10 md:py-7 md:text-3xl">Inventory</div>
         <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-4 md:flex-col">
-          {pages.filter((p) => !p.adminOnly || isAdmin).map((p) => {
+          {staff && own && (
+            <a href={`#/departments/${own.id}`} aria-current="page" className={linkClass}>
+              <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={departmentIcon} strokeLinecap="round" strokeLinejoin="round" /></svg>
+              <span className="truncate">{own.name}</span>
+            </a>
+          )}
+          {!staff && pages.filter((p) => !p.adminOnly || isAdmin).map((p) => {
             const isDepartments = p.href === '#/departments'
             const link = (
               <a
@@ -147,7 +158,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           })}
         </nav>
         <div className="ml-auto flex items-center gap-4 px-6 py-4 text-sm md:mt-auto md:ml-0 md:block md:border-t md:border-white/10 md:py-6">
-          <p className="text-navy-100">{session.username} · <span className="capitalize">{session.role}</span></p>
+          <p className="text-navy-100">{session.username} · {staff ? `${own?.name ?? 'Department'} staff` : <span className="capitalize">{session.role}</span>}</p>
           <button onClick={onLogout} className="font-semibold underline underline-offset-2 hover:text-navy-100 md:mt-2">Sign out</button>
         </div>
       </aside>
@@ -156,6 +167,9 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         <div className="mx-auto max-w-5xl">
           {settingsState === 'loading' ? <p className="text-sm text-slate-500">Loading…</p>
             : settingsState !== 'ready' ? <p role="alert" className="text-sm text-red-600">Settings couldn’t be loaded: {settingsState}. Refresh the page to try again.</p>
+            : staff ? (own
+              ? <DepartmentInventory id={own.id} staff />
+              : <p role="alert" className="text-sm text-red-600">Your account isn’t linked to a department. Ask an admin to set it on the Accounts page, then sign in again.</p>)
             : route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
