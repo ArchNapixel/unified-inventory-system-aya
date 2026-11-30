@@ -58,7 +58,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             <a
               key={p.href}
               href={p.href}
-              aria-current={route === p.href ? 'page' : undefined}
+              aria-current={route === p.href || route.startsWith(`${p.href}/`) ? 'page' : undefined}
               className="flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:bg-white/10 focus-visible:outline-none aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4"
             >
               <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -74,7 +74,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
 
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-12">
         <div className="mx-auto max-w-5xl">
-          {route === '#/supply-in' ? <SupplyIn />
+          {route === '#/supply-in' || route === '#/supply-in/new' ? <SupplyIn adding={route === '#/supply-in/new'} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/supply-out' ? <Placeholder title="Supply Out" text="Record stock going out of the inventory. This page isn’t built yet." />
             : <Dashboard session={session} />}

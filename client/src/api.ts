@@ -37,3 +37,5 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
+
+export const plural = (n: number) => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`
