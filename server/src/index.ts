@@ -69,7 +69,7 @@ app.post('/api/reset-password', async (req, res) => {
   res.json(await session(token, user))
 })
 
-app.use('/api/items', async (req, res, next) => {
+app.use(['/api/items', '/api/audit-log'], async (req, res, next) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '')
   const user = await userFor(token)
   if (!user) return res.status(401).json({ error: 'Please sign in' })
@@ -79,6 +79,8 @@ app.use('/api/items', async (req, res, next) => {
 })
 
 const itemColumns = '*, added_by:profiles(username)'
+// Every write carries the signed-in user so the audit trigger can record who made the change.
+const actor = (res: express.Response) => ['x-user-id', res.locals.userId] as const
 
 app.get('/api/items', async (_req, res) => {
   send(res, await db.from('items').select(itemColumns).order('created_at', { ascending: false }))
@@ -88,17 +90,40 @@ app.post('/api/items', async (req, res) => {
   const { name, product_code, quantity } = req.body ?? {}
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' })
   const row = { name: name.trim(), product_code: typeof product_code === 'string' && product_code.trim() || null, quantity: Number(quantity) || 0, created_by: res.locals.userId }
-  send(res, await db.from('items').insert(row).select(itemColumns).single())
+  send(res, await db.from('items').insert(row).setHeader(...actor(res)).select(itemColumns).single())
 })
 
 app.patch('/api/items/:id', async (req, res) => {
   const { name, product_code, quantity } = req.body ?? {}
-  send(res, await db.from('items').update({ name, product_code, quantity }).eq('id', req.params.id).select().single())
+  send(res, await db.from('items').update({ name, product_code, quantity }).setHeader(...actor(res)).eq('id', req.params.id).select().single())
 })
 
 app.delete('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can delete items.' })
-  send(res, await db.from('items').delete().eq('id', req.params.id).select().single())
+  send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
+})
+
+app.use('/api/audit-log', (_req, res, next) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can view the audit log.' })
+  next()
+})
+
+// Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code).
+// ponytail: newest 500 only; add paging when the log outgrows that.
+app.get('/api/audit-log', async (req, res) => {
+  const { from, to, user, q } = req.query
+  const columns: string = `*, user:profiles${user ? '!inner' : ''}(username)`
+  let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(500)
+  if (typeof from === 'string' && from) query = query.gte('at', from)
+  if (typeof to === 'string' && to) query = query.lt('at', to)
+  if (typeof user === 'string' && user) query = query.eq('user.username', user)
+  const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
+  if (term) query = query.or(['name', 'product_code'].flatMap((f) => [`after->>${f}.ilike.*${term}*`, `before->>${f}.ilike.*${term}*`]).join(','))
+  send(res, await query)
+})
+
+app.get('/api/audit-log/users', async (_req, res) => {
+  send(res, await db.from('profiles').select('username').order('username'))
 })
 
 const port = process.env.PORT ?? 3000

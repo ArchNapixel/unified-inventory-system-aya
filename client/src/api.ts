@@ -8,6 +8,17 @@ export type Item = {
   added_by: { username: string } | null
 }
 
+export type AuditEntry = {
+  id: number
+  at: string
+  action: 'insert' | 'update' | 'delete'
+  table_name: string
+  record_id: string
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  user: { username: string } | null
+}
+
 export const savedSession = (): Session | null => JSON.parse(localStorage.getItem('session') ?? 'null')
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

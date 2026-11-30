@@ -3,6 +3,7 @@ import { post, savedSession, type Session } from './api'
 import Login from './Login'
 import Dashboard from './Dashboard'
 import SupplyIn from './SupplyIn'
+import AuditLog from './AuditLog'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -12,6 +13,7 @@ const pages = [
   { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
+  { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -52,7 +54,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       <aside className="flex flex-wrap items-center bg-navy-900 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch">
         <div className="px-6 py-4 font-display text-2xl font-bold md:border-b md:border-white/10 md:py-7 md:text-3xl">Inventory</div>
         <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-4 md:flex-col">
-          {pages.map((p) => (
+          {pages.filter((p) => !p.adminOnly || session.role === 'admin').map((p) => (
             <a
               key={p.href}
               href={p.href}
@@ -73,6 +75,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 md:py-12">
         <div className="mx-auto max-w-5xl">
           {route === '#/supply-in' ? <SupplyIn />
+            : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/supply-out' ? <Placeholder title="Supply Out" text="Record stock going out of the inventory. This page isn’t built yet." />
             : <Dashboard session={session} />}
         </div>
