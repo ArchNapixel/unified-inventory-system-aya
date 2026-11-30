@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { post, type Movement } from './api'
 import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
+import { qty } from './units'
 
 // Reversals undo a mistaken delivery or release with an opposite movement, so history is never edited or deleted.
 
@@ -9,7 +10,7 @@ export const canReverse = (m: Movement) => !m.reverses && !m.reversal
 
 // "release of 20 ream Long bond paper to Bookstore"
 export const describe = (m: Movement) =>
-  `${m.direction === 'out' ? 'release' : 'delivery'} of ${m.quantity.toLocaleString('en-US')} ${m.item?.unit ?? ''} ${m.item?.name ?? 'item'}${m.department ? ` to ${m.department.name}` : ''}`
+  `${m.direction === 'out' ? 'release' : 'delivery'} of ${qty(m.quantity)} ${m.unit?.name ?? ''} ${m.item?.name ?? 'item'}${m.department ? ` to ${m.department.name}` : ''}`
 
 const tag = 'mr-2 rounded-sm border px-1.5 py-0.5 text-xs font-bold'
 

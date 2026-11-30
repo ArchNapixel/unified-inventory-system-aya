@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react'
 import { api, plural, settings, type Department, type Movement } from './api'
 import { Price } from './ItemTable'
 import { MovementNote } from './Reversal'
+import { qty } from './units'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
+// One row per item and unit: a department can hold boxes and loose pieces of the same item.
 type StockRow = {
   item_id: string
+  unit_id: string
   quantity: number
   deliveries: number
   last_received_at: string
@@ -39,7 +42,8 @@ export default function DepartmentInventory({ id }: { id: string }) {
     && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
     && (!f.price || (f.price === 'none') === (r.item?.price == null))
     && inDateRange(r.last_received_at, f.from, f.to))
-  const totalUnits = stock?.reduce((sum, r) => sum + r.quantity, 0) ?? 0
+  const itemCount = new Set(stock?.map((r) => r.item_id)).size
+  const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
   const lastDelivery = stock?.reduce<string | null>((max, r) => (!max || r.last_received_at > max ? r.last_received_at : max), null)
   const page = usePage(shown, f)
   const deliveryPage = usePage(deliveries, null)
@@ -64,8 +68,8 @@ export default function DepartmentInventory({ id }: { id: string }) {
 
       <dl className="mb-3 grid gap-3 sm:grid-cols-3">
         {[
-          ['Items', stock ? plural(stock.length) : '…'],
-          ['Total units', stock ? totalUnits.toLocaleString('en-US') : '…'],
+          ['Items', stock ? plural(itemCount) : '…'],
+          [`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…'],
           ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
         ].map(([label, value]) => (
           <div key={label} className="border border-navy-100 bg-white px-4 py-2">
@@ -106,14 +110,14 @@ export default function DepartmentInventory({ id }: { id: string }) {
           </thead>
           <tbody>
             {page.rows?.map((r) => (
-              <tr key={r.item_id} className="border-t border-navy-100 even:bg-navy-50/60">
+              <tr key={r.unit_id} className="border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-bold`}>{r.item?.name ?? '—'}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{r.item?.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
                   {r.quantity <= settings.low_stock_level && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{r.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{r.item?.unit}</span>
+                  <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.item?.unit}</span>
                 </td>
                 {/* Always the item's current price, so the owner's changes show here right away. */}
                 <td className={`${cell} text-right`}>{r.item && <Price price={r.item.price} unit={r.item.unit} />}</td>
@@ -157,7 +161,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
                   <tr key={m.id} className="border-t border-navy-50">
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(m.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-3 py-2 font-semibold">{m.item?.name ?? '—'}</td>
-                    <td className="px-3 py-2 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap"><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
                     <td className="px-3 py-2 text-slate-600"><MovementNote m={m} /></td>
                     <td className="px-3 py-2">{m.recorded_by?.username ?? '—'}</td>
                   </tr>

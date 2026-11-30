@@ -1,26 +1,41 @@
 export type Session = { token: string; username: string; role: 'admin' | 'encoder' }
+// One unit an item comes in (box, pc, kg), with its own price and its stock at the central inventory.
+export type Unit = {
+  id: string
+  name: string
+  contains: number | null // "1 box = 50 pc": 50; null = not linked to a smaller unit yet
+  contains_unit_id: string | null
+  decimals: boolean // quantities like 2.5 allowed
+  price: number | null // selling price per unit, set by admins; null = needs a price
+  stock: number
+  created_at: string
+}
+
 export type Item = {
   id: string
   name: string
   product_code: string | null
-  quantity: number
-  unit: string
-  price: number | null // selling price per unit, set by admins; null = needs a price
+  units: Unit[]
   created_at: string
   added_by: { username: string } | null
 }
 
+// A stock ledger entry seen from the central inventory: a delivery is "in", a release "out", a reversal the opposite
+// of what it undoes. One item and one unit per entry.
 export type Movement = {
   id: string
+  kind: 'receive' | 'release' | 'reverse'
   item_id: string
+  unit_id: string
   direction: 'in' | 'out'
   quantity: number
   department_id: string | null
   note: string | null
   supplier: string | null
-  reverses: string | null // set on a reversal: the movement it undoes; its note is the reason
+  reverses: string | null // set on a reversal: the entry it undoes; its note is the reason
   created_at: string
-  item: { name: string; product_code: string | null; unit: string; price: number | null } | null
+  item: { name: string; product_code: string | null } | null
+  unit: { name: string; price: number | null } | null
   department: { name: string; code: string | null } | null
   recorded_by: { username: string } | null
   // Who undid this movement, when and why (null = not reversed). Missing on a just-created reversal.
@@ -48,6 +63,8 @@ export type AuditEntry = {
   before: Record<string, unknown> | null
   after: Record<string, unknown> | null
   user: { username: string } | null
+  // Stock entries only: what the entry changed (quantity is signed; department_id null = central).
+  lines?: { quantity: number; department_id: string | null; item: { name: string; product_code: string | null } | null; unit: { name: string } | null }[]
 }
 
 export const savedSession = (): Session | null => JSON.parse(localStorage.getItem('session') ?? 'null')
@@ -75,6 +92,7 @@ export type Settings = {
   low_stock_level: number
   units: string[]
   default_unit: string
+  decimal_units: string[]
   recent_deliveries: number
   history_limit: number
   page_size: number

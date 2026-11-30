@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
-import ItemTable, { AddItemButton, UnitList } from './ItemTable'
+import ItemTable, { AddItemButton } from './ItemTable'
+import { inStock, isLow, needsPrice, ordered, qty } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import ItemHistory from './ItemHistory'
 import { MovementNote } from './Reversal'
@@ -42,14 +43,14 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
     setEditing(null)
   }
 
-  const unpriced = items?.filter((i) => i.price === null).length ?? 0
+  const unpriced = items?.filter(needsPrice).length ?? 0
   const f = itemFilter.filters
   const low = settings.low_stock_level
   const shown = items && items.filter((i) =>
     matches(f.q, i.name, i.product_code, i.added_by?.username)
-    && (!f.stock || (f.stock === 'out' ? i.quantity === 0 : f.stock === 'low' ? i.quantity <= low : i.quantity > 0))
-    && (!f.price || (f.price === 'none') === (i.price === null))
-    && (!f.unit || i.unit === f.unit)
+    && (!f.stock || (f.stock === 'out' ? !inStock(i) : f.stock === 'low' ? isLow(i, low) : inStock(i)))
+    && (!f.price || (f.price === 'none') === needsPrice(i))
+    && (!f.unit || i.units.some((u) => u.name === f.unit))
     && (!f.user || i.added_by?.username === f.user)
     && inDateRange(i.created_at, f.from, f.to))
   const showUnpriced = () => itemFilter.setFilters((x) => ({ ...x, price: x.price === 'none' ? '' : 'none' }))
@@ -96,7 +97,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
           fields={[
             { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'Out of stock'], ['in', 'In stock']] },
             { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
-            { key: 'unit', label: 'Unit', options: distinct(items?.map((i) => i.unit) ?? []) },
+            { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
             { from: 'from', to: 'to', label: 'Added' },
           ]}
@@ -146,8 +147,8 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
                     </td>
                     <td className={`${cell} text-right whitespace-nowrap`}>
                       <span className={`font-bold tabular-nums ${isIn ? 'text-green-700' : 'text-red-700'}`}>
-                        <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{m.quantity.toLocaleString('en-US')}
-                      </span> <span className="text-slate-500">{m.item?.unit}</span>
+                        <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{qty(m.quantity)}
+                      </span> <span className="text-slate-500">{m.unit?.name}</span>
                     </td>
                     <td className={cell}>{place(m) ?? '—'}</td>
                     <td className={`${cell} max-w-56 truncate text-slate-600`} title={m.note ?? undefined}><MovementNote m={m} /></td>
@@ -168,7 +169,7 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
         {movements?.length === settings.history_limit && <p className="text-sm text-slate-500">Only the newest {settings.history_limit.toLocaleString('en-US')} movements are loaded (Settings).</p>}
       </>)}
 
-      <Modal open={!!editing} onClose={() => setEditing(null)} title="Edit item" description="Change the item’s details and price. The new price applies everywhere, including every department.">
+      <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item" description="Change the item’s details and each unit’s price. New prices apply everywhere, including every department.">
         {editing && <EditItemForm item={editing} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
       <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
@@ -177,17 +178,32 @@ export default function OverallInventory({ isAdmin }: { isAdmin: boolean }) {
   )
 }
 
+// Admins edit the item's name and code, and per unit: price, contents ("1 box = 50 pc") and decimals.
+// Stock is never edited here; it changes only through deliveries, releases and reversals.
 function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item: Item) => void; onCancel: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const units = ordered(item.units)
+  const input = field.replace('mt-1.5 ', '')
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    const form = new FormData(e.currentTarget)
+    const body = {
+      name: form.get('name'),
+      product_code: form.get('product_code'),
+      units: units.map((u) => ({
+        id: u.id,
+        price: form.get(`price-${u.id}`),
+        contains: form.get(`contains-${u.id}`),
+        contains_unit_id: form.get(`inner-${u.id}`),
+        decimals: form.get(`decimals-${u.id}`) === 'on',
+      })),
+    }
     try {
-      const body = JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))
-      onSaved(await api<Item>(`/items/${item.id}`, { method: 'PATCH', body }))
+      onSaved(await api<Item>(`/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(body) }))
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -196,25 +212,63 @@ function EditItemForm({ item, onSaved, onCancel }: { item: Item; onSaved: (item:
 
   return (
     <form onSubmit={save}>
-      <label className="mb-4 block text-sm font-semibold">
-        Name
-        <input name="name" required defaultValue={item.name} autoFocus className={field} />
-      </label>
-      <div className="mb-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
+      <div className="mb-5 grid gap-4 sm:grid-cols-[1fr_16rem]">
+        <label className="block text-sm font-semibold">
+          Name
+          <input name="name" required defaultValue={item.name} autoFocus className={field} />
+        </label>
         <label className="block text-sm font-semibold">
           Product code <span className="font-normal text-slate-400">(optional)</span>
           <input name="product_code" defaultValue={item.product_code ?? ''} className={field} />
         </label>
-        <label className="block text-sm font-semibold">
-          Unit
-          <input name="unit" required list="units" autoComplete="off" defaultValue={item.unit} className={field} />
-        </label>
       </div>
-      <UnitList />
-      <label className="mb-6 block text-sm font-semibold">
-        Price per unit ({currencySymbol()}) <span className="font-normal text-slate-400">(leave empty if not priced yet)</span>
-        <input name="price" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={item.price ?? ''} className={field} />
-      </label>
+
+      <h3 className="mb-1 text-sm font-semibold">Units</h3>
+      <div className="mb-2 overflow-x-auto border border-navy-100">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-navy-50 text-slate-600">
+            <tr>
+              <th className="px-3 py-2 font-semibold">Unit</th>
+              <th className="px-3 py-2 text-right font-semibold">In stock</th>
+              <th className="px-3 py-2 font-semibold">Price per unit ({currencySymbol()})</th>
+              <th className="px-3 py-2 font-semibold">Contains</th>
+              <th className="px-3 py-2 font-semibold">Decimals</th>
+            </tr>
+          </thead>
+          <tbody>
+            {units.map((u) => {
+              const others = units.filter((o) => o.id !== u.id)
+              return (
+                <tr key={u.id} className="border-t border-navy-100">
+                  <td className="px-3 py-2 font-bold">{u.name}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{qty(u.stock)}</td>
+                  <td className="px-3 py-2">
+                    <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" className={`${input} w-32`} />
+                  </td>
+                  <td className="px-3 py-2">
+                    {others.length ? (
+                      <div className="flex items-center gap-2 whitespace-nowrap">
+                        <span>1 {u.name} =</span>
+                        <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} step="any" inputMode="decimal" defaultValue={u.contains ?? ''} className={`${input} w-24`} />
+                        <select name={`inner-${u.id}`} aria-label={`Unit inside 1 ${u.name}`} defaultValue={u.contains_unit_id ?? ''} className={`${input} w-28`}>
+                          <option value="">not set</option>
+                          {others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                        </select>
+                      </div>
+                    ) : <span className="text-slate-400">—</span>}
+                  </td>
+                  <td className="px-3 py-2">
+                    <input name={`decimals-${u.id}`} aria-label={`${u.name} allows decimals`} type="checkbox" defaultChecked={u.decimals} className="size-4 accent-blue-700" />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mb-6 text-sm text-slate-500">
+        A unit is added when stock first arrives in it. Leave a price empty if it isn’t set yet; an unpriced unit can’t be released.
+      </p>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 

@@ -21,9 +21,10 @@ function friendly({ message, code, details }: DbError) {
   if (code === '23505' && details?.includes('(lower(name))')) return 'A department with that name already exists.'
   const deptCode = code === '23505' && details?.match(/^Key \(code\)=\((.*)\)/)
   if (deptCode) return `Department code ${deptCode[1]} is already used.`
-  if (code === '23503' && details?.includes('referenced from table "stock_movements"')) return 'This item has stock history and can’t be deleted.'
+  if (code === '23503' && /referenced from table "stock_(lines|balances)"/.test(details ?? '')) return 'This item has stock history and can’t be deleted.'
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
+  if (code === '23505' && details?.includes('(item_id, lower(name))')) return 'This item already has a unit with that name.'
   return message
 }
 
@@ -31,13 +32,14 @@ type Settings = {
   low_stock_level: number
   units: string[]
   default_unit: string
+  decimal_units: string[]
   recent_deliveries: number
   history_limit: number
   page_size: number
   min_password_length: number
   currency: string
 }
-const settingsColumns = 'low_stock_level, units, default_unit, recent_deliveries, history_limit, page_size, min_password_length, currency'
+const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, currency'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -119,46 +121,98 @@ app.use('/api', async (req, res, next) => {
   next()
 })
 
-const itemColumns = '*, added_by:profiles(username)'
 // Every write carries the signed-in user so the audit trigger can record who made the change.
 const actor = (res: express.Response) => ['x-user-id', res.locals.userId] as const
-
-app.get('/api/items', async (_req, res) => {
-  send(res, await db.from('items').select(itemColumns).order('created_at', { ascending: false }))
-})
-
 const text = (v: unknown) => (typeof v === 'string' && v.trim()) || null
 
-// Validates the editable item details sent in `body`; returns only those fields, or an error message.
-// Quantity is never editable here: stock changes only through movements.
-function itemFields(body: Record<string, unknown>) {
-  const fields: { name?: string; product_code?: string | null; unit?: string; price?: number | null } = {}
+// Items come with their units; each unit carries its price and its stock at the central inventory.
+const itemColumns = '*, added_by:profiles(username), units:item_units(id, name, contains, contains_unit_id, decimals, price, created_at, stock:stock_balances(quantity, department_id))'
+type UnitRow = { id: string; price: number | null; contains: number | null; stock: { quantity: number; department_id: string | null }[] }
+
+const toItem = ({ units, ...item }: { units: UnitRow[] }) => ({
+  ...item,
+  units: units.map(({ stock, ...u }) => ({
+    ...u,
+    price: u.price === null ? null : Number(u.price),
+    contains: u.contains === null ? null : Number(u.contains),
+    stock: Number(stock.find((b) => b.department_id === null)?.quantity ?? 0),
+  })),
+})
+const item = async (id: string) => {
+  const result = await db.from('items').select(itemColumns).eq('id', id).single()
+  return result.error ? result : { data: toItem(result.data), error: null }
+}
+
+app.get('/api/items', async (_req, res) => {
+  const result = await db.from('items').select(itemColumns).order('created_at', { ascending: false })
+  send(res, result.error ? result : { data: result.data.map(toItem), error: null })
+})
+
+// A price from a form: '' or null = not priced yet; otherwise 0 or more, rounded to cents.
+function priceField(raw: unknown) {
+  const price = raw === null || raw === undefined || raw === '' ? null : Number(raw)
+  if (price !== null && !(Number.isFinite(price) && price >= 0)) return { error: 'Enter a price of 0 or more.' }
+  return { price: price === null ? null : Math.round(price * 100) / 100 }
+}
+
+type UnitChange = { id: string; price?: unknown; contains?: unknown; contains_unit_id?: unknown; decimals?: unknown }
+
+// Admins (the owner) edit an item's name and product code, and each unit's price, contents ("1 box = 50 pc")
+// and whether it allows decimals. Everything is checked before anything is saved. Stock never changes here.
+app.patch('/api/items/:id', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
+  const body = req.body ?? {}
+  const fields: { name?: string; product_code?: string | null } = {}
   if ('name' in body) {
     const name = text(body.name)
-    if (!name) return 'Enter the item name.'
+    if (!name) return res.status(400).json({ error: 'Enter the item name.' })
     fields.name = name
   }
   if ('product_code' in body) fields.product_code = text(body.product_code)
-  if ('unit' in body) {
-    const unit = text(body.unit)
-    if (!unit) return 'Enter the unit.'
-    fields.unit = unit
-  }
-  if ('price' in body) {
-    const raw = body.price
-    const price = raw === null || raw === '' ? null : Number(raw)
-    if (price !== null && !(Number.isFinite(price) && price >= 0)) return 'Enter a price of 0 or more.'
-    fields.price = price === null ? null : Math.round(price * 100) / 100
-  }
-  return fields
-}
 
-// Admins (the owner) edit an item's name, product code, unit and price.
-app.patch('/api/items/:id', async (req, res) => {
-  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
-  const fields = itemFields(req.body ?? {})
-  if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  send(res, await db.from('items').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(itemColumns).single())
+  const { data: units, error } = await db.from('item_units').select('id, name, contains_unit_id').eq('item_id', req.params.id)
+  if (error) return send(res, { data: null, error })
+  const byId = new Map(units.map((u) => [u.id, u]))
+  const changes: [string, Record<string, unknown>][] = []
+  for (const change of (Array.isArray(body.units) ? body.units : []) as UnitChange[]) {
+    const unit = byId.get(change.id)
+    if (!unit) return res.status(400).json({ error: 'That unit no longer exists. Refresh the page and try again.' })
+    const update: Record<string, unknown> = {}
+    if ('price' in change) {
+      const p = priceField(change.price)
+      if (p.error) return res.status(400).json({ error: `${unit.name}: ${p.error}` })
+      update.price = p.price
+    }
+    if ('contains_unit_id' in change) {
+      const inner = text(change.contains_unit_id)
+      if (!inner) Object.assign(update, { contains: null, contains_unit_id: null })
+      else {
+        const contains = Number(change.contains)
+        if (!byId.has(inner)) return res.status(400).json({ error: 'Choose one of this item’s units.' })
+        if (!(Number.isFinite(contains) && contains > 0)) return res.status(400).json({ error: `Enter how many are in 1 ${unit.name}.` })
+        // Following "contains" from the inner unit must never lead back here (box → pc → box).
+        const next = (id: string) => (id === change.id ? inner : byId.get(id)?.contains_unit_id ?? null)
+        for (let at: string | null = inner, steps = 0; at; at = next(at), steps++) {
+          if (at === change.id || steps > byId.size) return res.status(400).json({ error: `${unit.name} can’t contain itself, even through another unit.` })
+        }
+        Object.assign(update, { contains, contains_unit_id: inner })
+        byId.set(change.id, { ...unit, contains_unit_id: inner })
+      }
+    }
+    if ('decimals' in change) update.decimals = change.decimals === true
+    if (Object.keys(update).length) changes.push([change.id, update])
+  }
+
+  if (Object.keys(fields).length) {
+    const result = await db.from('items').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select('id').single()
+    if (result.error) return send(res, result)
+  }
+  // ponytail: one request per changed unit, not one transaction; validation above catches what a person can get wrong.
+  for (const [id, update] of changes) {
+    const result = await db.from('item_units').update(update).setHeader(...actor(res)).eq('id', id).select('id').single()
+    if (result.error) return send(res, result)
+  }
+  send(res, await item(req.params.id))
 })
 
 app.delete('/api/items/:id', async (req, res) => {
@@ -166,120 +220,121 @@ app.delete('/api/items/:id', async (req, res) => {
   send(res, await db.from('items').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single())
 })
 
-const movementColumns = '*, item:items(name, product_code, unit, price), department:departments(name, code), recorded_by:profiles(username)'
+// Stock ledger entries, shaped like the movements the pages show: one item, one unit, a direction and quantity
+// as seen from the central inventory (a release is "out", its reversal "in"), plus the department if any.
+const entryColumns = 'id, kind, department_id, supplier, note, reverses, created_at, department:departments(name, code), recorded_by:profiles(username), '
+  + 'lines:stock_lines!inner(item_id, unit_id, department_id, quantity, item:items(name, product_code), unit:item_units(name, price))'
+type Line = { item_id: string; unit_id: string; department_id: string | null; quantity: number; item: unknown; unit: { name: string; price: number | null } | null }
 
-// Adds `reversal` to each movement: who undid it, when and why (the reversal's note), or null.
-// ponytail: loads every reversal, since they're rare corrections; filter by id if they ever number in the thousands.
-async function withReversals(result: { data: { id: string }[] | null; error: DbError | null }) {
-  if (result.error) return result
-  const reversals = await db.from('stock_movements').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
-  if (reversals.error) return reversals
-  const byId = new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r]))
-  return { data: result.data!.map((m) => ({ ...m, reversal: byId.get(m.id) ?? null })), error: null }
+type Entry = { id: string; lines: Line[] }
+type Movement = ReturnType<typeof toMovement> & { reversal: unknown }
+
+function toMovement({ lines, ...entry }: Entry) {
+  const line = lines.find((l) => l.department_id === null) ?? lines[0]
+  const quantity = Number(line.quantity)
+  return {
+    ...entry,
+    item_id: line.item_id,
+    unit_id: line.unit_id,
+    direction: quantity > 0 ? 'in' : 'out',
+    quantity: Math.abs(quantity),
+    item: line.item,
+    unit: line.unit && { name: line.unit.name, price: line.unit.price === null ? null : Number(line.unit.price) },
+  }
 }
 
-// Every stock movement, in and out, reversals included, for Overall Inventory.
+// Shapes entries as movements and adds `reversal` to each: who undid it, when and why, or null.
+// ponytail: loads every reversal, since they're rare corrections; filter by id if they ever number in the thousands.
+async function movements(result: { data: unknown; error: DbError | null }): Promise<{ data: Movement[] | null; error: DbError | null }> {
+  if (result.error) return { data: null, error: result.error }
+  const reversals = await db.from('stock_entries').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
+  if (reversals.error) return { data: null, error: reversals.error }
+  const byId = new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r]))
+  return { data: (result.data as Entry[]).map((e) => ({ ...toMovement(e), reversal: byId.get(e.id) ?? null })), error: null }
+}
+const entries = () => db.from('stock_entries').select(entryColumns)
+const movement = async (id: string) => {
+  const result = await movements(await entries().eq('id', id))
+  return result.error ? { data: null, error: result.error } : { data: result.data![0], error: null }
+}
+
+// Every entry, reversals included, for Overall Inventory.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/movements', async (_req, res) => {
-  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).order('created_at', { ascending: false }).limit(await historyLimit())))
+  send(res, await movements(await entries().order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
 // One item's full history, newest first, for its History view. No limit, so the running balance is always right.
 app.get('/api/items/:id/movements', async (req, res) => {
-  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).eq('item_id', req.params.id).order('created_at', { ascending: false })))
+  send(res, await movements(await entries().eq('lines.item_id', req.params.id).order('created_at', { ascending: false })))
 })
 
-// Admins undo a delivery or release with a reversal: an opposite movement for the same item, quantity and department
-// (the fill_reversal trigger copies them), with the reason as its note. Returns the reversal.
+// Admins undo a delivery or release with a reversal (reverse_entry flips the original's lines); `reason` is required.
+// Returns the reversal.
 app.post('/api/movements/:id/reverse', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can reverse entries.' })
-  const reason = text(req.body?.reason)
-  if (!reason) return res.status(400).json({ error: 'Enter the reason for reversing this entry.' })
-  const { data: original } = await db.from('stock_movements').select('reverses, item:items(name, quantity, unit)').eq('id', req.params.id).maybeSingle()
-  if (!original) return res.status(400).json({ error: 'That entry no longer exists. Refresh the page and try again.' })
-  if (original.reverses) return res.status(400).json({ error: 'A reversal can’t be reversed. Record a new delivery or release instead.' })
-  const row = { reverses: req.params.id, note: reason, created_by: res.locals.userId }
-  const result = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
-  // 23514: the item's quantity would go below 0, i.e. some of this delivery has already been released.
-  if (result.error?.code === '23514') {
-    const item = original.item as unknown as { name: string; quantity: number; unit: string } | null
-    return res.status(400).json({ error: `Only ${n(item?.quantity ?? 0)} ${item?.unit ?? ''} of ${item?.name ?? 'this item'} left in stock, so this delivery can’t be reversed. Reverse the releases that used it first.` })
-  }
-  send(res, result)
+  const { data, error } = await db.rpc('reverse_entry', { p_entry_id: req.params.id, p_reason: text(req.body?.reason), p_user: res.locals.userId }).setHeader(...actor(res))
+  if (error) return send(res, { data, error })
+  send(res, await movement(data))
 })
 
 // Deliveries only; reversals show as a tag on the delivery they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
-  send(res, await withReversals(await db.from('stock_movements').select(movementColumns).eq('direction', 'in').is('reverses', null).order('created_at', { ascending: false }).limit(await historyLimit())))
+  send(res, await movements(await entries().eq('kind', 'receive').order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// Stock arriving: `item_id` restocks an existing item, otherwise `name` (+ optional product_code, unit) creates one.
-// Only admins can price a new item; an encoder's new item arrives unpriced ("needs price").
-// Either way the quantity is recorded as an `in` movement, and the stock_movements trigger adds it.
+// Stock arriving at the central inventory, in the bulk unit it came in (box, case, sack). `item_id` restocks an
+// existing item, otherwise `name` (+ optional product_code) creates one. A unit the item doesn't have yet is added;
+// it allows decimals when its name is in Settings' decimal units. Only admins can price a new unit.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, quantity, supplier, note } = req.body ?? {}
+  const { item_id, name, product_code, unit, price, quantity, supplier, note } = req.body ?? {}
+  const itemId = text(item_id)
+  if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
+  const unitName = text(unit)
+  if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
   const qty = Number(quantity)
-  if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
-  let itemId = typeof item_id === 'string' && item_id ? item_id : null
-  if (!itemId) {
-    const { name, product_code, unit, price } = req.body
-    const fields = itemFields({ name, product_code, unit, ...(res.locals.role === 'admin' && { price }) })
-    if (typeof fields === 'string') return res.status(400).json({ error: fields })
-    // ponytail: not one transaction; if the movement below fails, the new item stays at 0 stock (harmless, can be restocked or deleted).
-    const created = await db.from('items').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select('id').single()
-    if (created.error) return send(res, created)
-    itemId = created.data.id
-  }
-  const row = { item_id: itemId, direction: 'in', quantity: qty, supplier: text(supplier), note: text(note), created_by: res.locals.userId }
-  const movement = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
-  if (movement.error) return send(res, movement)
-  // Read the item after the insert so its quantity includes this delivery.
-  const item = await db.from('items').select(itemColumns).eq('id', itemId).single()
-  if (item.error) return send(res, item)
-  res.json({ item: item.data, movement: movement.data })
+  if (!(Number.isFinite(qty) && qty > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  const p = res.locals.role === 'admin' ? priceField(price) : { price: null }
+  if (p.error) return res.status(400).json({ error: p.error })
+  const decimals = (await getSettings()).decimal_units.some((u) => u.toLowerCase() === unitName.toLowerCase())
+  const { data: entryId, error } = await db.rpc('receive_stock', {
+    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_unit: unitName, p_decimals: decimals,
+    p_price: p.price, p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  if (error) return send(res, { data: null, error })
+  const m = await movement(entryId)
+  if (m.error) return send(res, m)
+  const i = await item(m.data!.item_id)
+  if (i.error) return send(res, i)
+  res.json({ item: i.data, movement: m.data })
 })
 
 // Releases only; reversals show as a tag on the release they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 // Optional ?department=<id> narrows to one department's deliveries.
 app.get('/api/supply-out', async (req, res) => {
-  let query = db.from('stock_movements').select(movementColumns).eq('direction', 'out').is('reverses', null)
+  let query = entries().eq('kind', 'release')
   if (typeof req.query.department === 'string') query = query.eq('department_id', req.query.department)
-  send(res, await withReversals(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
+  send(res, await movements(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// The stock_movements trigger subtracts the quantity; items' quantity >= 0 check rejects over-releases.
+// Central inventory → a department, in one unit. release_stock checks the department, the unit's price and the stock.
 app.post('/api/supply-out', async (req, res) => {
-  const { item_id, quantity, department_id, note } = req.body ?? {}
+  const { unit_id, quantity, department_id, note } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose an item and unit.' })
   const qty = Number(quantity)
-  if (typeof item_id !== 'string' || !item_id) return res.status(400).json({ error: 'Choose an item.' })
-  if (!Number.isInteger(qty) || qty < 1) return res.status(400).json({ error: 'Enter a quantity of 1 or more.' })
-  if (typeof department_id !== 'string' || !department_id) return res.status(400).json({ error: 'Choose the department receiving the stock.' })
-  const { data: department } = await db.from('departments').select('active').eq('id', department_id).maybeSingle()
-  if (!department) return res.status(400).json({ error: 'That department no longer exists. Refresh the page and try again.' })
-  if (!department.active) return res.status(400).json({ error: 'That department is inactive. Choose another one.' })
-  // Nothing reaches a department without the owner's price on it.
-  const { data: item } = await db.from('items').select('name, price').eq('id', item_id).maybeSingle()
-  if (item && item.price === null) return res.status(400).json({ error: `${item.name} has no price yet. Ask the owner to set one before releasing it.` })
-  const row = {
-    item_id,
-    direction: 'out',
-    quantity: qty,
-    department_id,
-    note: (typeof note === 'string' && note.trim()) || null,
-    created_by: res.locals.userId,
-  }
-  const result = await db.from('stock_movements').insert(row).setHeader(...actor(res)).select(movementColumns).single()
-  if (result.error?.code === '23514') {
-    const { data: item } = await db.from('items').select('name, quantity').eq('id', item_id).single()
-    return res.status(400).json({ error: `Not enough stock. Only ${item?.quantity ?? 0} ${item?.name ?? 'of this item'} left.` })
-  }
-  send(res, result)
+  if (!(Number.isFinite(qty) && qty > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  if (!text(department_id)) return res.status(400).json({ error: 'Choose the department receiving the stock.' })
+  const { data, error } = await db.rpc('release_stock', {
+    p_unit_id: unit_id, p_quantity: qty, p_department_id: department_id, p_note: text(note), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  if (error) return send(res, { data, error })
+  send(res, await movement(data))
 })
 
-const departmentColumns = '*, added_by:profiles(username), releases:stock_movements(count)'
+const departmentColumns = '*, added_by:profiles(username), releases:stock_entries(count)'
 
 // Everyone can list departments (encoders pick from them); only admins change them.
 app.use('/api/departments', (req, res, next) => {
@@ -291,14 +346,35 @@ app.get('/api/departments', async (_req, res) => {
   send(res, await db.from('departments').select(departmentColumns).order('name'))
 })
 
-// One department's mini inventory, from the department_stock view plus each item's name and code.
+// One department's mini inventory: its stock per item and unit (from stock_balances), with each unit's price,
+// how many releases brought it (reversed ones left out) and when the last one arrived.
 app.get('/api/departments/:id/stock', async (req, res) => {
-  const stock = await db.from('department_stock').select('item_id, quantity, deliveries, last_received_at').eq('department_id', req.params.id)
+  const stock = await db.from('stock_balances')
+    .select('item_id, unit_id, quantity, item:items(id, name, product_code), unit:item_units(name, price)')
+    .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
-  const items = await db.from('items').select('id, name, product_code, unit, price').in('id', stock.data.map((r) => r.item_id))
-  if (items.error) return send(res, items)
-  const byId = new Map(items.data.map((i) => [i.id, i]))
-  res.json(stock.data.map((r) => ({ ...r, item: byId.get(r.item_id) ?? null })))
+  const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
+    .eq('department_id', req.params.id).eq('entry.kind', 'release')
+  if (released.error) return send(res, released)
+  const reversed = await db.from('stock_entries').select('reverses').eq('department_id', req.params.id).not('reverses', 'is', null)
+  if (reversed.error) return send(res, reversed)
+  const undone = new Set(reversed.data.map((r) => r.reverses))
+  const deliveries = new Map<string, { deliveries: number; last_received_at: string | null }>()
+  for (const { unit_id, entry } of released.data as unknown as { unit_id: string; entry: { id: string; created_at: string } }[]) {
+    if (undone.has(entry.id)) continue
+    const d = deliveries.get(unit_id) ?? { deliveries: 0, last_received_at: null }
+    deliveries.set(unit_id, {
+      deliveries: d.deliveries + 1,
+      last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
+    })
+  }
+  type Row = { item_id: string; unit_id: string; quantity: number; item: object | null; unit: { name: string; price: number | null } }
+  res.json((stock.data as unknown as Row[]).map(({ item, unit, ...r }) => ({
+    ...r,
+    quantity: Number(r.quantity),
+    ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null }),
+    item: item && { ...item, unit: unit.name, price: unit.price === null ? null : Number(unit.price) },
+  })))
 })
 
 // Validates name/code/active from the body; returns only the fields that were sent.
@@ -337,9 +413,27 @@ app.use('/api/audit-log', (_req, res, next) => {
 })
 
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
-// table (one audited table), action (insert/update/delete, or in/out for stock movements; insert excludes movements,
-// which the page shows as Stock in / Released).
-const auditTables = ['items', 'stock_movements', 'departments', 'settings']
+// table (one audited table), action (insert/update/delete, or in/out/reverse for stock entries; insert excludes them,
+// as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
+const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'settings']
+const stockTables = ['stock_entries', 'stock_movements']
+const entryKinds = { in: 'receive', out: 'release' } as const
+
+// Adds each stock entry's lines (item, unit, place, signed quantity), which its audit row doesn't hold.
+async function withLines(result: { data: unknown; error: DbError | null }) {
+  if (result.error) return result
+  const rows = result.data as { table_name: string; record_id: string }[]
+  const ids = rows.filter((e) => e.table_name === 'stock_entries').map((e) => e.record_id)
+  const lines: { entry_id: string }[] = []
+  // In chunks of 100 ids, so the request URL stays short.
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = await db.from('stock_lines').select('entry_id, quantity, department_id, item:items(name, product_code), unit:item_units(name)')
+      .in('entry_id', ids.slice(i, i + 100)).order('id')
+    if (chunk.error) return chunk
+    lines.push(...chunk.data)
+  }
+  return { data: rows.map((e) => (e.table_name === 'stock_entries' ? { ...e, lines: lines.filter((l) => l.entry_id === e.record_id) } : e)), error: null }
+}
 // ponytail: newest `history_limit` rows only (Settings); add paging when the log outgrows that.
 app.get('/api/audit-log', async (req, res) => {
   const { from, to, user, q, table, action } = req.query
@@ -349,12 +443,16 @@ app.get('/api/audit-log', async (req, res) => {
   if (typeof to === 'string' && to) query = query.lt('at', to)
   if (typeof user === 'string' && user) query = query.eq('user.username', user)
   if (typeof table === 'string' && auditTables.includes(table)) query = query.eq('table_name', table)
-  if (action === 'in' || action === 'out') query = query.eq('table_name', 'stock_movements').eq('action', 'insert').eq('after->>direction', action)
-  else if (action === 'insert') query = query.eq('action', 'insert').neq('table_name', 'stock_movements')
+  if (action === 'in' || action === 'out') {
+    // Old movements store a direction, ledger entries a kind; reversals are left out of both.
+    query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
+      .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
+  } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
+  else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
   if (term) query = query.or(['name', 'product_code'].flatMap((f) => [`after->>${f}.ilike.*${term}*`, `before->>${f}.ilike.*${term}*`]).join(','))
-  send(res, await query)
+  send(res, await withLines(await query))
 })
 
 app.get('/api/audit-log/users', async (_req, res) => {
@@ -447,6 +545,10 @@ function settingsFields(body: Record<string, unknown>) {
     const units = Array.isArray(body.units) ? [...new Set(body.units.map(text).filter((u): u is string => !!u))] : []
     if (!units.length) return 'Add at least one unit.'
     fields.units = units
+  }
+  // May be empty: then no new unit allows decimals.
+  if ('decimal_units' in body) {
+    fields.decimal_units = Array.isArray(body.decimal_units) ? [...new Set(body.decimal_units.map(text).filter((u): u is string => !!u))] : []
   }
   if ('default_unit' in body) {
     const unit = text(body.default_unit)

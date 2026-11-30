@@ -3,6 +3,8 @@ import { api, type Item, type Movement } from './api'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { Toast } from './Modal'
 import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog, signed } from './Reversal'
+import { Stock } from './ItemTable'
+import { adjust, qty } from './units'
 
 type Props = { item: Item | null; isAdmin: boolean; onClose: () => void; onChanged: () => void }
 
@@ -14,7 +16,7 @@ export default function ItemHistory({ item, isAdmin, onClose, onChanged }: Props
       onClose={onClose}
       wide
       title={`History: ${item?.name ?? ''}`}
-      description="Every delivery, release and reversal for this item, newest first, with the stock left after each."
+      description="Every delivery, release and reversal for this item, newest first, with the central stock of that unit left after each."
     >
       {item && <History item={item} isAdmin={isAdmin} onChanged={onChanged} />}
     </Modal>
@@ -27,19 +29,20 @@ function what(m: Movement) {
   return m.direction === 'in' ? `Delivery${m.supplier ? ` · ${m.supplier}` : ''}` : `Release · ${m.department?.name ?? '—'}`
 }
 
-// Stock left after each movement (newest first), worked back from today's quantity so the newest row always matches the stock.
-function withStockAfter(movements: Movement[], quantity: number) {
-  let left = quantity
+// Central stock of the movement's unit left after each movement (newest first), worked back from today's stock
+// so the newest row always matches it.
+function withStockAfter(movements: Movement[], item: Item) {
+  const left = new Map(item.units.map((u) => [u.id, u.stock]))
   return movements.map((m) => {
-    const after = left
-    left -= signed(m)
+    const after = left.get(m.unit_id) ?? 0
+    left.set(m.unit_id, after - signed(m))
     return { m, after }
   })
 }
 
 function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; onChanged: () => void }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
-  const [quantity, setQuantity] = useState(item.quantity)
+  const [current, setCurrent] = useState(item)
   const [reversing, setReversing] = useState<Movement | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -51,13 +54,13 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
 
   async function onReversed(original: Movement, reversal: Movement) {
     setReversing(null)
-    setQuantity((q) => q + signed(reversal))
+    setCurrent((i) => adjust(i, reversal.unit_id, signed(reversal)))
     setDone(`Reversed the ${describe(original)}.`)
     await load()
     onChanged()
   }
 
-  const rows = movements && withStockAfter(movements, quantity)
+  const rows = movements && withStockAfter(movements, current)
   const shown = rows?.filter(({ m }) => matches(f.q, what(m), m.note, m.reversal?.note, m.recorded_by?.username) && inDateRange(m.created_at, f.from, f.to))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
@@ -65,7 +68,7 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
 
   return (
     <>
-      <p className="-mt-3 mb-4 text-sm">Now <span className="font-bold tabular-nums">{quantity.toLocaleString('en-US')}</span> {item.unit} in stock.</p>
+      <p className="-mt-3 mb-4 text-sm">Now <Stock item={current} /> in stock at the central inventory.</p>
       <FilterBar
         filter={filter}
         search={{ key: 'q', label: 'Search this item’s history', placeholder: 'Supplier, department, note or user' }}
@@ -96,10 +99,10 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
                   <td className={`${cell} whitespace-nowrap`}>{what(m)}</td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <span className={`font-bold tabular-nums ${isIn ? 'text-green-700' : 'text-red-700'}`}>
-                      <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{m.quantity.toLocaleString('en-US')}
-                    </span>
+                      <span className="sr-only">{isIn ? 'Stock in' : 'Stock out'} </span>{isIn ? '+' : '−'}{qty(m.quantity)}
+                    </span> <span className="text-slate-500">{m.unit?.name}</span>
                   </td>
-                  <td className={`${cell} text-right font-bold tabular-nums`}>{after.toLocaleString('en-US')}</td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(after)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
                   <td className={`${cell} max-w-64 text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
                   {isAdmin && <td className={`${cell} text-right`}>{canReverse(m) && <ReverseButton onClick={() => setReversing(m)} />}</td>}

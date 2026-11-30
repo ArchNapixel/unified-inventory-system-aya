@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Department, type Item, type Movement } from './api'
+import { api, money, post, type Department, type Item, type Movement, type Unit } from './api'
 import { ActionLink } from './ItemTable'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, MovementNote, ReverseButton, ReverseDialog } from './Reversal'
+import { adjust, ordered, qty, stockText } from './units'
 
 const close = () => { if (location.hash === '#/supply-out/new') location.hash = '#/supply-out' }
 
@@ -23,14 +24,14 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
 
   function onReleased(m: Movement) {
     setMovements((list) => [m, ...(list ?? [])])
-    setItems((list) => list?.map((i) => (i.id === m.item_id ? { ...i, quantity: i.quantity - m.quantity } : i)) ?? null)
-    setDone(`Released ${m.quantity.toLocaleString('en-US')} ${m.item?.unit ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
+    setItems((list) => list?.map((i) => (i.id === m.item_id ? adjust(i, m.unit_id, -m.quantity) : i)) ?? null)
+    setDone(`Released ${qty(m.quantity)} ${m.unit?.name ?? ''} of ${m.item?.name ?? 'item'} to ${m.department?.name ?? 'department'}.`)
     close()
   }
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
-    setItems((list) => list?.map((i) => (i.id === original.item_id ? { ...i, quantity: i.quantity + original.quantity } : i)) ?? null)
+    setItems((list) => list?.map((i) => (i.id === original.item_id ? adjust(i, original.unit_id, original.quantity) : i)) ?? null)
     setDone(`Reversed the ${describe(original)}. The stock is back in the central inventory.`)
     setReversing(null)
   }
@@ -88,7 +89,7 @@ export default function SupplyOut({ releasing, isAdmin }: { releasing: boolean; 
                   </td>
                   <td className={`${cell} font-bold`}>{m.item?.name ?? '—'}</td>
                   <td className={`${cell} font-mono text-[13px]`}>{m.item?.product_code ?? '—'}</td>
-                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{m.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{m.item?.unit}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}><span className="font-bold tabular-nums">{qty(m.quantity)}</span> <span className="text-slate-500">{m.unit?.name}</span></td>
                   <td className={cell}>{m.department?.name ?? '—'}</td>
                   <td className={`${cell} text-slate-600`}><MovementNote m={m} /></td>
                   <td className={cell}>{m.recorded_by?.username ?? '—'}</td>
@@ -119,9 +120,20 @@ type FormProps = { items: Item[] | null; departments: Department[] | null; isAdm
 
 function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
   const [itemId, setItemId] = useState('')
+  const [unitId, setUnitId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const selected = items?.find((i) => i.id === itemId)
+  // A unit can be released when it has stock and a price (the server checks too).
+  const releasable = (u: Unit) => u.stock > 0 && u.price !== null
+  const unit = selected?.units.find((u) => u.id === unitId)
+
+  function pickItem(id: string) {
+    setItemId(id)
+    // Preselect the unit when only one can be released.
+    const choices = items?.find((i) => i.id === id)?.units.filter(releasable) ?? []
+    setUnitId(choices.length === 1 ? choices[0].id : '')
+  }
 
   async function release(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -155,21 +167,33 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
     <form onSubmit={release}>
       <label className="mb-4 block text-sm font-semibold">
         Item
-        <select name="item_id" required value={itemId} onChange={(e) => setItemId(e.target.value)} autoFocus className={field}>
+        <select required value={itemId} onChange={(e) => pickItem(e.target.value)} autoFocus className={field}>
           <option value="" disabled>{items ? 'Choose an item' : 'Loading items…'}</option>
           {items?.map((i) => (
-            // Out-of-stock and unpriced items can't be released (the server checks too).
-            <option key={i.id} value={i.id} disabled={i.quantity === 0 || i.price === null}>
-              {[i.name, i.product_code, `${i.quantity.toLocaleString('en-US')} ${i.unit} in stock`, i.price === null && 'needs price'].filter(Boolean).join(' · ')}
+            <option key={i.id} value={i.id} disabled={!i.units.some(releasable)}>
+              {[i.name, i.product_code, `${stockText(i)} in stock`].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
       </label>
-      <div className="mb-4 grid gap-4 sm:grid-cols-[8rem_1fr]">
+      <div className="mb-4 grid gap-4 sm:grid-cols-[1fr_8rem]">
+        <label className="block text-sm font-semibold">
+          Unit
+          <select name="unit_id" required value={unitId} onChange={(e) => setUnitId(e.target.value)} disabled={!selected} className={field}>
+            <option value="" disabled>{selected ? 'Choose a unit' : 'Choose an item first'}</option>
+            {selected && ordered(selected.units).map((u) => (
+              <option key={u.id} value={u.id} disabled={!releasable(u)}>
+                {[`${u.name}`, `${qty(u.stock)} in stock`, u.price === null ? 'needs price' : `${money(u.price)} each`].join(' · ')}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="block text-sm font-semibold">
           Quantity
-          <input name="quantity" type="number" min={1} max={selected?.quantity} step={1} required className={field} />
+          <input name="quantity" type="number" min={unit?.decimals ? 0.001 : 1} max={unit?.stock} step={unit?.decimals ? 'any' : 1} inputMode={unit?.decimals ? 'decimal' : 'numeric'} required className={field} />
         </label>
+      </div>
+      <div className="mb-4">
         <label className="block text-sm font-semibold">
           Department
           <select name="department_id" required defaultValue="" className={field}>
@@ -183,7 +207,7 @@ function ReleaseForm({ items, departments, isAdmin, onReleased }: FormProps) {
         <textarea name="note" rows={2} className={field} />
       </label>
 
-      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{selected.quantity.toLocaleString('en-US')} {selected.unit} of {selected.name} in stock.</p>}
+      {selected && <p className="-mt-3 mb-5 text-sm text-slate-500">{stockText(selected)} of {selected.name} in stock.{selected.units.some((u) => u.price === null) && ' Units without a price can’t be released yet.'}</p>}
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="flex flex-wrap gap-3">

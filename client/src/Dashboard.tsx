@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, plural, settings, type Item } from './api'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
+import { isLow, needsPrice } from './units'
 
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
@@ -12,10 +13,10 @@ export default function Dashboard() {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
   }, [])
 
-  const unpriced = items?.filter((i) => i.price === null).length ?? 0
+  const unpriced = items?.filter(needsPrice).length ?? 0
   const stats = [
     { label: 'Items', value: items?.length },
-    { label: `Low stock (${settings.low_stock_level.toLocaleString('en-US')} or fewer)`, value: items?.filter((i) => i.quantity <= settings.low_stock_level).length },
+    { label: `Low stock (${settings.low_stock_level.toLocaleString('en-US')} or fewer)`, value: items?.filter((i) => isLow(i, settings.low_stock_level)).length },
     { label: 'Need a price', value: unpriced },
   ]
 
@@ -36,7 +37,7 @@ export default function Dashboard() {
 
       {unpriced > 0 && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
-          <p><span className="font-bold">{plural(unpriced)} need{unpriced === 1 ? 's' : ''} a price.</span> They can’t be released to a department until you set one.</p>
+          <p><span className="font-bold">{plural(unpriced)} need{unpriced === 1 ? 's' : ''} a price</span> for at least one unit. An unpriced unit can’t be released to a department.</p>
           <a href="#/inventory" className="font-semibold underline underline-offset-2">Go to Overall Inventory</a>
         </div>
       )}

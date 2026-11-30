@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { money, settings, type Item } from './api'
 import { rowButton } from './Modal'
+import { isLow, ordered, qty } from './units'
 
 export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
   return (
@@ -18,6 +19,22 @@ export const NeedsPrice = () => (
 // "₱250.00 / ream" (currency from Settings), or the Needs price tag.
 export const Price = ({ price, unit }: { price: number | null; unit: string }) =>
   price === null ? <NeedsPrice /> : <span className="whitespace-nowrap tabular-nums">{money(price)} <span className="text-slate-500">/ {unit}</span></span>
+
+// "12 box · 35 pc": bold quantities, grey unit names; units with no stock are left out (all empty: "0 box").
+export function Stock({ item }: { item: Item }) {
+  const units = ordered(item.units)
+  const shown = units.filter((u) => u.stock > 0)
+  return (
+    <>
+      {(shown.length ? shown : units.slice(0, 1)).map((u, n) => (
+        <span key={u.id}>
+          {n > 0 && <span className="text-slate-400"> · </span>}
+          <span className="font-bold tabular-nums">{qty(u.stock)}</span> <span className="text-slate-500">{u.name}</span>
+        </span>
+      ))}
+    </>
+  )
+}
 
 // Suggestions for unit inputs: <input list="units">.
 export const UnitList = () => <datalist id="units">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
@@ -62,12 +79,15 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                 <td className={`${cell} font-bold`}>{i.name}</td>
                 <td className={`${cell} font-mono text-[13px]`}>{i.product_code ?? '—'}</td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
-                  {i.quantity <= settings.low_stock_level && (
+                  {isLow(i, settings.low_stock_level) && (
                     <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
                   )}
-                  <span className="font-bold tabular-nums">{i.quantity.toLocaleString('en-US')}</span> <span className="text-slate-500">{i.unit}</span>
+                  <Stock item={i} />
                 </td>
-                <td className={`${cell} text-right`}><Price price={i.price} unit={i.unit} /></td>
+                {/* One line per unit, largest first. */}
+                <td className={`${cell} text-right`}>
+                  <div className="flex flex-col items-end gap-1">{ordered(i.units).map((u) => <Price key={u.id} price={u.price} unit={u.name} />)}</div>
+                </td>
                 <td className={cell}>{i.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>
                   {at.toLocaleDateString('en-CA')}

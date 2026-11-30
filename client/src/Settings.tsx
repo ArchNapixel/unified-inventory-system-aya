@@ -7,8 +7,10 @@ type Row = { name: keyof SettingsType; label: string; hint?: string; input: (pro
 const range = (min: number, max: number) => `${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}.`
 const numberInput = (name: string, min: number, max: number) => ({ defaultValue }: { defaultValue: string }) =>
   <input id={name} name={name} type="number" required min={min} max={max} step={1} inputMode="numeric" defaultValue={defaultValue} className={`${field} sm:mt-0`} />
-const textInput = (name: string) => ({ defaultValue }: { defaultValue: string }) =>
-  <input id={name} name={name} required defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+const textInput = (name: string, required = true) => ({ defaultValue }: { defaultValue: string }) =>
+  <input id={name} name={name} required={required} defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+// Settings that are lists, typed as comma-separated text.
+const lists = ['units', 'decimal_units']
 
 // Each category is its own form; saving sends only that category's settings.
 const categories: { id: string; title: string; rows: Row[] }[] = [
@@ -19,6 +21,12 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       { name: 'low_stock_level', label: 'Low stock level', hint: `Items at or below this count get a LOW tag. ${range(0, 1_000_000)}`, input: numberInput('low_stock_level', 0, 1_000_000) },
       { name: 'units', label: 'Unit suggestions', hint: 'Offered in the Add item and Edit item forms, separated by commas. Any other unit can still be typed.', input: textInput('units') },
       { name: 'default_unit', label: 'Default unit for new items', input: textInput('default_unit') },
+      {
+        name: 'decimal_units',
+        label: 'Units that allow decimals',
+        hint: 'A new unit with one of these names accepts quantities like 2.5, separated by commas. Units already added keep their setting; change it in Edit item.',
+        input: textInput('decimal_units', false),
+      },
     ],
   },
   {
@@ -68,7 +76,9 @@ export default function Settings() {
     setError('')
     setDone('')
     const body: Record<string, unknown> = Object.fromEntries(new FormData(e.currentTarget))
-    if (typeof body.units === 'string') body.units = body.units.split(',').map((u) => u.trim()).filter(Boolean)
+    for (const key of lists) {
+      if (typeof body[key] === 'string') body[key] = body[key].split(',').map((u) => u.trim()).filter(Boolean)
+    }
     try {
       Object.assign(settings, await api<SettingsType>('/settings', { method: 'PATCH', body: JSON.stringify(body) }))
       setDone(`${category.title} settings saved. They apply everywhere right away.`)
