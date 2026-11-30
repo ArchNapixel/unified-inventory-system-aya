@@ -18,3 +18,8 @@
   /* A shade darker than Tailwind's, so grey text stays above 4.5:1 on the grey page. */
   --color-slate-500: #566174;
 }
+
+/* Plain number fields: no spinner arrows anywhere in the app. Typing, range checks and the phone keypad still work. */
+input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
