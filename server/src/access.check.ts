@@ -8,9 +8,11 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/departments/d1/stock', true],
   ['GET', '/api/departments/d1/history', true],
   ['POST', '/api/departments/d1/open', true],
+  ['POST', '/api/departments/d1/sales', true],
   ['GET', '/api/departments/d2/stock', false], // another department
   ['GET', '/api/departments/d2/history', false],
   ['POST', '/api/departments/d2/open', false],
+  ['POST', '/api/departments/d2/sales', false],
   ['PUT', '/api/departments/d1/prices/u1', false], // department prices are admin-only
   ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],

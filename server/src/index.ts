@@ -381,6 +381,24 @@ app.post('/api/departments/:id/open', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
+// A department sells stock (`kind` 'sale') or uses it up itself ('use'): admins for any department, its own staff for
+// theirs. The price is never taken from the request: record_sale saves the one that applies there and checks the stock.
+// Registered before the admin-only guard on /api/departments below.
+app.post('/api/departments/:id/sales', async (req, res) => {
+  const { role, department } = res.locals
+  if (role !== 'admin' && !(role === 'department' && department === req.params.id))
+    return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
+  const { unit_id, quantity, kind, note } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose what was sold or used.' })
+  if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
+  const n = Number(quantity)
+  if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  const { data, error } = await db.rpc('record_sale', {
+    p_department_id: req.params.id, p_unit_id: unit_id, p_quantity: n, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
 // `!created_by`: departments and profiles are also linked the other way (a department's staff).
 const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
 
@@ -439,18 +457,18 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   }))
 })
 
-// Everything that changed one department's stock, newest first: deliveries from central, openings and reversals,
+// Everything that changed one department's stock, newest first: deliveries from central, openings, sales, uses and reversals,
 // each with only its lines at this department.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/departments/:id/history', async (req, res) => {
   const result = await db.from('stock_entries')
-    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, unit_id, item:items(name, product_code), unit:item_units(name))')
+    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code), unit:item_units(name))')
     .eq('lines.department_id', req.params.id)
     .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
   if (result.error) return send(res, result)
   const byId = await reversalsById()
   if (byId.error) return send(res, byId)
-  res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })), reversal: byId.data.get(e.id) ?? null })))
+  res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data.get(e.id) ?? null })))
 })
 
 // Admins set a unit's price at one department; an empty `price` goes back to the unit's normal price.
@@ -500,7 +518,7 @@ app.use('/api/audit-log', (_req, res, next) => {
 })
 
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
-// table (one audited table), action (insert/update/delete, or in/out/reverse/open for stock entries; insert excludes them,
+// table (one audited table), action (insert/update/delete, or in/out/reverse/open/sale/use for stock entries; insert excludes them,
 // as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
 const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'department_prices', 'settings']
 const stockTables = ['stock_entries', 'stock_movements']
@@ -535,7 +553,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
-  else if (action === 'open') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', 'open')
+  else if (action === 'open' || action === 'sale' || action === 'use') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''

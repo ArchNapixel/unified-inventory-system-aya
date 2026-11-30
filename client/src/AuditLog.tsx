@@ -29,13 +29,17 @@ const movementActions = {
 
 const reversal = { label: 'Reversal', className: 'border-amber-700 bg-amber-50 text-amber-800' }
 const opened = { label: 'Opened', className: 'border-navy-900 bg-white text-navy-900' }
+const sold = { label: 'Sold', className: 'border-emerald-700 bg-emerald-50 text-emerald-800' }
+const used = { label: 'Used', className: 'border-slate-500 bg-slate-50 text-slate-700' }
 const stockTables = ['stock_entries', 'stock_movements']
 
-// Ledger entries say kind (receive/release/reverse/open); movements from before the ledger say direction.
+// Ledger entries say kind (receive/release/reverse/open/sale/use); movements from before the ledger say direction.
 const badge = (e: AuditEntry) =>
   !stockTables.includes(e.table_name) || e.action !== 'insert' ? actions[e.action]
     : e.after?.reverses ? reversal
     : e.after?.kind === 'open' ? opened
+    : e.after?.kind === 'sale' ? sold
+    : e.after?.kind === 'use' ? used
     : movementActions[e.after?.direction === 'in' || e.after?.kind === 'receive' ? 'in' : 'out']
 
 const show = (v: unknown) =>
@@ -119,7 +123,7 @@ export default function AuditLog() {
             label: 'Type',
             options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['department_prices', 'Department prices'], ['settings', 'Settings']],
           },
-          { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['reverse', 'Reversal']] },
+          { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['sale', 'Sold'], ['use', 'Used'], ['reverse', 'Reversal']] },
           { key: 'user', label: 'User', options: users },
           { from: 'from', to: 'to', label: 'Date' },
         ]}

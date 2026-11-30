@@ -169,7 +169,48 @@ begin
       raise exception 'a second price for the same unit and department should fail';
     exception when unique_violation then null;
     end;
+
+    -- Sales record the price that applies at the department: its own price, else the normal one.
+    declare
+      sold uuid;
+    begin
+      sold := record_sale(dept, box, 2, 'sale', null, null);
+      assert (select price from stock_lines where entry_id = sold) = 450, 'a box sale records the normal price, 450';
+      assert (select price from stock_lines where entry_id = record_sale(dept, pc, 30, 'sale', null, null)) = 12,
+        'a pc sale records the department price, 12';
+      assert (select price from stock_lines where entry_id = record_sale(dept, pc, 5, 'use', 'cleaning', null)) is null,
+        'using stock records no price';
+      select quantity into box_at from stock_balances where unit_id = box and department_id = dept;
+      select quantity into pc_at from stock_balances where unit_id = pc and department_id = dept;
+      assert box_at = 10 and pc_at = 115, 'selling 2 box and 30 pc and using 5 pc leaves 10 box and 115 pc';
+
+      -- Reversing a sale puts the stock back.
+      perform reverse_entry(sold, 'rang up the wrong item', null);
+      assert (select quantity from stock_balances where unit_id = box and department_id = dept) = 12, 'reversing the sale returns 2 box';
+
+      -- More than the department has.
+      begin
+        perform record_sale(dept, pc, 116, 'use', null, null);
+        raise exception 'using more than the department has should fail';
+      exception when raise_exception then
+        if sqlerrm not like 'Not enough stock%' then raise; end if;
+      end;
+
+      -- An unpriced unit can't be sold, but can still be used.
+      update item_units set price = null where id = box;
+      begin
+        perform record_sale(dept, box, 1, 'sale', null, null);
+        raise exception 'selling an unpriced unit should fail';
+      exception when raise_exception then
+        if sqlerrm not like '%has no price yet%' then raise; end if;
+      end;
+      perform record_sale(dept, box, 1, 'use', null, null);
+    end;
   end;
+
+  -- Every sale line has a price and no other line does (this also checks the real data).
+  assert not exists (select 1 from stock_lines l join stock_entries e on e.id = l.entry_id where (e.kind = 'sale') <> (l.price is not null)),
+    'a sale line without a price, or a price on a line that isn''t a sale';
 
   raise notice 'ledger check passed';
 end $$;

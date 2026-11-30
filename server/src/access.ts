@@ -3,7 +3,7 @@
 // Routes listed here must scope themselves to that department too (see index.ts).
 export function departmentMayUse(method: string, path: string, departmentId: string) {
   const own = `/api/departments/${departmentId}`
-  if (method === 'POST') return path === `${own}/open` // opening packs
+  if (method === 'POST') return path === `${own}/open` || path === `${own}/sales` // opening packs, sales and use
   if (method !== 'GET') return false
   return path === '/api/settings'
     || path === '/api/departments' // narrowed to their own department
