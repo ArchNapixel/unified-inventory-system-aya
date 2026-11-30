@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, settings, type Account } from './api'
+import { FilterBar, matches, NoMatches, Showing, useFilters } from './Filters'
 import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 // Admins add, edit, deactivate and reactivate accounts. Accounts are never deleted: their names stay on the audit history.
@@ -30,6 +31,10 @@ export default function Accounts({ me }: { me: string }) {
     }
   }
 
+  const filter = useFilters({ q: '', role: '', status: '' })
+  const { filters: f, clear } = filter
+  const shown = accounts?.filter((a) =>
+    matches(f.q, a.username) && (!f.role || a.role === f.role) && (!f.status || (f.status === 'active') === a.active))
   const cell = 'px-4 py-3.5'
 
   return (
@@ -45,6 +50,15 @@ export default function Accounts({ me }: { me: string }) {
         </button>
       </div>
 
+      <FilterBar
+        filter={filter}
+        search={{ key: 'q', label: 'Search accounts', placeholder: 'Username' }}
+        fields={[
+          { key: 'role', label: 'Role', options: [['admin', 'Admin'], ['encoder', 'Encoder']] },
+          { key: 'status', label: 'Status', options: [['active', 'Active'], ['inactive', 'Inactive']] },
+        ]}
+      />
+
       {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
@@ -57,7 +71,7 @@ export default function Accounts({ me }: { me: string }) {
             </tr>
           </thead>
           <tbody>
-            {accounts?.map((a) => {
+            {shown?.map((a) => {
               const isMe = a.username === me
               return (
                 <tr key={a.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${a.active ? '' : 'text-slate-500'}`}>
@@ -80,12 +94,16 @@ export default function Accounts({ me }: { me: string }) {
                 </tr>
               )
             })}
+            {shown?.length === 0 && (
+              <tr><td colSpan={4} className="px-4 py-12 text-center text-slate-500"><NoMatches onClear={clear} /></td></tr>
+            )}
             {!accounts && !error && (
               <tr><td colSpan={4} className="px-4 py-12 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
+      {accounts && <Showing shown={shown!.length} total={accounts.length} noun={['account', 'accounts']} />}
 
       <Modal
         open={editing !== null}

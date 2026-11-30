@@ -298,15 +298,22 @@ app.use('/api/audit-log', (_req, res, next) => {
   next()
 })
 
-// Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code).
+// Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
+// table (one audited table), action (insert/update/delete, or in/out for stock movements; insert excludes movements,
+// which the page shows as Stock in / Released).
+const auditTables = ['items', 'stock_movements', 'departments', 'settings']
 // ponytail: newest `history_limit` rows only (Settings); add paging when the log outgrows that.
 app.get('/api/audit-log', async (req, res) => {
-  const { from, to, user, q } = req.query
+  const { from, to, user, q, table, action } = req.query
   const columns: string = `*, user:profiles${user ? '!inner' : ''}(username)`
   let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(await historyLimit())
   if (typeof from === 'string' && from) query = query.gte('at', from)
   if (typeof to === 'string' && to) query = query.lt('at', to)
   if (typeof user === 'string' && user) query = query.eq('user.username', user)
+  if (typeof table === 'string' && auditTables.includes(table)) query = query.eq('table_name', table)
+  if (action === 'in' || action === 'out') query = query.eq('table_name', 'stock_movements').eq('action', 'insert').eq('after->>direction', action)
+  else if (action === 'insert') query = query.eq('action', 'insert').neq('table_name', 'stock_movements')
+  else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
   if (term) query = query.or(['name', 'product_code'].flatMap((f) => [`after->>${f}.ilike.*${term}*`, `before->>${f}.ilike.*${term}*`]).join(','))
   send(res, await query)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, money, settings, type AuditEntry, type Department, type Item } from './api'
+import { dayStart, FilterBar, useFilters } from './Filters'
 
 // Fields shown per audited table, in display order.
 const tableFields: Record<string, Record<string, string>> = {
@@ -57,18 +58,13 @@ function Changes({ entry, departments }: { entry: AuditEntry; departments: Names
   )
 }
 
-function dayStart(date: string, addDays = 0) {
-  const d = new Date(`${date}T00:00`)
-  d.setDate(d.getDate() + addDays)
-  return d.toISOString()
-}
-
 export default function AuditLog() {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null)
   const [itemNames, setItemNames] = useState<Record<string, Item>>({})
   const [departmentNames, setDepartmentNames] = useState<Names>({})
   const [users, setUsers] = useState<string[]>([])
-  const [filters, setFilters] = useState({ from: '', to: '', user: '', q: '' })
+  const filter = useFilters({ q: '', table: '', action: '', user: '', from: '', to: '' })
+  const { filters, active: filtered } = filter
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -84,6 +80,8 @@ export default function AuditLog() {
     if (filters.to) params.set('to', dayStart(filters.to, 1))
     if (filters.user) params.set('user', filters.user)
     if (filters.q.trim()) params.set('q', filters.q.trim())
+    if (filters.table) params.set('table', filters.table)
+    if (filters.action) params.set('action', filters.action)
     // Short delay so typing in the search box doesn't send a request per keystroke.
     const t = setTimeout(() => {
       api<AuditEntry[]>(`/audit-log?${params}`).then((e) => { setEntries(e); setError('') }, (e) => setError(e.message))
@@ -91,9 +89,6 @@ export default function AuditLog() {
     return () => clearTimeout(t)
   }, [filters])
 
-  const set = (key: keyof typeof filters) => (e: { target: { value: string } }) => setFilters((f) => ({ ...f, [key]: e.target.value }))
-  const filtered = Object.values(filters).some(Boolean)
-  const input = 'mt-1.5 w-full rounded-sm border border-slate-400 bg-white px-3 py-2 text-sm font-normal outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200'
   const cell = 'px-4 py-3 align-top'
 
   return (
@@ -101,25 +96,16 @@ export default function AuditLog() {
       <h1 className="font-display text-4xl font-bold">Audit Log</h1>
       <p className="mt-1 mb-7 text-sm text-slate-500">Every change to inventory: when, who, and what changed. Entries can’t be edited or deleted.</p>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-[10rem_10rem_10rem_1fr_auto] lg:items-end">
-        <label className="text-sm font-semibold">From<input type="date" value={filters.from} onChange={set('from')} max={filters.to || undefined} className={input} /></label>
-        <label className="text-sm font-semibold">To<input type="date" value={filters.to} onChange={set('to')} min={filters.from || undefined} className={input} /></label>
-        <label className="text-sm font-semibold">
-          User
-          <select value={filters.user} onChange={set('user')} className={input}>
-            <option value="">All users</option>
-            {users.map((u) => <option key={u}>{u}</option>)}
-          </select>
-        </label>
-        <label className="text-sm font-semibold">Item<input type="search" value={filters.q} onChange={set('q')} placeholder="Name or product code" className={input} /></label>
-        <button
-          onClick={() => setFilters({ from: '', to: '', user: '', q: '' })}
-          disabled={!filtered}
-          className="rounded-sm px-3 py-2 text-sm font-semibold text-blue-700 hover:underline disabled:invisible"
-        >
-          Clear filters
-        </button>
-      </div>
+      <FilterBar
+        filter={filter}
+        search={{ key: 'q', label: 'Search items', placeholder: 'Name or product code' }}
+        fields={[
+          { key: 'table', label: 'Type', options: [['items', 'Items'], ['stock_movements', 'Stock movements'], ['departments', 'Departments'], ['settings', 'Settings']] },
+          { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released']] },
+          { key: 'user', label: 'User', options: users },
+          { from: 'from', to: 'to', label: 'Date' },
+        ]}
+      />
 
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 

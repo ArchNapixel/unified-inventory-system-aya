@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, type Department } from './api'
+import { distinct, FilterBar, inDateRange, matches, Showing, useFilters } from './Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton } from './Modal'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
@@ -15,7 +16,8 @@ export default function Departments({ adding }: { adding: boolean }) {
     if (adding) location.hash = '#/departments'
   }
   const [deleting, setDeleting] = useState<Department | null>(null)
-  const [showInactive, setShowInactive] = useState(false)
+  const filter = useFilters({ q: '', status: '', user: '', from: '', to: '' })
+  const { filters: f, clear } = filter
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
@@ -55,8 +57,11 @@ export default function Departments({ adding }: { adding: boolean }) {
     }
   }
 
-  const inactiveCount = departments?.filter((d) => !d.active).length ?? 0
-  const shown = departments?.filter((d) => showInactive || d.active)
+  const shown = departments?.filter((d) =>
+    matches(f.q, d.name, d.code)
+    && (!f.status || (f.status === 'active') === d.active)
+    && (!f.user || d.added_by?.username === f.user)
+    && inDateRange(d.created_at, f.from, f.to))
   const cell = 'px-4 py-3.5'
   const action = 'font-semibold text-blue-700 hover:underline'
 
@@ -73,12 +78,15 @@ export default function Departments({ adding }: { adding: boolean }) {
         </button>
       </div>
 
-      {inactiveCount > 0 && (
-        <label className="mb-4 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="size-4 accent-blue-700" />
-          Show inactive ({inactiveCount})
-        </label>
-      )}
+      <FilterBar
+        filter={filter}
+        search={{ key: 'q', label: 'Search departments', placeholder: 'Name or code' }}
+        fields={[
+          { key: 'status', label: 'Status', options: [['active', 'Active'], ['inactive', 'Inactive']] },
+          { key: 'user', label: 'Added by', options: distinct(departments?.map((d) => d.added_by?.username) ?? []) },
+          { from: 'from', to: 'to', label: 'Added' },
+        ]}
+      />
 
       {done && <p role="status" className="mb-4 text-sm font-semibold text-blue-800">{done}</p>}
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
@@ -122,7 +130,7 @@ export default function Departments({ adding }: { adding: boolean }) {
               <tr>
                 <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
                   {departments?.length
-                    ? 'All departments are inactive. Tick “Show inactive” to see them.'
+                    ? <>No departments match these filters. <button onClick={clear} className={action}>Clear filters</button></>
                     : <>No departments yet. <button onClick={() => setEditing('new')} className={action}>Add your first department</button> so stock can be released to it.</>}
                 </td>
               </tr>
@@ -133,6 +141,7 @@ export default function Departments({ adding }: { adding: boolean }) {
           </tbody>
         </table>
       </div>
+      {departments && departments.length > 0 && <Showing shown={shown!.length} total={departments.length} noun={['department', 'departments']} />}
 
       <Modal
         open={current !== null}

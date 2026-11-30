@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, plural, settings, type Department, type Movement } from './api'
 import { Price } from './ItemTable'
+import { FilterBar, inDateRange, matches, NoMatches, Showing, useFilters } from './Filters'
 
 type StockRow = {
   item_id: string
@@ -16,7 +17,8 @@ export default function DepartmentInventory({ id }: { id: string }) {
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
   const [deliveries, setDeliveries] = useState<Movement[] | null>(null)
-  const [query, setQuery] = useState('')
+  const filter = useFilters({ q: '', stock: '', price: '', from: '', to: '' })
+  const { filters: f, clear } = filter
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -33,8 +35,12 @@ export default function DepartmentInventory({ id }: { id: string }) {
     return <p className="text-sm text-slate-500">That department doesn’t exist. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">See all departments</a></p>
   }
 
-  const q = query.trim().toLowerCase()
-  const shown = stock?.filter((r) => !q || [r.item?.name, r.item?.product_code].some((v) => v?.toLowerCase().includes(q)))
+  const low = settings.low_stock_level
+  const shown = stock?.filter((r) =>
+    matches(f.q, r.item?.name, r.item?.product_code)
+    && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
+    && (!f.price || (f.price === 'none') === (r.item?.price == null))
+    && inDateRange(r.last_received_at, f.from, f.to))
   const totalUnits = stock?.reduce((sum, r) => sum + r.quantity, 0) ?? 0
   const lastDelivery = stock?.reduce<string | null>((max, r) => (!max || r.last_received_at > max ? r.last_received_at : max), null)
   const cell = 'px-4 py-3.5'
@@ -65,18 +71,15 @@ export default function DepartmentInventory({ id }: { id: string }) {
         ))}
       </dl>
 
-      <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label className="min-w-0 flex-1 basis-72">
-          <span className="sr-only">Search this department’s items</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by name or code"
-            className="w-full rounded-sm border border-slate-400 bg-white px-4 py-2.5 text-sm outline-none placeholder:text-slate-400 focus:border-blue-700 focus:ring-2 focus:ring-blue-200"
-          />
-        </label>
-      </div>
+      <FilterBar
+        filter={filter}
+        search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name or code' }}
+        fields={[
+          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['ok', `Above ${low.toLocaleString('en-US')}`]] },
+          { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
+          { from: 'from', to: 'to', label: 'Last received' },
+        ]}
+      />
 
       {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
@@ -113,7 +116,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
               <tr>
                 <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
                   {stock?.length
-                    ? <>No items match “{query.trim()}”. <button onClick={() => setQuery('')} className="font-semibold text-blue-700 hover:underline">Clear search</button></>
+                    ? <NoMatches onClear={clear} />
                     : <>No stock released to {name} yet. <a href="#/supply-out/new" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
                 </td>
               </tr>
@@ -122,6 +125,7 @@ export default function DepartmentInventory({ id }: { id: string }) {
           </tbody>
         </table>
       </div>
+      {stock && stock.length > 0 && <Showing shown={shown!.length} total={stock.length} noun={['item', 'items']} />}
 
       <h2 className="mt-10 mb-4 font-display text-2xl font-bold">Recent deliveries</h2>
       {deliveries?.length === 0 ? (
