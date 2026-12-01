@@ -447,18 +447,21 @@ app.get('/api/supply-out', async (req, res) => {
   send(res, await movements(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// Central inventory → a department, in one unit. release_stock checks the department, the unit's price and the stock.
+// Central inventory → a department: Release stock's list, `lines` of { unit_id, quantity }. All save together or none
+// (release_many); release_stock checks each line's item, price and stock and the department. Returns { count }.
+const maxReleaseLines = 1000 // technical cap on one request's size, not a business rule
 app.post('/api/supply-out', async (req, res) => {
-  const { unit_id, quantity, department_id, note } = req.body ?? {}
-  if (!text(unit_id)) return res.status(400).json({ error: 'Choose an item and unit.' })
-  const qty = Number(quantity)
-  if (!(Number.isFinite(qty) && qty > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  const { lines, department_id, note } = req.body ?? {}
   if (!text(department_id)) return res.status(400).json({ error: 'Choose the department receiving the stock.' })
-  const { data, error } = await db.rpc('release_stock', {
-    p_unit_id: unit_id, p_quantity: qty, p_department_id: department_id, p_note: text(note), p_user: res.locals.userId,
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to release.' })
+  if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Release up to ${n(maxReleaseLines)} lines at a time. Split the list and send the rest after.` })
+  const clean = lines.map((l) => ({ unit_id: text(l?.unit_id), quantity: Number(l?.quantity) }))
+  if (clean.some((l) => !l.unit_id || !(Number.isFinite(l.quantity) && l.quantity > 0))) return res.status(400).json({ error: 'Every line needs a quantity above 0.' })
+  if (new Set(clean.map((l) => l.unit_id)).size < clean.length) return res.status(400).json({ error: 'An item’s unit is on the list twice. Refresh the page and try again.' })
+  const { data, error } = await db.rpc('release_many', {
+    p_department_id: department_id, p_lines: clean, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
-  if (error) return send(res, { data, error })
-  send(res, await movement(data))
+  send(res, { data: error ? null : { count: (data as string[]).length }, error })
 })
 
 // A department opens packs of one unit into the smaller unit they hold (−1 box, +50 pc): admins for any department,

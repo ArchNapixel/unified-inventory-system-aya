@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { api, money, post, type Department, type Item, type Movement, type Unit } from './api'
+import { useEffect, useState } from 'react'
+import { api, type Movement } from './api'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import { field, primaryButton, secondaryButton, Toast } from './Modal'
+import { Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { missingSetup, ordered, qty, stockText } from './units'
+import { qty } from './units'
 
-// Every release from central, to view. Stock is released from Overall Inventory; admins can reverse a release here.
+// Every release from central, to view. Stock is released on the Release stock page; admins can reverse a release here.
 export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [error, setError] = useState('')
@@ -92,111 +92,5 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
 
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
     </section>
-  )
-}
-
-type FormProps = { items: Item[] | null; departments: Department[] | null; isAdmin: boolean; onReleased: (m: Movement) => void; onCancel: () => void }
-
-// Central → a department. Used by Overall Inventory's Release stock button.
-export function ReleaseForm({ items, departments, isAdmin, onReleased, onCancel }: FormProps) {
-  const [itemId, setItemId] = useState('')
-  const [unitId, setUnitId] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const selected = items?.find((i) => i.id === itemId)
-  // What the chosen item still needs before it can leave central (release_stock checks the same).
-  const missing = selected ? missingSetup(selected) : []
-  // A unit can be released when it has stock and its item is ready, which includes every unit's price.
-  const releasable = (u: Unit) => u.stock > 0 && !missing.length
-  const unit = selected?.units.find((u) => u.id === unitId)
-
-  // Items with stock, by the text the item box shows for them (typing filters the list; name or code both match).
-  const choices = new Map(items?.filter((i) => i.units.some((u) => u.stock > 0)).map((i) =>
-    [[i.name, i.product_code, `${stockText(i)} in stock`, missingSetup(i).length ? 'not ready' : ''].filter(Boolean).join(' · '), i]))
-
-  function pickItem(input: HTMLInputElement) {
-    const item = choices.get(input.value)
-    input.setCustomValidity(item || !input.value ? '' : 'Choose an item from the list.')
-    setItemId(item?.id ?? '')
-    // Preselect the unit when only one can be released.
-    const units = item && !missingSetup(item).length ? item.units.filter((u) => u.stock > 0) : []
-    setUnitId(units.length === 1 ? units[0].id : '')
-  }
-
-  async function release(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      onReleased(await post<Movement>('/supply-out', Object.fromEntries(new FormData(e.currentTarget))))
-    } catch (err) {
-      setError((err as Error).message)
-      setBusy(false)
-    }
-  }
-
-  const blocked = items?.length === 0
-    ? <>There are no items to release yet. <a href="#/inventory/add" className="font-semibold text-blue-700 hover:underline">Add an item</a> first.</>
-    : departments?.length === 0
-      ? isAdmin
-        ? <>No departments yet. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">Add a department</a> to release stock to.</>
-        : <>No departments yet. Ask an admin to add the departments stock is released to.</>
-      : null
-  if (blocked) {
-    return (
-      <div>
-        <p className="mb-6 text-sm">{blocked}</p>
-        <button type="button" onClick={onCancel} className={secondaryButton}>Close</button>
-      </div>
-    )
-  }
-
-  return (
-    <form onSubmit={release}>
-      <label className="mb-4 block text-sm font-semibold">
-        Item
-        <input list="release-items" required onChange={(e) => pickItem(e.target)} autoFocus autoComplete="off" placeholder={items ? 'Type a name or product code' : 'Loading items…'} className={field} />
-        <datalist id="release-items">{[...choices.keys()].map((label) => <option key={label} value={label} />)}</datalist>
-      </label>
-      <div className="mb-6 grid gap-4 sm:grid-cols-[1fr_8rem]">
-        <label className="block text-sm font-semibold">
-          Unit
-          <select name="unit_id" required value={unitId} onChange={(e) => setUnitId(e.target.value)} disabled={!selected} className={field}>
-            <option value="" disabled>{selected ? 'Choose a unit' : 'Choose an item first'}</option>
-            {selected && ordered(selected.units).map((u) => (
-              <option key={u.id} value={u.id} disabled={!releasable(u)}>
-                {[`${u.name}`, `${qty(u.stock)} in stock`, u.price === null ? 'needs price' : `${money(u.price)} each`].join(' · ')}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-sm font-semibold">
-          Quantity
-          <input name="quantity" type="number" min={unit?.decimals ? 0.001 : 1} max={unit?.stock} step={unit?.decimals ? 'any' : 1} inputMode={unit?.decimals ? 'decimal' : 'numeric'} required className={field} />
-        </label>
-      </div>
-      <div className="mb-4">
-        <label className="block text-sm font-semibold">
-          Department
-          <select name="department_id" required defaultValue="" className={field}>
-            <option value="" disabled>{departments ? 'Choose a department' : 'Loading departments…'}</option>
-            {departments?.map((d) => <option key={d.id} value={d.id}>{d.code ? `${d.name} (${d.code})` : d.name}</option>)}
-          </select>
-        </label>
-      </div>
-
-      {selected && (missing.length
-        ? <p role="status" className="-mt-3 mb-5 rounded-lg border border-amber-700 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            <span className="font-bold">{selected.name} isn’t ready to release.</span> Set {missing.join(', ')} first.{' '}
-            {isAdmin ? <a href="#/inventory" className="font-semibold underline underline-offset-2">Edit it in Overall Inventory</a> : 'Ask the owner to set them.'}
-          </p>
-        : <p className="-mt-3 mb-5 text-sm text-slate-500">{stockText(selected)} of {selected.name} in stock.</p>)}
-      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
-
-      <div className="flex flex-wrap gap-3">
-        <button disabled={busy || !items || !departments || missing.length > 0} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
-        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
-      </div>
-    </form>
   )
 }
