@@ -1,24 +1,63 @@
 import { useEffect, useState } from 'react'
-import { api, plural, type Item, useChanges } from './api'
+import { api, money, plural, type Item, useChanges } from './api'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
 import { inStock, isReady } from './units'
 
+// One summary per active department from GET /api/dashboard; every department gets the same card, so added ones just appear.
+type DepartmentSummary = {
+  id: string
+  name: string
+  code: string | null
+  stock_value: number
+  products: number
+  low: number
+  sales_value: number
+  sales: number
+  uses: number
+  last_delivery: string | null
+}
+type Overview = { central_value: number; departments: DepartmentSummary[] }
+
+// Sales and uses count from local midnight this many days back (1 = today).
+const periods = [
+  { days: 1, label: 'Today' },
+  { days: 7, label: 'Last 7 days' },
+  { days: 30, label: 'Last 30 days' },
+]
+const startOf = (days: number) => {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - (days - 1))
+  return d.toISOString()
+}
+const count = (n: number) => n.toLocaleString('en-US')
+
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
+  const [overview, setOverview] = useState<Overview | null>(null)
+  const [days, setDays] = useState(periods[0].days)
   const [error, setError] = useState('')
 
   const changes = useChanges()
   useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
   }, [changes])
+  useEffect(() => {
+    api<Overview>(`/dashboard?since=${encodeURIComponent(startOf(days))}`).then(setOverview, (e) => setError(e.message))
+  }, [changes, days])
 
   // In-stock items central can't release yet (a unit without a price, or a pack without its contents).
   const notReady = items?.filter((i) => inStock(i) && !isReady(i)).length ?? 0
+  const departments = overview?.departments
+  const sum = (key: 'stock_value' | 'sales_value') => departments?.reduce((t, d) => t + d[key], 0) ?? 0
+  const period = periods.find((p) => p.days === days)!.label.toLowerCase()
   const stats = [
-    { label: 'Items', value: items?.length },
-    { label: 'Not ready to release', value: notReady },
+    { label: 'Items', value: items && count(items.length) },
+    { label: 'Not ready to release', value: items && count(notReady) },
+    { label: 'Stock value at central', value: overview && money(overview.central_value) },
+    { label: 'Stock value at departments', value: overview && money(sum('stock_value')) },
   ]
 
   return (
@@ -43,16 +82,82 @@ export default function Dashboard() {
         </div>
       )}
 
-      <dl className="grid gap-4 sm:grid-cols-2">
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => (
           <div key={s.label} className="rounded-lg border border-navy-100 bg-white px-5 py-4">
             <dt className="text-sm text-slate-500">{s.label}</dt>
-            <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{items ? s.value!.toLocaleString('en-US') : '…'}</dd>
+            <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{s.value ?? '…'}</dd>
           </div>
         ))}
       </dl>
 
       <p className="mt-4 text-sm"><a href="#/inventory" className="font-semibold text-blue-700 hover:underline">See all items and stock movements</a></p>
+
+      <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold">Departments</h2>
+          {departments && departments.length > 0 && (
+            <p className="text-sm text-slate-500">Sales {period}: <span className="font-semibold text-navy-900 tabular-nums">{money(sum('sales_value'))}</span> across all departments</p>
+          )}
+        </div>
+        <div role="group" aria-label="Sales and use period" className="inline-flex rounded-sm border border-slate-400 bg-white text-sm">
+          {periods.map((p) => (
+            <button
+              key={p.days}
+              onClick={() => setDays(p.days)}
+              aria-pressed={p.days === days}
+              className="px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-pressed:bg-blue-700 aria-pressed:text-white"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!departments ? <p className="text-sm text-slate-500">Loading departments…</p>
+        : !departments.length ? (
+          <div className="rounded-lg border border-dashed border-slate-400 bg-white px-5 py-8 text-center">
+            <p className="font-semibold">No active departments yet</p>
+            <p className="mt-1 text-sm text-slate-500">Add one to release stock to it and see its summary here.</p>
+            <a href="#/departments/new" className={`mt-4 inline-block bg-white ${secondaryButton}`}>Add department</a>
+          </div>
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {departments.map((d) => (
+              <li key={d.id}>
+                <a href={`#/departments/${d.id}`} className="block h-full rounded-lg border border-navy-100 bg-white px-5 py-4 hover:border-blue-700 hover:bg-navy-50/60 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="font-display text-lg font-bold">{d.name}</h3>
+                    {d.code && <span className="text-sm text-slate-500">{d.code}</span>}
+                  </div>
+                  <p className="mt-1 font-display text-2xl font-bold tabular-nums">{money(d.stock_value)}</p>
+                  <p className="text-sm text-slate-500">stock on hand</p>
+                  <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                    <div>
+                      <dt className="text-slate-500">Products</dt>
+                      <dd className="flex items-center gap-2 font-semibold tabular-nums">
+                        {count(d.products)}
+                        {d.low > 0 && <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800">{count(d.low)} low</span>}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Sales {period}</dt>
+                      <dd className="font-semibold tabular-nums">{money(d.sales_value)} <span className="font-normal text-slate-500">({count(d.sales)})</span></dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Used {period}</dt>
+                      <dd className="font-semibold tabular-nums">{count(d.uses)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Last delivery</dt>
+                      <dd className="font-semibold tabular-nums">{d.last_delivery ? new Date(d.last_delivery).toLocaleDateString('en-CA') : 'None yet'}</dd>
+                    </div>
+                  </dl>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
     </section>
   )
 }

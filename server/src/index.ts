@@ -858,6 +858,16 @@ app.patch('/api/accounts/:id', async (req, res) => {
   send(res, await db.from('profiles').update(fields).eq('id', req.params.id).select(accountColumns).single())
 })
 
+// Master Dashboard (admins only): central stock value and a summary per active department. `since` is the start of
+// the chosen period as an ISO timestamp; the client picks it so "Today" follows the admin's own clock.
+app.get('/api/dashboard', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see the Master Dashboard.' })
+  const { since } = req.query
+  if (!isoDate(since)) return res.status(400).json({ error: 'Choose a valid period.' })
+  const { low_stock_level } = await getSettings()
+  send(res, await db.rpc('dashboard', { p_since: since, p_low: low_stock_level }))
+})
+
 // Settings: every signed-in user reads them (their screens use them); only admins change them.
 app.get('/api/settings', async (_req, res) => {
   send(res, await db.from('settings').select(settingsColumns).single())
