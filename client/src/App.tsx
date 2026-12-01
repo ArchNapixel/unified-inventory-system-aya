@@ -20,15 +20,15 @@ if (hash.has('access_token') || hash.has('error')) history.replaceState(null, ''
 const departmentIcon = 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2'
 
 const pages = [
-  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', adminOnly: true },
+  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
   { href: '#/inventory', label: 'Overall Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
   { href: '#/item-record', label: 'Item Record', icon: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
-  { href: '#/departments', label: 'Departments', icon: departmentIcon, adminOnly: true },
-  { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', adminOnly: true },
-  { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75', adminOnly: true },
-  { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z', adminOnly: true },
+  { href: '#/departments', label: 'Departments', icon: departmentIcon },
+  { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
+  { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75' },
+  { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -158,8 +158,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const staff = session.role === 'department'
   const own = staff ? session.department ?? null : null
   const hashRoute = useSyncExternalStore(subscribe, () => location.hash || '#/')
-  // Encoders don't see the Master Dashboard; their home is Overall Inventory.
-  const route = !isAdmin && hashRoute === '#/' ? '#/inventory' : hashRoute
+  // Encoders see only Supply In, whatever the address says.
+  const route = isAdmin ? hashRoute : '#/supply-in'
   const departments = useActiveDepartments(isAdmin)
   const inDepartment = route.startsWith('#/departments/') && route !== '#/departments/new'
   // null = follow the route (open while viewing a department); the toggle overrides it.
@@ -178,7 +178,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               <span className="truncate">{own.name}</span>
             </a>
           )}
-          {!staff && pages.filter((p) => !p.adminOnly || isAdmin).map((p) => {
+          {!staff && pages.filter((p) => isAdmin || p.href === '#/supply-in').map((p) => {
             const isDepartments = p.href === '#/departments'
             const link = (
               <a

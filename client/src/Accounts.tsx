@@ -166,7 +166,7 @@ function AccountForm({ account, departments, isMe, onSaved, onCancel }: FormProp
         Role
         {/* Your own role is locked so you can't remove your own admin access. */}
         <select name="role" value={role} onChange={(e) => setRole(e.target.value as Role)} disabled={isMe} className={field}>
-          <option value="encoder">Encoder: records stock in and out at the central inventory</option>
+          <option value="encoder">Encoder: records stock arriving at the central inventory (Supply In only)</option>
           <option value="admin">Admin: also prices, edits and manages everything</option>
           <option value="department">Department staff: sees only their own department</option>
         </select>

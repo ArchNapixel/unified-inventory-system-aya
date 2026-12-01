@@ -4,15 +4,17 @@ import { useItemName } from './ItemTable'
 import Suggest from './Suggest'
 import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
+import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { ordered, qty } from './units'
+import { ordered, qty, stockText } from './units'
 
 export type Received = { item: Item; movement: Movement }
 
-// Every delivery to central, to view. Stock is added from Overall Inventory; admins can reverse a delivery here.
+// Every delivery to central. Add item records a new one (this is the encoders' only page); admins can reverse one here.
 export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
+  const [items, setItems] = useState<Item[] | null>(null)
+  const [adding, setAdding] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
   const [reversing, setReversing] = useState<Movement | null>(null)
@@ -20,7 +22,16 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   const changes = useChanges()
   useEffect(() => {
     api<Movement[]>('/supply-in').then(setMovements, (e) => setError(e.message))
+    api<Item[]>('/items').then(setItems, (e) => setError(e.message))
   }, [changes])
+
+  function onReceived({ item, movement }: Received, isNew: boolean) {
+    setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
+    setMovements((list) => [movement, ...(list ?? [])])
+    const received = `${qty(movement.quantity)} ${movement.unit?.name ?? ''}`
+    setDone(isNew ? `Added “${item.name}” with ${received} in stock.` : `Added ${received} of ${item.name}. Now ${stockText(item)} in stock.`)
+    setAdding(false)
+  }
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
@@ -43,6 +54,10 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Supply In</h1>
+        <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 rounded-sm bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+          <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
+          Add item
+        </button>
       </div>
 
       <FilterBar
@@ -86,7 +101,7 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No deliveries recorded yet. Record arriving stock with Add item on <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Overall Inventory</a>.</>}</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : 'No deliveries recorded yet. Record arriving stock with Add item.'}</td></tr>
             )}
             {!movements && !error && (
               <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
@@ -97,6 +112,9 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
       {movements && <Pager pager={page} total={movements.length} noun={['delivery', 'deliveries']} />}
 
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
+      <Modal open={adding} onClose={() => setAdding(false)} title="Add item">
+        <AddItemForm items={items} onReceived={onReceived} onCancel={() => setAdding(false)} />
+      </Modal>
     </section>
   )
 }
