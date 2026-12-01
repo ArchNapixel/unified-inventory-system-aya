@@ -113,7 +113,6 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const types = [...new Set((items ?? []).flatMap((i) => (i.type ? [i.type] : [])))].sort()
   const brandBox = useItemName('', brands)
   const typeBox = useItemName('', types)
-  const [suggestedFrom, setSuggestedFrom] = useState<string | null>(null)
   const [picked, setPicked] = useState('') // which item, when several share the typed name
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
@@ -155,7 +154,6 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     if (!like) return
     brandBox.set(like.brand!)
     typeBox.set(like.type!)
-    setSuggestedFrom(like.name)
   }
 
   async function add(e: FormEvent<HTMLFormElement>) {
@@ -197,32 +195,23 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           </select>
         </label>
       )}
-      <p className="mt-1 mb-4 text-sm text-slate-500">
-        {existing
-          ? <>Existing item{existing.product_code && <> <span className="font-mono">{existing.product_code}</span></>} · {stockText(existing)} in stock. This adds to it.</>
-          : sameName.length > 1 ? null
-          : typed ? (codeTyped ? <>New item with code <span className="font-mono">{codeTyped}</span>.</> : 'New item.')
-          : 'Enter a product code, or start typing a name to pick an existing item.'}
-      </p>
-      <div className="mb-4 grid grid-cols-2 gap-4">
+      <div className="mt-4 mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
           Brand
           {existing
             ? <input value={brand || 'Not set'} readOnly className={`${field} bg-slate-100`} />
-            : <input name="brand" required list="brands" autoComplete="off" value={brandBox.name} onChange={(e) => { brandBox.onChange(e); setSuggestedFrom(null) }} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
+            : <input name="brand" required list="brands" autoComplete="off" value={brandBox.name} onChange={brandBox.onChange} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
           {!existing && brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
           {existing
             ? <input value={type || 'Not set'} readOnly className={`${field} bg-slate-100`} />
-            : <input name="type" required list="types" autoComplete="off" value={typeBox.name} onChange={(e) => { typeBox.onChange(e); setSuggestedFrom(null) }} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
+            : <input name="type" required list="types" autoComplete="off" value={typeBox.name} onChange={typeBox.onChange} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
           {!existing && typeBox.note}
         </label>
         <datalist id="brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
         <datalist id="types">{types.map((t) => <option key={t} value={t} />)}</datalist>
-        {!existing && suggestedFrom && <p className="col-span-2 -mt-3 text-xs text-slate-500">Suggested from “{suggestedFrom}”. Change them if this is a different product.</p>}
-        {existing && !(existing.brand && existing.type) && <p className="col-span-2 -mt-3 text-xs text-slate-500">An admin sets this item’s brand and type in Edit item.</p>}
       </div>
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
@@ -230,20 +219,18 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           <input name="quantity" type="number" min={decimals ? 0.001 : 1} step={decimals ? 'any' : 1} inputMode={decimals ? 'decimal' : 'numeric'} required className={field} />
         </label>
         <label className="block text-sm font-semibold">
-          Unit <span className="font-normal text-slate-400">(as it arrived: box, case, sack…)</span>
+          Unit
           <input name="unit" required list={existing ? 'item-units' : 'units'} autoComplete="off" value={unit} onChange={(e) => setTypedUnit(e.target.value)} className={field} />
           {existing ? <datalist id="item-units">{ordered(existing.units).map((u) => <option key={u.id} value={u.name} />)}</datalist> : <UnitList />}
-          {guess && <span className="mt-1 block text-xs font-normal text-slate-500">{guess.from ? `Suggested from “${guess.from}”` : `Common unit for “${guess.keyword}”`}</span>}
-          {existing && !known && unit.trim() && <span className="mt-1 block text-xs font-normal text-slate-500">“{unit.trim()}” is a new unit for this item.</span>}
         </label>
       </div>
       {inner ? (
-        <p className="mb-4 text-sm text-slate-600">1 {known!.name} holds <span className="font-bold tabular-nums">{qty(known!.contains ?? 0)}</span> {inner.name}.</p>
+        <p className="mb-4 text-sm text-slate-600">1 {known!.name} = <span className="font-bold tabular-nums">{qty(known!.contains ?? 0)}</span> {inner.name}</p>
       ) : groupContents ? (
-        <p className="mb-4 text-sm text-slate-600">1 {unit.trim()} holds <span className="font-bold tabular-nums">{qty(groupContents.contains)}</span> {groupContents.name}, as for other {brand} {type}.</p>
+        <p className="mb-4 text-sm text-slate-600">1 {unit.trim()} = <span className="font-bold tabular-nums">{qty(groupContents.contains)}</span> {groupContents.name}</p>
       ) : (
         <fieldset className="mb-4">
-          <legend className="text-sm font-semibold">Pack contents <span className="font-normal text-slate-400">(leave empty if it isn’t opened into smaller units)</span></legend>
+          <legend className="text-sm font-semibold">Pack contents <span className="font-normal text-slate-400">(optional)</span></legend>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
             <span>1 {unit.trim() || 'unit'} holds</span>
             <input name="contains" type="number" min={0.001} step="any" inputMode="decimal" value={holds} onChange={(e) => setHolds(e.target.value)} aria-label={`How many in 1 ${unit.trim() || 'unit'}`} placeholder="20" className={`${inline} w-28`} />
