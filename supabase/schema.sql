@@ -15,7 +15,7 @@ alter table profiles enable row level security;
 create table items (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  product_code text unique,
+  product_code text not null unique,  -- decides the item when stock arrives (Add item)
   -- Brand + type ("Faber-Castell", "Dust-Free Eraser"): items sharing both are one product to departments (one row
   -- there) and share each unit's price and pack contents (see share_with_group). Required.
   brand text not null,
@@ -45,7 +45,7 @@ begin
 end $$;
 
 -- Every save, from any path: names, brands and types tidied to single spaces and Title Case, product codes uppercase
--- (blank = none).
+-- (blank = none, which the not null on product_code refuses).
 create function normalize_item() returns trigger language plpgsql as $$
 begin
   new.name := title_case(regexp_replace(trim(new.name), '\s+', ' ', 'g'));

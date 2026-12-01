@@ -301,13 +301,17 @@ app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
   const limits = await getSettings()
-  const fields: { name?: string; product_code?: string | null; brand?: string; type?: string } = {}
+  const fields: { name?: string; product_code?: string; brand?: string; type?: string } = {}
   if ('name' in body) {
     const name = text(body.name)
     if (!name) return res.status(400).json({ error: 'Enter the item name.' })
     fields.name = name
   }
-  if ('product_code' in body) fields.product_code = text(body.product_code)
+  if ('product_code' in body) {
+    const code = text(body.product_code)
+    if (!code) return res.status(400).json({ error: 'Enter the product code.' })
+    fields.product_code = code
+  }
   for (const key of ['brand', 'type'] as const) {
     if (!(key in body)) continue
     const value = text(body[key])
@@ -476,7 +480,7 @@ app.get('/api/supply-in', async (_req, res) => {
 })
 
 // Stock arriving at the central inventory, in the bulk unit it came in (box, case, sack). `item_id` restocks an
-// existing item, otherwise `name`, `brand` and `type` (+ optional product_code) create one. A unit the item doesn't have yet is added;
+// existing item, otherwise `name`, `brand`, `type` and `product_code` create one. A unit the item doesn't have yet is added;
 // it allows decimals when its name is in Settings' decimal units. `contains` + `inner_unit` say what 1 of the unit
 // holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
 // Returns { item, movement }.
@@ -485,6 +489,7 @@ app.post('/api/supply-in', async (req, res) => {
   const itemId = text(item_id)
   if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
   if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
+  if (!itemId && !text(product_code)) return res.status(400).json({ error: 'Enter the product code.' })
   const unitName = text(unit)
   if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
   const limits = await getSettings()

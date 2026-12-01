@@ -299,7 +299,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         </label>
         <label className="block text-sm font-semibold">
           Product code
-          <input name="product_code" maxLength={settings.max_code_length} defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
+          <input name="product_code" required maxLength={settings.max_code_length} defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
         </label>
         <label className="block text-sm font-semibold">
           Brand

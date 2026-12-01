@@ -6,7 +6,7 @@ import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { ordered, qty, stockText } from './units'
+import { ordered, qty } from './units'
 
 export type Received = { item: Item; movement: Movement }
 
@@ -116,18 +116,15 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const types = [...new Set((items ?? []).flatMap((i) => (i.type ? [i.type] : [])))].sort()
   const brandBox = useItemName('', brands)
   const typeBox = useItemName('', types)
-  const [picked, setPicked] = useState('') // which item, when several share the typed name
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // The product code decides the item: a known code adds to that item, a new one creates an item (even when the
-  // name is taken under another code). No code: matched by name (any case), after the spelling fix on leaving the box.
+  // The product code (required) decides the item: a known code adds to that item, a new one creates an item (even
+  // when the name is taken under another code).
   const codeTyped = code.trim().toUpperCase()
   const byCode = codeTyped ? items?.find((i) => i.product_code?.toUpperCase() === codeTyped) : undefined
   const name = byCode?.name ?? nameBox.name
-  const typed = name.trim().toLowerCase()
-  const sameName = !codeTyped && typed ? items?.filter((i) => i.name.toLowerCase() === typed) ?? [] : []
-  const existing = byCode ?? (sameName.length === 1 ? sameName[0] : sameName.find((i) => i.id === picked))
+  const existing = byCode
   // Guess from each saved item's largest unit (what stock usually arrives in).
   const guess = !existing && typedUnit === null
     ? guessUnit(name, (items ?? []).flatMap((i) => ordered(i.units).slice(0, 1).map((u) => ({ name: i.name, unit: u.name }))))
@@ -175,8 +172,8 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   return (
     <form onSubmit={add}>
       <label className="mb-4 block text-sm font-semibold">
-        Product code <span className="font-normal text-slate-400">(optional)</span>
-        <input name="product_code" maxLength={settings.max_code_length} autoFocus autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
+        Product code
+        <input name="product_code" required maxLength={settings.max_code_length} autoFocus autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
       </label>
       <label className="mb-1 block text-sm font-semibold">
         Item name
@@ -187,15 +184,6 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
         />
         {!byCode && nameBox.note}
       </label>
-      {sameName.length > 1 && (
-        <label className="mt-3 block text-sm font-semibold">
-          {sameName.length.toLocaleString('en-US')} items are called “{sameName[0].name}”. Which one arrived?
-          <select required value={picked} onChange={(e) => setPicked(e.target.value)} className={field}>
-            <option value="">Choose by product code</option>
-            {sameName.map((i) => <option key={i.id} value={i.id}>{i.product_code ?? 'No code'} · {stockText(i)} in stock</option>)}
-          </select>
-        </label>
-      )}
       <div className="mt-4 mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
           Brand
