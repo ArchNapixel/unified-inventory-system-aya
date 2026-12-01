@@ -1,5 +1,5 @@
 // Self-check for access.ts. Run: node src/access.check.ts (in server/)
-import { departmentMayUse } from './access.ts'
+import { departmentMayUse, encoderMayUse } from './access.ts'
 
 const own = 'd1'
 const cases: [method: string, path: string, allowed: boolean][] = [
@@ -34,5 +34,30 @@ for (const [method, path, allowed] of cases) {
     console.error(`FAIL ${method} ${path}: should be ${allowed ? 'allowed' : 'refused'}`)
   }
 }
-if (failed) throw new Error(`${failed} of ${cases.length} access cases failed`)
-console.log(`All ${cases.length} access cases pass.`)
+
+// Encoders: Supply In only.
+const encoderCases: [method: string, path: string, allowed: boolean][] = [
+  ['GET', '/api/settings', true],
+  ['GET', '/api/items', true], // the Add item form looks items up
+  ['GET', '/api/supply-in', true],
+  ['POST', '/api/supply-in', true],
+  ['GET', '/api/movements', false],
+  ['GET', '/api/items/x/movements', false], // Item Record
+  ['GET', '/api/supply-out', false],
+  ['POST', '/api/supply-out', false], // releasing stock
+  ['GET', '/api/departments', false],
+  ['GET', '/api/dashboard', false],
+  ['PATCH', '/api/items/x', false],
+  ['POST', '/api/movements/x/reverse', false],
+  ['GET', '/api/something-new', false],
+]
+for (const [method, path, allowed] of encoderCases) {
+  if (encoderMayUse(method, path) !== allowed) {
+    failed++
+    console.error(`FAIL encoder ${method} ${path}: should be ${allowed ? 'allowed' : 'refused'}`)
+  }
+}
+
+const total = cases.length + encoderCases.length
+if (failed) throw new Error(`${failed} of ${total} access cases failed`)
+console.log(`All ${total} access cases pass.`)

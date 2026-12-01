@@ -1,6 +1,6 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
-import { departmentMayUse } from './access.ts'
+import { departmentMayUse, encoderMayUse } from './access.ts'
 import { amountError, isoDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -253,6 +253,9 @@ app.use('/api', async (req, res, next) => {
   // Department staff reach only the allow-list in access.ts, for their own department.
   if (role === 'department' && !(department && departmentMayUse(req.method, req.baseUrl + req.path, department.id)))
     return res.status(403).json({ error: 'Your account can only see your own department.' })
+  // Encoders reach only the Supply In allow-list in access.ts.
+  if (role === 'encoder' && !encoderMayUse(req.method, req.baseUrl + req.path))
+    return res.status(403).json({ error: 'Your account can only use Supply In.' })
   next()
 })
 
