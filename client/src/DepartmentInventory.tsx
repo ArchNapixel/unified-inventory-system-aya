@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, money, plural, post, settings, type Department, useChanges } from './api'
+import { api, money, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
@@ -72,6 +72,41 @@ function changes(e: HistoryEntry) {
 // A pack opens only once the admin has set what it holds and priced the smaller unit (open_pack checks it too).
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
 
+// The Stock tab shows one row per product (its units side by side), grouped under its Type.
+// A product is a brand + type (or one item without them); `rows` are its units here, the bulk unit first.
+type Product = { key: string; label: string; name: string; rows: StockRow[] }
+type TypeGroup = { type: string; products: Product[] }
+const noType = 'No type yet'
+// Above this many products the groups start collapsed, so a big department opens as a short list of types.
+// ponytail: fixed cut-off; move it to Settings if owners want to tune it.
+const collapseAbove = 50
+
+function groupByType(rows: StockRow[]): TypeGroup[] {
+  const products = new Map<string, Product>()
+  for (const r of rows) {
+    const grouped = !!(r.item?.brand && r.item.type)
+    const key = grouped ? `${r.item!.brand}|${r.item!.type}`.toLowerCase() : `item:${r.item_id}`
+    const p = products.get(key) ?? { key, label: grouped ? r.item!.brand! : r.name, name: r.name, rows: [] }
+    p.rows.push(r)
+    products.set(key, p)
+  }
+  const types = new Map<string, Product[]>()
+  for (const p of products.values()) {
+    p.rows.sort((a, b) => Number(b.unit.contains !== null) - Number(a.unit.contains !== null) || a.unit.name.localeCompare(b.unit.name))
+    const type = p.rows[0].item?.type ?? noType
+    types.set(type, [...(types.get(type) ?? []), p].sort((a, b) => a.label.localeCompare(b.label)))
+  }
+  return [...types].map(([type, products]) => ({ type, products }))
+    .sort((a, b) => Number(a.type === noType) - Number(b.type === noType) || a.type.localeCompare(b.type))
+}
+
+// "38 box · 60 pcs": stock added up per unit name.
+function totalText(rows: StockRow[]) {
+  const sums = new Map<string, number>()
+  for (const r of rows) sums.set(r.unit.name, (sums.get(r.unit.name) ?? 0) + r.quantity)
+  return [...sums].map(([unit, n]) => `${qty(n)} ${unit}`).join(' · ')
+}
+
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries.
 export default function DepartmentInventory({ id, staff = false }: { id: string; staff?: boolean }) {
@@ -79,8 +114,9 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
-  const [opening, setOpening] = useState<StockRow | null>(null)
-  const [selling, setSelling] = useState<{ row: StockRow; kind: 'sale' | 'use' } | null>(null)
+  const [opening, setOpening] = useState<Product | null>(null)
+  const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({}) // types the user opened or closed
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
   const filter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', from: '', to: '' })
   const historyFilter = useFilters({ q: '', kind: '', from: '', to: '' })
@@ -121,10 +157,16 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
     && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
     && inDateRange(r.last_received_at ?? '', f.from, f.to))
-  const itemCount = new Set(stock?.map((r) => r.name)).size
+  const allGroups = stock ? groupByType(stock) : []
+  const productCount = allGroups.reduce((n, g) => n + g.products.length, 0)
+  const groups = shown ? groupByType(shown) : []
+  const shownCount = groups.reduce((n, g) => n + g.products.length, 0)
+  // While searching or filtering every matching group is open, so no result hides in a closed one.
+  const isOpen = (type: string) => filter.active || (expanded[type] ?? productCount <= collapseAbove)
+  const allOpen = groups.every((g) => isOpen(g.type))
+  const setAll = (open: boolean) => setExpanded(Object.fromEntries(allGroups.map((g) => [g.type, open])))
   const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
   const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
-  const page = usePage(shown, f)
   const historyShown = history?.filter((e) =>
     e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code, l.item?.brand, l.item?.type))
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
@@ -151,7 +193,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 
       <dl className="mb-3 grid gap-3 sm:grid-cols-3">
         {[
-          ['Items', stock ? plural(itemCount) : '…'],
+          ['Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…'],
           [`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…'],
           ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
         ].map(([label, value]) => (
@@ -182,12 +224,18 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         ]}
       />
 
-      <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
+      {/* Scrolls inside a screen-high box instead of paging, so a type's products never split across pages;
+          the column titles and each type's heading stay pinned while scrolling. */}
+      <div className="max-h-[calc(100vh-19rem)] min-h-64 overflow-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
-          <thead className="bg-navy-900 text-white">
-            <tr>
-              <th className={`${cell} font-bold`}>Name</th>
-              <th className={`${cell} font-bold`}>Product codes</th>
+          <thead className="sticky top-0 z-20 bg-navy-900 text-white">
+            <tr className="h-9">
+              <th className={`${cell} font-bold whitespace-nowrap`}>
+                Product
+                {groups.length > 0 && !filter.active && (
+                  <button onClick={() => setAll(!allOpen)} className="ml-3 text-xs font-normal text-navy-100 underline underline-offset-2 hover:text-white">{allOpen ? 'Collapse all' : 'Expand all'}</button>
+                )}
+              </th>
               <th className={`${cell} text-right font-bold`}>Qty</th>
               <th className={`${cell} text-right font-bold`}>Price</th>
               <th className={`${cell} text-right font-bold`}>Deliveries</th>
@@ -195,46 +243,73 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
+          {groups.map((g) => {
+            const open = isOpen(g.type)
+            const rows = g.products.flatMap((p) => p.rows)
+            const lowHere = rows.filter((r) => r.quantity <= low).length
+            return (
+              <tbody key={g.type}>
+                <tr className="border-t border-navy-200">
+                  <th colSpan={6} className="sticky top-9 z-10 bg-navy-50 p-0 text-left">
+                    <button
+                      onClick={() => setExpanded((x) => ({ ...x, [g.type]: !open }))}
+                      disabled={filter.active}
+                      aria-expanded={open}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:hover:bg-transparent"
+                    >
+                      <svg aria-hidden viewBox="0 0 24 24" className={`size-4 shrink-0 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      <span className="font-bold">{g.type}</span>
+                      <span className="font-normal text-slate-500">· {g.products.length.toLocaleString('en-US')} product{g.products.length === 1 ? '' : 's'} · {totalText(rows)}</span>
+                      {lowHere > 0 && <span className="ml-auto rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">{lowHere.toLocaleString('en-US')} low</span>}
+                    </button>
+                  </th>
+                </tr>
+                {open && g.products.map((p) => {
+                  const sellable = p.rows.some((r) => r.unit.price !== null)
+                  const openable = p.rows.some(canOpen)
+                  const last = p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
+                  return (
+                    <tr key={p.key} className="border-t border-navy-100 align-top">
+                      <td className={`${cell} pl-9 font-bold`}>{p.label}</td>
+                      <td className={`${cell} text-right whitespace-nowrap`}>
+                        {p.rows.map((r) => (
+                          <div key={r.key}>
+                            {r.quantity <= low && <span className="mr-2 rounded-sm border border-red-700 bg-red-50 px-1.5 text-xs font-bold text-red-700">LOW</span>}
+                            <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
+                          </div>
+                        ))}
+                      </td>
+                      {/* Always the current central price, so the owner's changes show here right away. */}
+                      <td className={`${cell} text-right`}>{p.rows.map((r) => <div key={r.key}><Price price={r.unit.price} unit={r.unit.name} /></div>)}</td>
+                      <td className={`${cell} text-right tabular-nums`}>{p.rows.reduce((n, r) => n + r.deliveries, 0).toLocaleString('en-US')}</td>
+                      <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{last ? day(last) : '—'}</td>
+                      <td className={`${cell} text-right whitespace-nowrap`}>
+                        <div className="-my-2 flex justify-end gap-2">
+                          <button
+                            onClick={() => setSelling({ product: p, kind: 'sale' })}
+                            disabled={!sellable}
+                            title={sellable ? undefined : 'Needs a price before it can be sold'}
+                            className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
+                          >Sell</button>
+                          <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} text-blue-700`}>Use</button>
+                          <button
+                            onClick={() => setOpening(p)}
+                            disabled={!openable}
+                            title={openable ? undefined : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
+                            className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
+                          >Open</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            )
+          })}
           <tbody>
-            {page.rows?.map((r) => (
-              <tr key={r.key} className="border-t border-navy-100 even:bg-navy-50/60">
-                <td className={`${cell} font-bold`}>{r.name}</td>
-                {/* Merged items: the first code, "+2" for the rest (all on hover). */}
-                <td className={`${cell} font-mono text-[13px] whitespace-nowrap`} title={r.codes.join(', ') || undefined}>
-                  {r.codes[0] ?? '—'}{r.codes.length > 1 && <span className="ml-1.5 font-sans text-xs text-slate-500">+{(r.codes.length - 1).toLocaleString('en-US')}</span>}
-                </td>
-                <td className={`${cell} text-right whitespace-nowrap`}>
-                  {r.quantity <= settings.low_stock_level && (
-                    <span className="mr-2.5 rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">LOW</span>
-                  )}
-                  <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
-                </td>
-                {/* Always the current central price, so the owner's changes show here right away. */}
-                <td className={`${cell} text-right`}><Price price={r.unit.price} unit={r.unit.name} /></td>
-                <td className={`${cell} text-right tabular-nums`}>{r.deliveries.toLocaleString('en-US')}</td>
-                <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{r.last_received_at ? day(r.last_received_at) : '—'}</td>
-                <td className={`${cell} text-right whitespace-nowrap`}>
-                  <div className="-my-2 flex justify-end gap-2">
-                    <button
-                      onClick={() => setSelling({ row: r, kind: 'sale' })}
-                      disabled={r.unit.price === null}
-                      title={r.unit.price === null ? 'Needs a price before it can be sold' : undefined}
-                      className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
-                    >Sell</button>
-                    <button onClick={() => setSelling({ row: r, kind: 'use' })} className={`${rowButton} text-blue-700`}>Use</button>
-                    <button
-                      onClick={() => setOpening(r)}
-                      disabled={!canOpen(r)}
-                      title={canOpen(r) ? undefined : !r.opens_into ? `The owner hasn’t set what 1 ${r.unit.name} holds yet` : `The owner hasn’t priced a ${r.opens_into.name} yet`}
-                      className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
-                    >Open</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                   {stock?.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
@@ -242,11 +317,15 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
-      {stock && <Pager pager={page} total={stock.length} noun={['row', 'rows']} />}
+      {productCount > 0 && (
+        <p className="mt-2 text-sm text-slate-500">
+          Showing {shownCount.toLocaleString('en-US')} of {productCount.toLocaleString('en-US')} product{productCount === 1 ? '' : 's'}
+        </p>
+      )}
       </>)}
 
       {tab === 'history' && (<>
@@ -294,16 +373,21 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       {history?.length === settings.history_limit && <p className="text-sm text-slate-500">The latest {settings.history_limit.toLocaleString('en-US')} are shown.</p>}
       </>)}
 
-      <Modal open={!!opening} onClose={() => setOpening(null)} title={`Open ${opening?.unit.name ?? ''}`} description={`${opening?.name ?? ''} · ${qty(opening?.open_max ?? 0)} ${opening?.unit.name ?? ''} at ${name}`}>
-        {opening && <OpenForm departmentId={id} departmentName={name} row={opening} onDone={changed} onCancel={() => setOpening(null)} />}
+      <Modal open={!!opening} onClose={() => setOpening(null)} title={`Open ${opening?.name ?? ''}`} description={`${opening ? totalText(opening.rows) : ''} at ${name}`}>
+        {opening && <OpenForm departmentId={id} departmentName={name} rows={opening.rows.filter(canOpen)} onDone={changed} onCancel={() => setOpening(null)} />}
       </Modal>
       <Modal
         open={!!selling}
         onClose={() => setSelling(null)}
-        title={`${selling?.kind === 'use' ? 'Use' : 'Sell'} ${selling?.row.name ?? ''}`}
-        description={`${qty(selling?.row.quantity ?? 0)} ${selling?.row.unit.name ?? ''} at ${name}${selling?.kind === 'use' ? '. For supplies the business uses up itself: no money is recorded.' : ''}`}
+        title={`${selling?.kind === 'use' ? 'Use' : 'Sell'} ${selling?.product.name ?? ''}`}
+        description={`${selling ? totalText(selling.product.rows) : ''} at ${name}${selling?.kind === 'use' ? '. For supplies the business uses up itself: no money is recorded.' : ''}`}
       >
-        {selling && <SaleForm departmentId={id} departmentName={name} row={selling.row} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)} />}
+        {selling && (
+          <SaleForm
+            departmentId={id} departmentName={name} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)}
+            rows={selling.kind === 'sale' ? selling.product.rows.filter((r) => r.unit.price !== null) : selling.product.rows}
+          />
+        )}
       </Modal>
       <ReverseEntryDialog
         entry={reversing && { id: reversing.id, created_at: reversing.created_at, noun: noun[reversing.kind], summary: `${what[reversing.kind].toLowerCase()} of ${productName(reversing) ?? 'an item'} (${changes(reversing)})` }}
@@ -315,11 +399,27 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   )
 }
 
-type FormProps = { departmentId: string; departmentName: string; row: StockRow; onDone: (message: string) => void; onCancel: () => void }
+// `rows`: the product's units the form can act on (bulk first); with more than one, a Unit dropdown picks which.
+type FormProps = { departmentId: string; departmentName: string; rows: StockRow[]; onDone: (message: string) => void; onCancel: () => void }
+
+function useUnitChoice(rows: StockRow[]) {
+  const [key, setKey] = useState(rows[0].key)
+  const row = rows.find((r) => r.key === key) ?? rows[0]
+  const picker = rows.length > 1 && (
+    <label className="mb-4 block text-sm font-semibold">
+      Unit
+      <select value={row.key} onChange={(e) => setKey(e.target.value)} className={field}>
+        {rows.map((r) => <option key={r.key} value={r.key}>{r.unit.name} · {qty(r.quantity)} here{r.unit.price !== null ? ` · ${money(r.unit.price)} each` : ''}</option>)}
+      </select>
+    </label>
+  )
+  return { row, picker }
+}
 
 // Opening packs, using what the admin set ("1 box = 50 pc"): how many to open, and the count actually found for a
 // short box (a reason is then required).
-function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormProps) {
+function OpenForm({ departmentId, departmentName, rows, onDone, onCancel }: FormProps) {
+  const { row, picker } = useUnitChoice(rows)
   const { unit } = row
   const [count, setCount] = useState('1')
   const [actual, setActual] = useState<string | null>(null) // null until typed: then the expected count shows
@@ -348,6 +448,7 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
 
   return (
     <form onSubmit={open}>
+      {picker}
       <p className="mb-4 text-sm">1 {unit.name} = <span className="font-bold tabular-nums">{qty(holds)}</span> {innerName}</p>
       <div className="mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
@@ -377,7 +478,8 @@ function OpenForm({ departmentId, departmentName, row, onDone, onCancel }: FormP
 }
 
 // Selling (at the price that applies here, which staff can't change) or using up stock. The server records the price.
-function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }: FormProps & { kind: 'sale' | 'use' }) {
+function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }: FormProps & { kind: 'sale' | 'use' }) {
+  const { row, picker } = useUnitChoice(rows)
   const { unit } = row
   const [quantity, setQuantity] = useState('1')
   const [error, setError] = useState('')
@@ -399,6 +501,7 @@ function SaleForm({ departmentId, departmentName, row, kind, onDone, onCancel }:
 
   return (
     <form onSubmit={save}>
+      {picker}
       <label className="mb-4 block text-sm font-semibold">
         {unit.name} {kind === 'sale' ? 'sold' : 'used'}
         <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
