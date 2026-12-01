@@ -3,7 +3,6 @@ import { api, currencySymbol, plural, settings, type Department, type Item, type
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
 import { adjust, inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
-import ItemHistory from './ItemHistory'
 import { ReversalTag } from './Reversal'
 import { AddItemForm, type Received } from './SupplyIn'
 import { ReleaseForm } from './SupplyOut'
@@ -23,17 +22,12 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const [editing, setEditing] = useState<Item | null>(null)
   const [priceUnitId, setPriceUnitId] = useState<string>() // a Needs price tag opens Edit item on that unit's price
   const [deleting, setDeleting] = useState<Item | null>(null)
-  const [historyOf, setHistoryOf] = useState<Item | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
-  // Reloaded after a reversal in an item's History, so quantities and movements stay current.
-  function load() {
+  useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
-  }
-  useEffect(() => {
-    load()
     api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
   }, [])
 
@@ -143,7 +137,6 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
         />
         <ItemTable
           items={itemPage.rows ?? null}
-          onHistory={setHistoryOf}
           onEdit={isAdmin ? (item, unitId) => { setEditing(item); setPriceUnitId(unitId) } : undefined}
           onDelete={isAdmin ? setDeleting : undefined}
           empty={items?.length
@@ -217,7 +210,6 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       <Modal open={open === 'release'} onClose={closeForm} title="Release stock" description="Record stock going to a department. Central’s quantity goes down right away.">
         <ReleaseForm items={items} departments={departments} isAdmin={isAdmin} onReleased={onReleased} onCancel={closeForm} />
       </Modal>
-      <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
       <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
   )

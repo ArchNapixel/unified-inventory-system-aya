@@ -91,14 +91,13 @@ type Props = {
   items: Item[] | null
   empty: ReactNode
   // Row actions, shown only when given (Edit and Delete for admins).
-  onHistory?: (item: Item) => void
   onEdit?: (item: Item, priceUnitId?: string) => void // priceUnitId: the unit whose price box gets the cursor
   onDelete?: (item: Item) => void
 }
 
-export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }: Props) {
+export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
   const cell = 'px-3 py-2'
-  const actions = !!(onHistory || onEdit || onDelete)
+  const actions = !!(onEdit || onDelete)
   const columns = 9 + (actions ? 1 : 0)
 
   return (
@@ -150,7 +149,6 @@ export default function ItemTable({ items, empty, onHistory, onEdit, onDelete }:
                 {actions && (
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <div className="-my-2 flex justify-end gap-2">
-                      {onHistory && <button onClick={() => onHistory(i)} className={`${rowButton} text-blue-700`}>History</button>}
                       {onEdit && <button onClick={() => onEdit(i)} className={`${rowButton} text-blue-700`}>Edit</button>}
                       {onDelete && <button onClick={() => onDelete(i)} className={`${rowButton} text-red-700`}>Delete</button>}
                     </div>

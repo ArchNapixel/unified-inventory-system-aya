@@ -5,6 +5,7 @@ import Modal, { field, primaryButton, secondaryButton } from './Modal'
 import Dashboard from './Dashboard'
 import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
+import ItemRecord from './ItemRecord'
 import AuditLog from './AuditLog'
 import Accounts from './Accounts'
 import Settings from './Settings'
@@ -21,6 +22,7 @@ const departmentIcon = 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01
 const pages = [
   { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', adminOnly: true },
   { href: '#/inventory', label: 'Overall Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
+  { href: '#/item-record', label: 'Item Record', icon: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4' },
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
   { href: '#/departments', label: 'Departments', icon: departmentIcon, adminOnly: true },
@@ -241,6 +243,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               ? <DepartmentInventory id={own.id} staff />
               : <p role="alert" className="text-sm text-red-600">Your account isn’t linked to a department. Ask an admin to set it on the Accounts page, then sign in again.</p>)
             : route === '#/supply-in' ? <SupplyIn isAdmin={isAdmin} />
+            : route === '#/item-record' ? <ItemRecord isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
