@@ -804,9 +804,12 @@ app.patch('/api/settings', async (req, res) => {
   send(res, await db.from('settings').update(fields).setHeader(...actor(res)).eq('singleton', true).select(settingsColumns).single())
 })
 
+// On Vercel the app runs as a serverless function (api/index.ts) instead of listening on a port.
+export default app
+
 const port = process.env.PORT ?? 3000
 // Express 5 passes listen errors (e.g. port already in use) to this callback instead of throwing.
-app.listen(port, (err?: Error) => {
+if (!process.env.VERCEL) app.listen(port, (err?: Error) => {
   if (err) {
     console.error(`API could not start on port ${port}: ${err.message}`)
     process.exit(1)
