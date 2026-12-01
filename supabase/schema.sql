@@ -622,9 +622,19 @@ create table settings (
   history_limit integer not null default 500 check (history_limit between 50 and 5000),
   page_size integer not null default 10 check (page_size between 5 and 50),
   min_password_length integer not null default 6 check (min_password_length between 6 and 72),
+  -- Hours a sign-in lasts (renewed quietly) before the password is asked again.
+  session_hours integer not null default 12 check (session_hours between 1 and 168),
   currency text not null default 'PHP' check (currency ~ '^[A-Z]{3}$')
 );
 alter table settings enable row level security;
 insert into settings default values;
 create trigger settings_audit after update on settings
   for each row execute function log_change();
+
+-- Signs a user out everywhere (after a password change): their refresh tokens go with their sessions, and access
+-- tokens for a deleted session are refused. Only the server (service role) may call it.
+create function end_sessions(p_user uuid) returns void language sql security definer set search_path = '' as $$
+  delete from auth.sessions where user_id = p_user;
+$$;
+revoke execute on function end_sessions(uuid) from public, anon, authenticated;
+grant execute on function end_sessions(uuid) to service_role;

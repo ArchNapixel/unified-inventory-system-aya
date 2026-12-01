@@ -48,6 +48,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
     title: 'Security',
     rows: [
       { name: 'min_password_length', label: 'Minimum password length', hint: `Applies to new accounts and password changes. ${range(6, 72)}`, input: numberInput('min_password_length', 6, 72) },
+      { name: 'session_hours', label: 'Stay signed in for (hours)', hint: `After this long since entering their password, people are asked to sign in again. What they’ve typed is kept. ${range(1, 168)}`, input: numberInput('session_hours', 1, 168) },
     ],
   },
 ]

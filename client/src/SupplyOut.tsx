@@ -110,12 +110,17 @@ export function ReleaseForm({ items, departments, isAdmin, onReleased, onCancel 
   const releasable = (u: Unit) => u.stock > 0 && !missing.length
   const unit = selected?.units.find((u) => u.id === unitId)
 
-  function pickItem(id: string) {
-    setItemId(id)
+  // Items with stock, by the text the item box shows for them (typing filters the list; name or code both match).
+  const choices = new Map(items?.filter((i) => i.units.some((u) => u.stock > 0)).map((i) =>
+    [[i.name, i.product_code, `${stockText(i)} in stock`, missingSetup(i).length ? 'not ready' : ''].filter(Boolean).join(' · '), i]))
+
+  function pickItem(input: HTMLInputElement) {
+    const item = choices.get(input.value)
+    input.setCustomValidity(item || !input.value ? '' : 'Choose an item from the list.')
+    setItemId(item?.id ?? '')
     // Preselect the unit when only one can be released.
-    const item = items?.find((i) => i.id === id)
-    const choices = item && !missingSetup(item).length ? item.units.filter((u) => u.stock > 0) : []
-    setUnitId(choices.length === 1 ? choices[0].id : '')
+    const units = item && !missingSetup(item).length ? item.units.filter((u) => u.stock > 0) : []
+    setUnitId(units.length === 1 ? units[0].id : '')
   }
 
   async function release(e: FormEvent<HTMLFormElement>) {
@@ -150,14 +155,8 @@ export function ReleaseForm({ items, departments, isAdmin, onReleased, onCancel 
     <form onSubmit={release}>
       <label className="mb-4 block text-sm font-semibold">
         Item
-        <select required value={itemId} onChange={(e) => pickItem(e.target.value)} autoFocus className={field}>
-          <option value="" disabled>{items ? 'Choose an item' : 'Loading items…'}</option>
-          {items?.map((i) => (
-            <option key={i.id} value={i.id} disabled={!i.units.some((u) => u.stock > 0)}>
-              {[i.name, i.product_code, `${stockText(i)} in stock`, missingSetup(i).length ? 'not ready' : ''].filter(Boolean).join(' · ')}
-            </option>
-          ))}
-        </select>
+        <input list="release-items" required onChange={(e) => pickItem(e.target)} autoFocus autoComplete="off" placeholder={items ? 'Type a name or product code' : 'Loading items…'} className={field} />
+        <datalist id="release-items">{[...choices.keys()].map((label) => <option key={label} value={label} />)}</datalist>
       </label>
       <div className="mb-6 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <label className="block text-sm font-semibold">

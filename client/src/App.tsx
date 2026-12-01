@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { api, post, savedSession, settings, type Department, type Session, type Settings as SettingsType } from './api'
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { api, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType } from './api'
 import Login from './Login'
+import Modal, { field, primaryButton, secondaryButton } from './Modal'
 import Dashboard from './Dashboard'
 import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
@@ -35,17 +36,33 @@ export default function App() {
   const [resetToken, setResetToken] = useState(hash.get('type') === 'recovery' ? hash.get('access_token') : null)
 
   function start(s: Session) {
-    localStorage.setItem('session', JSON.stringify(s))
+    saveSession(s)
     setResetToken(null)
     setSession(s)
   }
 
-  function logout() {
-    localStorage.removeItem('session')
-    setSession(null)
+  // Reloads so nothing from this account stays in memory (loaded lists, a waiting "Sign in again").
+  async function logout() {
+    await signOut(savedSession()?.token)
+    location.reload()
   }
 
-  if (session) return <Shell session={session} onLogout={logout} />
+  // Another tab signed out or signed in as someone else: start over rather than act as the wrong user.
+  // (A renewal in another tab keeps the same user and changes nothing here.)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'session' && session && JSON.parse(e.newValue ?? 'null')?.username !== session.username) location.reload()
+    }
+    addEventListener('storage', onStorage)
+    return () => removeEventListener('storage', onStorage)
+  }, [session])
+
+  if (session) return (
+    <>
+      <Shell session={session} onLogout={logout} />
+      <SignInAgain username={session.username} onLogout={logout} />
+    </>
+  )
   return (
     <Login
       reset={!!resetToken}
@@ -54,6 +71,59 @@ export default function App() {
       onForgot={async (login) => void (await post('/forgot-password', { login }))}
       onReset={async (password) => start(await post<Session>('/reset-password', { token: resetToken, password }))}
     />
+  )
+}
+
+// Ends the session on the server too (so its refresh token stops working) and clears this browser.
+async function signOut(token?: string) {
+  await fetch('/api/auth/logout', { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} }).catch(() => {})
+  localStorage.removeItem('session')
+}
+
+// Opens over the page when the sign-in can't be renewed. The page underneath stays as it is, typed forms included,
+// and the refused requests go through once the same user signs in. It can't be dismissed: sign in or sign out.
+function SignInAgain({ username, onLogout }: { username: string; onLogout: () => void }) {
+  const open = useSyncExternalStore(signInPrompt.subscribe, signInPrompt.isOpen)
+  const [, reopen] = useState(0)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const s = await post<Session>('/login', { login: username, password: new FormData(e.currentTarget).get('password') })
+      // Never let waiting saves go through as someone else.
+      if (s.username !== username) {
+        await signOut(s.token)
+        return location.reload()
+      }
+      signedInAgain(s)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <Modal open={open} onClose={() => reopen((n) => n + 1)} title="Sign in again" description="Your sign-in has ended. Sign in to carry on: what you’ve typed is kept.">
+      <form onSubmit={submit}>
+        <label className="mb-4 block text-sm font-semibold">
+          Username
+          <input name="login" value={username} readOnly autoComplete="username" className={`${field} bg-navy-50`} />
+        </label>
+        <label className="mb-4 block text-sm font-semibold">
+          Password
+          <input name="password" type="password" required autoFocus autoComplete="current-password" className={field} />
+        </label>
+        {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+        <div className="flex flex-wrap gap-3">
+          <button disabled={busy} className={primaryButton}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <button type="button" onClick={onLogout} className={secondaryButton}>Sign out</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

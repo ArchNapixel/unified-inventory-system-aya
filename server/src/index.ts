@@ -40,9 +40,10 @@ type Settings = {
   history_limit: number
   page_size: number
   min_password_length: number
+  session_hours: number
   currency: string
 }
-const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, currency'
+const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -82,14 +83,75 @@ async function session(token: string, user: { id: string; email?: string }) {
 }
 const inactive = 'This account is deactivated. Ask an admin to reactivate it.'
 
+// Staying signed in: Supabase's refresh token lives in an httpOnly cookie that page scripts can't read, sent only to
+// /api/auth and never cross-site. The 1-hour access token is renewed with it until the "Stay signed in for" limit
+// (Settings) runs out, counted from the password sign-in.
+const refreshCookie = 'refresh'
+const cookieOptions = { httpOnly: true, sameSite: 'strict', secure: !clientUrl.startsWith('http://localhost'), path: '/api/auth' } as const
+const readRefresh = (req: express.Request) =>
+  req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${refreshCookie}=`))?.slice(refreshCookie.length + 1)
+
+// When the password was entered, from the token's `amr` claim, which Supabase keeps through every renewal.
+// No claim counts as long ago, so a token without one can't be renewed.
+function signedInAt(accessToken: string) {
+  const { amr } = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString())
+  const times = Array.isArray(amr) ? amr.map((a: { timestamp?: number }) => Number(a.timestamp)).filter(Number.isFinite) : []
+  return times.length ? Math.min(...times) * 1000 : 0
+}
+
+// Saves the refresh token in the cookie, expiring when the time limit does. False when the limit has passed.
+async function keepSignedIn(res: express.Response, s: { access_token: string; refresh_token: string }) {
+  const left = signedInAt(s.access_token) + (await getSettings()).session_hours * 3_600_000 - Date.now()
+  if (left <= 0) return false
+  res.cookie(refreshCookie, s.refresh_token, { ...cookieOptions, maxAge: left })
+  return true
+}
+
+async function signIn(res: express.Response, email: string, password: string) {
+  const result = await auth.signInWithPassword({ email, password })
+  if (result.error) return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
+  const { active, ...s } = await session(result.data.session.access_token, result.data.user)
+  if (!active) {
+    await auth.admin.signOut(result.data.session.access_token, 'local')
+    return res.status(403).json({ error: inactive })
+  }
+  await keepSignedIn(res, result.data.session)
+  res.json(s)
+}
+
 app.post('/api/login', async (req, res) => {
   const { login, password } = req.body ?? {}
   const email = await emailFor(login)
-  const result = email && typeof password === 'string' && (await auth.signInWithPassword({ email, password }))
-  if (!result || result.error) return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
-  const { active, ...s } = await session(result.data.session.access_token, result.data.user)
-  if (!active) return res.status(403).json({ error: inactive })
-  res.json(s)
+  if (!email || typeof password !== 'string') return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
+  await signIn(res, email, password)
+})
+
+// A new access token from the cookie's refresh token. Supabase swaps the refresh token for a new one each time,
+// so an old copy stops working. A deactivated account or one past the time limit is signed out instead.
+app.post('/api/auth/refresh', async (req, res) => {
+  const end = (error: string) => (res.clearCookie(refreshCookie, cookieOptions), res.status(401).json({ error }))
+  const token = readRefresh(req)
+  if (!token) return end('Please sign in')
+  const { data, error } = await auth.refreshSession({ refresh_token: decodeURIComponent(token) })
+  if (error || !data.session || !data.user) return end('Please sign in')
+  const { active, ...s } = await session(data.session.access_token, data.user)
+  if (active && (await keepSignedIn(res, data.session))) return res.json(s)
+  await auth.admin.signOut(data.session.access_token, 'local')
+  end(active ? 'Your sign-in time is up. Sign in again to continue.' : inactive)
+})
+
+// Ends the session on the server too (its refresh tokens stop working), not just in this browser.
+// An expired access token can't sign out, so the cookie's refresh token is used for one in that case.
+app.post('/api/auth/logout', async (req, res) => {
+  const bearer = req.headers.authorization?.replace(/^Bearer /, '')
+  const signedOut = bearer && !(await auth.admin.signOut(bearer, 'local')).error
+  const token = readRefresh(req)
+  if (!signedOut && token) {
+    const { data } = await auth.refreshSession({ refresh_token: decodeURIComponent(token) })
+    if (data.session) await auth.admin.signOut(data.session.access_token, 'local')
+  }
+  res.clearCookie(refreshCookie, cookieOptions)
+  res.json({ ok: true })
 })
 
 // Always answers the same way, so the form can't be used to find out which accounts exist.
@@ -111,10 +173,16 @@ app.post('/api/reset-password', async (req, res) => {
   if (!user) return res.status(400).json({ error: 'This reset link has expired. Request a new one from the sign-in screen.' })
   const { error } = await auth.admin.updateUserById(user.id, { password })
   if (error) return res.status(400).json({ error: error.message })
-  const { active, ...s } = await session(token, user)
-  if (!active) return res.status(403).json({ error: inactive })
-  res.json(s)
+  // Other signed-in browsers end; this one signs in with the new password, so it stays signed in like any other.
+  await endSessions(user.id)
+  await signIn(res, user.email!, password)
 })
+
+// Signs the user out everywhere: their refresh tokens stop working and so do their current access tokens.
+async function endSessions(userId: string) {
+  const { error } = await db.rpc('end_sessions', { p_user: userId })
+  if (error) throw new Error(`Sessions could not be ended: ${error.message}`)
+}
 
 // Every route below needs a signed-in, active user. A deactivated account's open session ends on its next request.
 app.use('/api', async (req, res, next) => {
@@ -675,6 +743,8 @@ app.patch('/api/accounts/:id', async (req, res) => {
   if (password) {
     const { error } = await auth.admin.updateUserById(req.params.id, { password })
     if (error) return res.status(400).json({ error: error.message })
+    // Whoever knew the old password is signed out now, not when their sign-in time runs out.
+    await endSessions(req.params.id)
   }
   send(res, await db.from('profiles').update(fields).eq('id', req.params.id).select(accountColumns).single())
 })
@@ -690,6 +760,7 @@ const settingRanges = {
   history_limit: ['Rows in history lists', 50, 5_000],
   page_size: ['Rows per page', 5, 50],
   min_password_length: ['Minimum password length', 6, 72],
+  session_hours: ['Hours to stay signed in', 1, 168],
 } as const
 
 // Validates the settings sent in `body`; returns only those fields, or an error message.

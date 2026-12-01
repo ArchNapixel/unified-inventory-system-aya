@@ -73,16 +73,51 @@ export type AuditEntry = {
 }
 
 export const savedSession = (): Session | null => JSON.parse(localStorage.getItem('session') ?? 'null')
+export const saveSession = (s: Session) => localStorage.setItem('session', JSON.stringify(s))
+
+// A new access token from the refresh cookie. Requests refused at the same time share one renewal.
+let renewing: Promise<boolean> | null = null
+const renew = () => (renewing ??= fetch('/api/auth/refresh', { method: 'POST' })
+  .then(async (r) => (r.ok && saveSession(await r.json()), r.ok), () => false)
+  .finally(() => { renewing = null }))
+
+// When renewal fails (time limit, deactivated, signed out elsewhere), App shows a "Sign in again" box over the page
+// instead of reloading it, so typed forms survive. Refused requests wait here until the same user signs in again.
+let waiting: { promise: Promise<void>; resolve: () => void } | null = null
+const listeners = new Set<() => void>()
+export const signInPrompt = {
+  subscribe: (cb: () => void) => (listeners.add(cb), () => void listeners.delete(cb)),
+  isOpen: () => waiting !== null,
+}
+function askToSignIn() {
+  if (!waiting) {
+    let resolve = () => {}
+    waiting = { promise: new Promise<void>((r) => (resolve = r)), resolve: () => resolve() }
+    listeners.forEach((l) => l())
+  }
+  return waiting.promise
+}
+export function signedInAgain(s: Session) {
+  saveSession(s)
+  const w = waiting
+  waiting = null
+  listeners.forEach((l) => l())
+  w?.resolve()
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = savedSession()?.token
-  const res = await fetch(`/api${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
-  })
-  if (res.status === 401) {
-    localStorage.removeItem('session')
-    location.reload()
+  const send = () => {
+    const token = savedSession()?.token
+    return fetch(`/api${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    })
+  }
+  let res = await send()
+  // The server checks the sign-in before any route runs, so a refused request changed nothing and is safe to send again.
+  if (res.status === 401 && savedSession()) {
+    if (!(await renew())) await askToSignIn()
+    res = await send()
   }
   const body = await res.json()
   if (!res.ok) throw new Error(body.error ?? 'Request failed')
@@ -102,6 +137,7 @@ export type Settings = {
   history_limit: number
   page_size: number
   min_password_length: number
+  session_hours: number
   currency: string
 }
 

@@ -6,6 +6,8 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 - **Login**: username or email + password, through the Express API (Supabase Auth behind it).
 - **Forgot password**: emailed reset link → "Set a new password" screen.
+- **Staying signed in**: the 1-hour access token renews itself from a refresh token kept in an httpOnly, SameSite=Strict cookie (page scripts can't read it; Supabase swaps it on every use). Renewal stops after "Stay signed in for (hours)" in Settings (default 12), counted from the password sign-in, and for deactivated accounts. When it stops, a "Sign in again" box opens over the page: typed forms are kept, and the refused request is sent again once the same user signs in (a refused request never ran, so nothing saves twice). Sign out revokes the session on the server; an admin changing someone's password signs them out everywhere (`end_sessions`). Another tab signing out or switching user reloads the page. `supabase/migrate-session-hours.sql` adds it to an existing database.
+- **Release stock item picker**: type a name or product code to find the item instead of scrolling one long dropdown.
 - **Roles**: `admin`, `encoder` and `department` (department staff), stored in `profiles`. Only admins can delete items.
 - **Department logins**: department staff belong to one department (`profiles.department_id`, required for them and only them). They sign in to a one-entry menu and their department's page: stock per unit, prices, LOW tags and recent deliveries, read-only. The server lets them reach only an allow-list (`server/src/access.ts`: settings, their own department and its deliveries) for the department on their account, never one from the request; every other route, including ones added later, answers 403. Admins add them on the Accounts page (role Department staff + department) or with `npm run create-user -- <user> <pass> department <code>`.
 - **Master Dashboard** (admins only): a summary of item count, low-stock count and items needing a price, with Add item and Add department.
@@ -37,11 +39,6 @@ What's built, what's next, and the open decisions. Update this as phases land.
 ## Next (optional, in priority order)
 
 From a business-owner review of the app. These are optional jobs, not commitments: pick them up in any order, but this is the order that unblocks day-to-day use soonest.
-
-### 2. Stay signed in, and a searchable item picker
-
-- Sessions that stay signed in past the 1-hour token lifetime (refresh tokens), so encoders don't lose a half-filled form.
-- Type-to-search item picker on Release stock (e.g. a native `<datalist>`) instead of one long dropdown.
 
 ### 3. Per-item reorder levels
 

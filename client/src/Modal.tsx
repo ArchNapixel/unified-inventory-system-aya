@@ -11,6 +11,7 @@ type Props = { open: boolean; onClose: () => void; title: string; description?: 
 
 // Native <dialog>: focus trap, Esc to close and the dimmed backdrop come from the browser.
 // Children mount only while open, so forms start fresh each time.
+// Checked on every render: a dialog Esc closed while `open` is still true shows again once the parent re-renders.
 export default function Modal({ open, onClose, title, description, children, wide }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
 
@@ -18,7 +19,7 @@ export default function Modal({ open, onClose, title, description, children, wid
     const d = ref.current!
     if (open && !d.open) d.showModal()
     if (!open && d.open) d.close()
-  }, [open])
+  })
 
   return (
     <dialog
