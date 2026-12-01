@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type ToggleEvent } from 'react'
 import { api, money, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
+import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
 // stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
@@ -72,30 +72,60 @@ function changes(e: HistoryEntry) {
 // A pack opens only once the admin has set what it holds and priced the smaller unit (open_pack checks it too).
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
 
-// The Stock tab shows one row per product (its units side by side), grouped under its Type.
-// A product is a brand + type; `rows` are its units here, the bulk unit first.
-type Product = { key: string; label: string; name: string; rows: StockRow[] }
-type TypeGroup = { type: string; products: Product[] }
-// Above this many products the groups start collapsed, so a big department opens as a short list of types.
-// ponytail: fixed cut-off; move it to Settings if owners want to tune it.
-const collapseAbove = 50
+// The Stock tab shows one flat row per product: a brand + type, its units side by side (the bulk unit first).
+type Product = { key: string; brand: string; type: string; name: string; rows: StockRow[] }
 
-function groupByType(rows: StockRow[]): TypeGroup[] {
+function toProducts(rows: StockRow[]): Product[] {
   const products = new Map<string, Product>()
   for (const r of rows) {
     const key = `${r.item?.brand}|${r.item?.type}`.toLowerCase()
-    const p = products.get(key) ?? { key, label: r.item?.brand ?? r.name, name: r.name, rows: [] }
+    const p = products.get(key) ?? { key, brand: r.item?.brand ?? '', type: r.item?.type ?? r.name, name: r.name, rows: [] }
     p.rows.push(r)
     products.set(key, p)
   }
-  const types = new Map<string, Product[]>()
   for (const p of products.values()) {
     p.rows.sort((a, b) => Number(b.unit.contains !== null) - Number(a.unit.contains !== null) || a.unit.name.localeCompare(b.unit.name))
-    const type = p.rows[0].item?.type ?? ''
-    types.set(type, [...(types.get(type) ?? []), p].sort((a, b) => a.label.localeCompare(b.label)))
   }
-  return [...types].map(([type, products]) => ({ type, products }))
-    .sort((a, b) => a.type.localeCompare(b.type))
+  return [...products.values()]
+}
+
+// Out: nothing left in any unit. Low: some unit at or under the low-stock level from Settings.
+type Status = 'out' | 'low' | 'ok'
+const statusOf = (p: Product): Status =>
+  p.rows.every((r) => r.quantity <= 0) ? 'out' : p.rows.some((r) => r.quantity <= settings.low_stock_level) ? 'low' : 'ok'
+const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold'
+const statusStyle: Record<Status, { label: string; badge: string; bar: string }> = {
+  ok: { label: 'In stock', badge: 'text-slate-500', bar: 'border-l-transparent' },
+  low: { label: 'Low', badge: `${pill} border-amber-700 bg-amber-50 text-amber-800`, bar: 'border-l-amber-500' },
+  out: { label: 'Out', badge: `${pill} border-red-700 bg-red-50 text-red-700`, bar: 'border-l-red-600' },
+}
+const lastReceived = (p: Product) =>
+  p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
+
+// Sortable columns. Qty sorts by the product's smallest unit count, so the emptiest come first.
+type SortKey = 'product' | 'qty' | 'last'
+const sortValue: Record<SortKey, (p: Product) => string | number> = {
+  product: (p) => `${p.type} ${p.brand}`,
+  qty: (p) => Math.min(...p.rows.map((r) => r.quantity)),
+  last: (p) => lastReceived(p) ?? '',
+}
+function sortProducts(products: Product[], { key, desc }: { key: SortKey; desc: boolean }) {
+  return products.sort((a, b) => {
+    const [x, y] = [sortValue[key](a), sortValue[key](b)]
+    const c = typeof x === 'number' ? x - (y as number) : x.localeCompare(y as string)
+    return (desc ? -c : c) || String(sortValue.product(a)).localeCompare(String(sortValue.product(b)))
+  })
+}
+
+// A row's ⋯ menu is a native popover (Esc and clicking outside close it); this puts it under its button, or above
+// it near the bottom of the screen.
+// ponytail: the menu doesn't follow the table if it scrolls while open; close on scroll if that bothers anyone.
+function placeMenu(e: ToggleEvent<HTMLDivElement>) {
+  if (e.newState !== 'open') return
+  const menu = e.currentTarget
+  const b = document.querySelector(`[popovertarget="${menu.id}"]`)!.getBoundingClientRect()
+  const below = b.bottom + 4 + menu.offsetHeight <= innerHeight
+  Object.assign(menu.style, { top: `${below ? b.bottom + 4 : b.top - 4 - menu.offsetHeight}px`, right: `${innerWidth - b.right}px` })
 }
 
 // ["38 box", "60 pcs"]: stock added up per unit name; totalText joins them ("38 box · 60 pcs").
@@ -115,7 +145,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [opening, setOpening] = useState<Product | null>(null)
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({}) // types the user opened or closed
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
   const filter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', from: '', to: '' })
   const historyFilter = useFilters({ q: '', kind: '', from: '', to: '' })
@@ -149,24 +179,25 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   }
 
   const low = settings.low_stock_level
-  const shown = stock?.filter((r) =>
+  // Units are filtered first, then grouped into products; the Stock filter is about the whole product.
+  const shownRows = stock?.filter((r) =>
     matches(f.q, r.name, r.item?.name, ...r.codes)
     && (!f.brand || r.item?.brand === f.brand)
     && (!f.type || r.item?.type === f.type)
-    && (!f.stock || (f.stock === 'low' ? r.quantity <= low : r.quantity > low))
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
     && inDateRange(r.last_received_at ?? '', f.from, f.to))
-  const allGroups = stock ? groupByType(stock) : []
-  const productCount = allGroups.reduce((n, g) => n + g.products.length, 0)
-  const groups = shown ? groupByType(shown) : []
-  const shownCount = groups.reduce((n, g) => n + g.products.length, 0)
-  // While searching or filtering every matching group is open, so no result hides in a closed one.
-  // A lone group is always open (collapsing it would leave an empty-looking table).
-  const canToggle = allGroups.length > 1 && !filter.active
-  const isOpen = (type: string) => !canToggle || (expanded[type] ?? productCount <= collapseAbove)
-  const allOpen = groups.every((g) => isOpen(g.type))
-  const setAll = (open: boolean) => setExpanded(Object.fromEntries(allGroups.map((g) => [g.type, open])))
-  const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
+  const allProducts = stock ? toProducts(stock) : []
+  const productCount = allProducts.length
+  const products = sortProducts(toProducts(shownRows ?? []).filter((p) => !f.stock || statusOf(p) === f.stock), sort)
+  const lowCount = allProducts.filter((p) => statusOf(p) === 'low').length
+  // Quick views above the table: each sets the Stock and Price filters, so they show as chips like any filter.
+  const showView = (stockView: string, price: string) => filter.setFilters((x) => ({ ...x, stock: stockView, price }))
+  const views: [label: string, count: number, stock: string, price: string][] = [
+    ['All', productCount, '', ''],
+    ['Low', lowCount, 'low', ''],
+    ['Out', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
+    ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none'],
+  ]
   const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const historyShown = history?.filter((e) =>
     e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code, l.item?.brand, l.item?.type))
@@ -175,6 +206,21 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const historyPage = usePage(historyShown, hf)
   const [tab, setTab] = useState<'stock' | 'history'>('stock')
   const cell = 'px-3 py-2'
+  const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
+  // A column title that sorts by it: click again to flip the order.
+  const sortHead = (key: SortKey, label: string, right = false) => (
+    <th aria-sort={sort.key === key ? (sort.desc ? 'descending' : 'ascending') : undefined} className={`${cell} ${right ? 'text-right' : ''}`}>
+      <button onClick={() => setSort((s) => ({ key, desc: s.key === key && !s.desc }))} className={`inline-flex items-center gap-1 rounded-sm font-bold hover:underline ${focus}`}>
+        {label}
+        <svg aria-hidden viewBox="0 0 24 24" className={`size-3.5 fill-none stroke-current stroke-2 ${sort.key === key ? '' : 'opacity-30'} ${sort.key === key && sort.desc ? 'rotate-180' : ''}`}><path d="m6 15 6-6 6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+    </th>
+  )
+  const stat = (label: string, value: string) => (<>
+    <span className="block text-sm text-slate-500">{label}</span>
+    <span className="block font-display text-2xl font-bold tabular-nums">{value}</span>
+  </>)
+  const card = 'rounded-lg border border-navy-100 bg-white px-4 py-2 text-left'
 
   if (department === null) {
     return <p className="text-sm text-slate-500">That department doesn’t exist. <a href="#/departments" className="font-semibold text-blue-700 hover:underline">See all departments</a></p>
@@ -192,18 +238,14 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         </h1>
       </div>
 
-      <dl className="mb-3 grid gap-3 sm:grid-cols-3">
-        {[
-          ['Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…'],
-          [`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…'],
-          ['Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…'],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-navy-100 bg-white px-4 py-2">
-            <dt className="text-sm text-slate-500">{label}</dt>
-            <dd className="font-display text-2xl font-bold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="mb-3 grid gap-3 sm:grid-cols-3">
+        <div className={card}>{stat('Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…')}</div>
+        {/* Clicking it shows just the low products in the Stock tab. */}
+        <button onClick={() => { setTab('stock'); showView('low', '') }} title="Show low stock" className={`${card} hover:border-slate-400 ${focus}`}>
+          {stat(`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…')}
+        </button>
+        <div className={card}>{stat('Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…')}</div>
+      </div>
 
       <div className="mb-3">
         <Tabs tabs={[['stock', 'Stock'], ['history', 'History']]} active={tab} onChange={setTab} />
@@ -213,121 +255,98 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {tab === 'stock' && (<>
+      <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap gap-2">
+        {views.map(([label, n, stockView, price]) => (
+          <button
+            key={label}
+            onClick={() => showView(stockView, price)}
+            aria-pressed={f.stock === stockView && f.price === price}
+            className={`rounded-full border border-slate-300 bg-white px-3 py-1 text-sm font-semibold hover:border-slate-400 aria-pressed:border-navy-900 aria-pressed:bg-navy-900 aria-pressed:text-white ${focus}`}
+          >
+            {label} <span className="ml-1 font-normal tabular-nums opacity-75">{stock ? n.toLocaleString('en-US') : '…'}</span>
+          </button>
+        ))}
+      </div>
       <FilterBar
         filter={filter}
         search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
         fields={[
-          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['ok', `Above ${low.toLocaleString('en-US')}`]] },
+          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'Out'], ['ok', 'In stock']] },
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
           { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
-        extra={canToggle && (
-          <button onClick={() => setAll(!allOpen)} className="shrink-0 rounded-sm border border-slate-400 bg-white px-4 py-2 text-sm font-bold hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
-            {allOpen ? 'Collapse all' : 'Expand all'}
-          </button>
-        )}
       />
 
-      {/* Scrolls inside a screen-high box instead of paging, so a type's products never split across pages;
-          the column titles and each type's heading stay pinned while scrolling. */}
-      <div className="max-h-[calc(100vh-19rem)] overflow-auto rounded-lg border border-navy-900 bg-white">
+      {/* Scrolls inside a screen-high box instead of paging; the column titles stay pinned while scrolling. */}
+      <div className="max-h-[calc(100vh-22rem)] overflow-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 z-20 bg-navy-900 text-white">
+          <thead className="sticky top-0 z-10 bg-navy-900 text-white">
             <tr className="h-9">
-              <th className={`${cell} font-bold`}>Product</th>
-              <th className={`${cell} text-right font-bold`}>Qty</th>
+              {sortHead('product', 'Product')}
+              <th className={`${cell} font-bold`}>Status</th>
+              {sortHead('qty', 'Qty', true)}
               <th className={`${cell} text-right font-bold`}>Price</th>
-              <th className={`${cell} text-right font-bold`}>Deliveries</th>
-              <th className={`${cell} font-bold`}>Last received</th>
+              {sortHead('last', 'Last received')}
               <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
-          {groups.map((g) => {
-            const open = isOpen(g.type)
-            const rows = g.products.flatMap((p) => p.rows)
-            const lowHere = rows.filter((r) => r.quantity <= low).length
-            return (
-              <tbody key={g.type}>
-                <tr className="border-t border-navy-200 align-top">
-                  {/* Each cell is pinned under the column titles while its group scrolls past. */}
-                  <th scope="rowgroup" className="sticky top-9 z-10 bg-navy-50 p-0 text-left font-normal">
-                    {(() => {
-                      const label = (
-                        <>
-                          <span className="font-display text-base font-bold">{g.type}</span>
-                          <span className="rounded-full bg-white px-2 text-xs font-semibold text-slate-600 tabular-nums ring-1 ring-navy-100">
-                            {g.products.length.toLocaleString('en-US')} product{g.products.length === 1 ? '' : 's'}
-                          </span>
-                        </>
-                      )
-                      return canToggle ? (
-                        <button
-                          onClick={() => setExpanded((x) => ({ ...x, [g.type]: !open }))}
-                          aria-expanded={open}
-                          className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
-                        >
-                          <svg aria-hidden viewBox="0 0 24 24" className={`size-4 shrink-0 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                          {label}
-                        </button>
-                      ) : <div className="flex items-center gap-2 px-3 py-2.5">{label}</div>
-                    })()}
-                  </th>
-                  <td className="sticky top-9 z-10 bg-navy-50 px-3 py-2.5 text-right whitespace-nowrap text-slate-600">
-                    {unitTotals(rows).map(({ unit, n }) => <div key={unit}><span className="font-semibold tabular-nums">{qty(n)}</span> {unit}</div>)}
+          <tbody>
+            {products.map((p, i) => {
+              const status = statusStyle[statusOf(p)]
+              const sellable = p.rows.some((r) => r.unit.price !== null)
+              const openable = p.rows.some(canOpen)
+              const last = lastReceived(p)
+              const deliveries = p.rows.reduce((n, r) => n + r.deliveries, 0)
+              const menu = `stock-actions-${i}`
+              const menuItem = `block w-full px-4 py-2 text-left font-semibold hover:bg-navy-50 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent ${focus}`
+              return (
+                <tr key={p.key} className="border-t border-navy-100 align-top hover:bg-navy-50/40">
+                  {/* A coloured edge marks low and empty products while scanning. */}
+                  <td className={`${cell} border-l-4 ${status.bar}`}>
+                    <div className="font-bold">{p.type}</div>
+                    {p.brand && <div className="text-slate-500">{p.brand}</div>}
                   </td>
-                  <td colSpan={4} className="sticky top-9 z-10 bg-navy-50 px-3 py-2.5 text-right">
-                    {lowHere > 0 && <span className="rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">{lowHere.toLocaleString('en-US')} low</span>}
+                  <td className={`${cell} whitespace-nowrap`}><span className={status.badge}>{status.label}</span></td>
+                  <td className={`${cell} text-right whitespace-nowrap`}>
+                    {p.rows.map((r) => (
+                      <div key={r.key}>
+                        <span className={`font-bold tabular-nums ${r.quantity <= low ? 'text-red-700' : ''}`}>{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
+                      </div>
+                    ))}
+                  </td>
+                  {/* Always the current central price, so the owner's changes show here right away. */}
+                  <td className={`${cell} text-right`}>{p.rows.map((r) => <div key={r.key}><Price price={r.unit.price} unit={r.unit.name} /></div>)}</td>
+                  <td className={`${cell} whitespace-nowrap tabular-nums`}>
+                    <div>{last ? day(last) : '—'}</div>
+                    <div className="text-slate-500">{deliveries.toLocaleString('en-US')} deliver{deliveries === 1 ? 'y' : 'ies'}</div>
+                  </td>
+                  <td className={`${cell} text-right whitespace-nowrap`}>
+                    <div className="flex justify-end gap-1">
+                      <button
+                        onClick={() => setSelling({ product: p, kind: 'sale' })}
+                        disabled={!sellable}
+                        title={sellable ? undefined : 'Needs a price before it can be sold'}
+                        className={`rounded-sm border border-slate-400 bg-white px-3 py-1 font-semibold hover:bg-navy-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-white ${focus}`}
+                      >Sell</button>
+                      <button popoverTarget={menu} aria-label={`More actions for ${p.name}`} title="More actions" className={`rounded-sm px-2 py-1 hover:bg-navy-100 ${focus}`}>
+                        <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-current"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+                      </button>
+                    </div>
+                    <div id={menu} popover="auto" onToggle={placeMenu} className="inset-auto m-0 w-56 rounded-lg border border-navy-100 bg-white py-1 text-left whitespace-normal shadow-lg">
+                      <button popoverTarget={menu} popoverTargetAction="hide" onClick={() => setSelling({ product: p, kind: 'use' })} className={menuItem}>Use</button>
+                      <button popoverTarget={menu} popoverTargetAction="hide" onClick={() => setOpening(p)} disabled={!openable} className={menuItem}>Open packs</button>
+                      {!openable && <p className="px-4 pb-2 text-xs text-slate-500">The owner hasn’t set what a pack holds or priced the smaller unit yet.</p>}
+                    </div>
                   </td>
                 </tr>
-                {open && g.products.map((p) => {
-                  const sellable = p.rows.some((r) => r.unit.price !== null)
-                  const openable = p.rows.some(canOpen)
-                  const last = p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
-                  return (
-                    <tr key={p.key} className="border-t border-navy-100 align-top">
-                      <td className={`${cell} pl-9 font-bold`}>{p.label}</td>
-                      <td className={`${cell} text-right whitespace-nowrap`}>
-                        {p.rows.map((r) => (
-                          <div key={r.key}>
-                            {r.quantity <= low && <span className="mr-2 rounded-sm border border-red-700 bg-red-50 px-1.5 text-xs font-bold text-red-700">LOW</span>}
-                            <span className="font-bold tabular-nums">{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
-                          </div>
-                        ))}
-                      </td>
-                      {/* Always the current central price, so the owner's changes show here right away. */}
-                      <td className={`${cell} text-right`}>{p.rows.map((r) => <div key={r.key}><Price price={r.unit.price} unit={r.unit.name} /></div>)}</td>
-                      <td className={`${cell} text-right tabular-nums`}>{p.rows.reduce((n, r) => n + r.deliveries, 0).toLocaleString('en-US')}</td>
-                      <td className={`${cell} whitespace-nowrap text-slate-500 tabular-nums`}>{last ? day(last) : '—'}</td>
-                      <td className={`${cell} text-right whitespace-nowrap`}>
-                        <div className="-my-2 flex justify-end gap-2">
-                          <button
-                            onClick={() => setSelling({ product: p, kind: 'sale' })}
-                            disabled={!sellable}
-                            title={sellable ? undefined : 'Needs a price before it can be sold'}
-                            className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
-                          >Sell</button>
-                          <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} text-blue-700`}>Use</button>
-                          <button
-                            onClick={() => setOpening(p)}
-                            disabled={!openable}
-                            title={openable ? undefined : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
-                            className={`${rowButton} text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}
-                          >Open</button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            )
-          })}
-          <tbody>
-            {shown?.length === 0 && (
+              )
+            })}
+            {stock && products.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                  {stock?.length
+                  {stock.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
                     : <>No stock released to {name} yet. <a href="#/inventory/release" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
@@ -340,7 +359,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       </div>
       {productCount > 0 && (
         <p className="mt-2 text-sm text-slate-500">
-          Showing {shownCount.toLocaleString('en-US')} of {productCount.toLocaleString('en-US')} product{productCount === 1 ? '' : 's'}
+          Showing {products.length.toLocaleString('en-US')} of {productCount.toLocaleString('en-US')} product{productCount === 1 ? '' : 's'}
         </p>
       )}
       </>)}
