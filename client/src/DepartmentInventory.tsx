@@ -102,10 +102,13 @@ const statusStyle: Record<Status, { label: string; badge: string; bar: string }>
 const lastReceived = (p: Product) =>
   p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
 
-// Sortable columns. Qty sorts by the product's smallest unit count, so the emptiest come first.
-type SortKey = 'product' | 'qty' | 'last'
+// Sortable columns. Qty sorts by the product's smallest unit count, so the emptiest come first; Status puts
+// No Stock, then Low, then Available.
+type SortKey = 'product' | 'status' | 'qty' | 'last'
+const statusRank: Record<Status, number> = { out: 0, low: 1, ok: 2 }
 const sortValue: Record<SortKey, (p: Product) => string | number> = {
   product: (p) => `${p.type} ${p.brand}`,
+  status: (p) => statusRank[statusOf(p)],
   qty: (p) => Math.min(...p.rows.map((r) => r.quantity)),
   last: (p) => lastReceived(p) ?? '',
 }
@@ -274,7 +277,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           <thead className="sticky top-0 z-10 bg-navy-900 text-white">
             <tr className="h-9">
               {sortHead('product', 'Product')}
-              <th className={`${cell} font-bold`}>Status</th>
+              {sortHead('status', 'Status')}
               {sortHead('qty', 'Qty', true)}
               <th className={`${cell} text-right font-bold`}>Price</th>
               {sortHead('last', 'Last received')}
