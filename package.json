@@ -1,6 +1,7 @@
 {
   "name": "unified-inventory-system",
   "private": true,
+  "type": "module",
   "scripts": {
     "postinstall": "npm install --prefix server && npm install --prefix client",
     "dev": "concurrently -n server,client -c blue,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\""
