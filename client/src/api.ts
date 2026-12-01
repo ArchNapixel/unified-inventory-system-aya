@@ -106,22 +106,36 @@ export function signedInAgain(s: Session) {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const send = () => {
+  // null = no answer from the API: it's stopped or restarting, or the connection dropped (the dev proxy then sends an empty reply).
+  const send = async () => {
     const token = savedSession()?.token
-    return fetch(`/api${path}`, {
-      ...init,
-      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
-    })
+    try {
+      const res = await fetch(`/api${path}`, {
+        ...init,
+        headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+      })
+      return { res, body: await res.json() }
+    } catch {
+      return null
+    }
   }
-  let res = await send()
+  const read = (init?.method ?? 'GET') === 'GET'
+  let r = await send()
+  // Loading is tried once more a second later. A save never is: it may have gone through before the answer was lost.
+  if (!r && read) {
+    await new Promise((ok) => setTimeout(ok, 1000))
+    r = await send()
+  }
   // The server checks the sign-in before any route runs, so a refused request changed nothing and is safe to send again.
-  if (res.status === 401 && savedSession()) {
+  if (r?.res.status === 401 && savedSession()) {
     if (!(await renew())) await askToSignIn()
-    res = await send()
+    r = await send()
   }
-  const body = await res.json()
-  if (!res.ok) throw new Error(body.error ?? 'Request failed')
-  return body
+  if (!r) throw new Error(read
+    ? 'The server didn’t answer. Check your connection and try again.'
+    : 'The server didn’t answer, so this may or may not have gone through. Check the list before trying again.')
+  if (!r.res.ok) throw new Error(r.body.error ?? 'Request failed')
+  return r.body
 }
 
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
