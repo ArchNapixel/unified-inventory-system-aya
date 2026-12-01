@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { settings } from './api'
 
 // Shared search + filter row for every table (see CLAUDE.md): a search box, a Filters button that opens a panel,
@@ -34,9 +34,10 @@ type BarProps<T extends Filters> = {
   filter: FilterState<T>
   search: { key: keyof T & string; label: string; placeholder: string }
   fields: FilterField<T>[]
+  extra?: ReactNode // a page's own control, shown after the Filters button
 }
 
-export function FilterBar<T extends Filters>({ filter, search, fields }: BarProps<T>) {
+export function FilterBar<T extends Filters>({ filter, search, fields, extra }: BarProps<T>) {
   const { filters: f, set, reset } = filter
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLDivElement>(null)
@@ -89,6 +90,7 @@ export function FilterBar<T extends Filters>({ filter, search, fields }: BarProp
           Filters
           {chips.length > 0 && <span className="rounded-full bg-navy-900 px-1.5 text-xs leading-5 text-white tabular-nums">{chips.length}<span className="sr-only"> active</span></span>}
         </button>
+        {extra}
       </div>
 
       {open && (

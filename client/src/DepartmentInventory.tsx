@@ -98,12 +98,13 @@ function groupByType(rows: StockRow[]): TypeGroup[] {
     .sort((a, b) => a.type.localeCompare(b.type))
 }
 
-// "38 box · 60 pcs": stock added up per unit name.
-function totalText(rows: StockRow[]) {
+// ["38 box", "60 pcs"]: stock added up per unit name; totalText joins them ("38 box · 60 pcs").
+function unitTotals(rows: StockRow[]) {
   const sums = new Map<string, number>()
   for (const r of rows) sums.set(r.unit.name, (sums.get(r.unit.name) ?? 0) + r.quantity)
-  return [...sums].map(([unit, n]) => `${qty(n)} ${unit}`).join(' · ')
+  return [...sums].map(([unit, n]) => ({ unit, n }))
 }
+const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries.
@@ -160,7 +161,9 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const groups = shown ? groupByType(shown) : []
   const shownCount = groups.reduce((n, g) => n + g.products.length, 0)
   // While searching or filtering every matching group is open, so no result hides in a closed one.
-  const isOpen = (type: string) => filter.active || (expanded[type] ?? productCount <= collapseAbove)
+  // A lone group is always open (collapsing it would leave an empty-looking table).
+  const canToggle = allGroups.length > 1 && !filter.active
+  const isOpen = (type: string) => !canToggle || (expanded[type] ?? productCount <= collapseAbove)
   const allOpen = groups.every((g) => isOpen(g.type))
   const setAll = (open: boolean) => setExpanded(Object.fromEntries(allGroups.map((g) => [g.type, open])))
   const lowCount = stock?.filter((r) => r.quantity <= low).length ?? 0
@@ -220,20 +223,20 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
+        extra={canToggle && (
+          <button onClick={() => setAll(!allOpen)} className="shrink-0 rounded-sm border border-slate-400 bg-white px-4 py-2 text-sm font-bold hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+            {allOpen ? 'Collapse all' : 'Expand all'}
+          </button>
+        )}
       />
 
       {/* Scrolls inside a screen-high box instead of paging, so a type's products never split across pages;
           the column titles and each type's heading stay pinned while scrolling. */}
-      <div className="max-h-[calc(100vh-19rem)] min-h-64 overflow-auto rounded-lg border border-navy-900 bg-white">
+      <div className="max-h-[calc(100vh-19rem)] overflow-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="sticky top-0 z-20 bg-navy-900 text-white">
             <tr className="h-9">
-              <th className={`${cell} font-bold whitespace-nowrap`}>
-                Product
-                {groups.length > 0 && !filter.active && (
-                  <button onClick={() => setAll(!allOpen)} className="ml-3 text-xs font-normal text-navy-100 underline underline-offset-2 hover:text-white">{allOpen ? 'Collapse all' : 'Expand all'}</button>
-                )}
-              </th>
+              <th className={`${cell} font-bold`}>Product</th>
               <th className={`${cell} text-right font-bold`}>Qty</th>
               <th className={`${cell} text-right font-bold`}>Price</th>
               <th className={`${cell} text-right font-bold`}>Deliveries</th>
@@ -247,20 +250,36 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             const lowHere = rows.filter((r) => r.quantity <= low).length
             return (
               <tbody key={g.type}>
-                <tr className="border-t border-navy-200">
-                  <th colSpan={6} className="sticky top-9 z-10 bg-navy-50 p-0 text-left">
-                    <button
-                      onClick={() => setExpanded((x) => ({ ...x, [g.type]: !open }))}
-                      disabled={filter.active}
-                      aria-expanded={open}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:hover:bg-transparent"
-                    >
-                      <svg aria-hidden viewBox="0 0 24 24" className={`size-4 shrink-0 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                      <span className="font-bold">{g.type}</span>
-                      <span className="font-normal text-slate-500">· {g.products.length.toLocaleString('en-US')} product{g.products.length === 1 ? '' : 's'} · {totalText(rows)}</span>
-                      {lowHere > 0 && <span className="ml-auto rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">{lowHere.toLocaleString('en-US')} low</span>}
-                    </button>
+                <tr className="border-t border-navy-200 align-top">
+                  {/* Each cell is pinned under the column titles while its group scrolls past. */}
+                  <th scope="rowgroup" className="sticky top-9 z-10 bg-navy-50 p-0 text-left font-normal">
+                    {(() => {
+                      const label = (
+                        <>
+                          <span className="font-display text-base font-bold">{g.type}</span>
+                          <span className="rounded-full bg-white px-2 text-xs font-semibold text-slate-600 tabular-nums ring-1 ring-navy-100">
+                            {g.products.length.toLocaleString('en-US')} product{g.products.length === 1 ? '' : 's'}
+                          </span>
+                        </>
+                      )
+                      return canToggle ? (
+                        <button
+                          onClick={() => setExpanded((x) => ({ ...x, [g.type]: !open }))}
+                          aria-expanded={open}
+                          className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-navy-100 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
+                        >
+                          <svg aria-hidden viewBox="0 0 24 24" className={`size-4 shrink-0 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                          {label}
+                        </button>
+                      ) : <div className="flex items-center gap-2 px-3 py-2.5">{label}</div>
+                    })()}
                   </th>
+                  <td className="sticky top-9 z-10 bg-navy-50 px-3 py-2.5 text-right whitespace-nowrap text-slate-600">
+                    {unitTotals(rows).map(({ unit, n }) => <div key={unit}><span className="font-semibold tabular-nums">{qty(n)}</span> {unit}</div>)}
+                  </td>
+                  <td colSpan={4} className="sticky top-9 z-10 bg-navy-50 px-3 py-2.5 text-right">
+                    {lowHere > 0 && <span className="rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">{lowHere.toLocaleString('en-US')} low</span>}
+                  </td>
                 </tr>
                 {open && g.products.map((p) => {
                   const sellable = p.rows.some((r) => r.unit.price !== null)
