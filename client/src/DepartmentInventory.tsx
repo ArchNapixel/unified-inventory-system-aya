@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent, type ToggleEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, money, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
+import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
 // stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
@@ -115,17 +115,6 @@ function sortProducts(products: Product[], { key, desc }: { key: SortKey; desc: 
     const c = typeof x === 'number' ? x - (y as number) : x.localeCompare(y as string)
     return (desc ? -c : c) || String(sortValue.product(a)).localeCompare(String(sortValue.product(b)))
   })
-}
-
-// A row's ⋯ menu is a native popover (Esc and clicking outside close it); this puts it under its button, or above
-// it near the bottom of the screen.
-// ponytail: the menu doesn't follow the table if it scrolls while open; close on scroll if that bothers anyone.
-function placeMenu(e: ToggleEvent<HTMLDivElement>) {
-  if (e.newState !== 'open') return
-  const menu = e.currentTarget
-  const b = document.querySelector(`[popovertarget="${menu.id}"]`)!.getBoundingClientRect()
-  const below = b.bottom + 4 + menu.offsetHeight <= innerHeight
-  Object.assign(menu.style, { top: `${below ? b.bottom + 4 : b.top - 4 - menu.offsetHeight}px`, right: `${innerWidth - b.right}px` })
 }
 
 // ["38 box", "60 pcs"]: stock added up per unit name; totalText joins them ("38 box · 60 pcs").
@@ -293,14 +282,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             </tr>
           </thead>
           <tbody>
-            {products.map((p, i) => {
+            {products.map((p) => {
               const status = statusStyle[statusOf(p)]
-              const sellable = p.rows.some((r) => r.unit.price !== null)
               const openable = p.rows.some(canOpen)
               const last = lastReceived(p)
               const deliveries = p.rows.reduce((n, r) => n + r.deliveries, 0)
-              const menu = `stock-actions-${i}`
-              const menuItem = `block w-full px-4 py-2 text-left font-semibold hover:bg-navy-50 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent ${focus}`
               return (
                 <tr key={p.key} className="border-t border-navy-100 align-top hover:bg-navy-50/40">
                   {/* A coloured edge marks low and empty products while scanning. */}
@@ -323,21 +309,15 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                     <div className="text-slate-500">{deliveries.toLocaleString('en-US')} deliver{deliveries === 1 ? 'y' : 'ies'}</div>
                   </td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    <div className="flex justify-end gap-1">
+                    {/* Selling is switched off for now: SaleForm and kind 'sale' stay, so it can come back as one button. */}
+                    <div className="-my-1 flex justify-end gap-1">
+                      <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
                       <button
-                        onClick={() => setSelling({ product: p, kind: 'sale' })}
-                        disabled={!sellable}
-                        title={sellable ? undefined : 'Needs a price before it can be sold'}
-                        className={`rounded-sm border border-slate-400 bg-white px-3 py-1 font-semibold hover:bg-navy-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-white ${focus}`}
-                      >Sell</button>
-                      <button popoverTarget={menu} aria-label={`More actions for ${p.name}`} title="More actions" className={`rounded-sm px-2 py-1 hover:bg-navy-100 ${focus}`}>
-                        <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-current"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
-                      </button>
-                    </div>
-                    <div id={menu} popover="auto" onToggle={placeMenu} className="inset-auto m-0 w-56 rounded-lg border border-navy-100 bg-white py-1 text-left whitespace-normal shadow-lg">
-                      <button popoverTarget={menu} popoverTargetAction="hide" onClick={() => setSelling({ product: p, kind: 'use' })} className={menuItem}>Use</button>
-                      <button popoverTarget={menu} popoverTargetAction="hide" onClick={() => setOpening(p)} disabled={!openable} className={menuItem}>Open packs</button>
-                      {!openable && <p className="px-4 pb-2 text-xs text-slate-500">The owner hasn’t set what a pack holds or priced the smaller unit yet.</p>}
+                        onClick={() => setOpening(p)}
+                        disabled={!openable}
+                        title={openable ? undefined : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
+                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
+                      >Open packs</button>
                     </div>
                   </td>
                 </tr>
