@@ -286,7 +286,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               const status = statusStyle[statusOf(p)]
               const openable = p.rows.some(canOpen)
               const last = lastReceived(p)
-              const deliveries = p.rows.reduce((n, r) => n + r.deliveries, 0)
               return (
                 <tr key={p.key} className="border-t border-navy-100 align-top hover:bg-navy-50/40">
                   {/* A coloured edge marks low and empty products while scanning. */}
@@ -305,8 +304,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   {/* Always the current central price, so the owner's changes show here right away. */}
                   <td className={`${cell} text-right`}>{p.rows.map((r) => <div key={r.key}><Price price={r.unit.price} unit={r.unit.name} /></div>)}</td>
                   <td className={`${cell} whitespace-nowrap tabular-nums`}>
-                    <div>{last ? day(last) : '—'}</div>
-                    <div className="text-slate-500">{deliveries.toLocaleString('en-US')} deliver{deliveries === 1 ? 'y' : 'ies'}</div>
+                    {last ? day(last) : '—'}
                   </td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     {/* Selling is switched off for now: SaleForm and kind 'sale' stay, so it can come back as one button. */}
