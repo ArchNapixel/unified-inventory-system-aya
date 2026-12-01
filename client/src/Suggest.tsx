@@ -1,10 +1,9 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 
-export type Suggestion = { value: string; hint?: string }
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'list'> & {
   value: string
   onChange: (value: string) => void
-  options: (string | Suggestion)[]
+  options: string[]
 }
 
 // A text box with suggestions in a list right under it, narrowed as you type (anywhere in the text, any case; those
@@ -18,12 +17,11 @@ export default function Suggest({ value, onChange, options, onBlur, onKeyDown, r
   const [active, setActive] = useState(0)
 
   const q = value.trim().toLowerCase()
-  const starts = (s: Suggestion) => s.value.toLowerCase().startsWith(q)
+  const starts = (s: string) => s.toLowerCase().startsWith(q)
   const shown = options
-    .map((o) => (typeof o === 'string' ? { value: o } : o))
-    .filter((o) => o.value.toLowerCase().includes(q))
+    .filter((o) => o.toLowerCase().includes(q))
     .sort((a, b) => Number(starts(b)) - Number(starts(a)))
-  const visible = open && !readOnly && shown.length > 0 && !(shown.length === 1 && shown[0].value.toLowerCase() === q)
+  const visible = open && !readOnly && shown.length > 0 && !(shown.length === 1 && shown[0].toLowerCase() === q)
   const at = Math.min(active, shown.length - 1)
 
   useEffect(() => {
@@ -68,7 +66,7 @@ export default function Suggest({ value, onChange, options, onBlur, onKeyDown, r
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); if (visible) setActive(Math.min(at + 1, shown.length - 1)); else setOpen(true) }
           else if (e.key === 'ArrowUp' && visible) { e.preventDefault(); setActive(Math.max(at - 1, 0)) }
-          else if (e.key === 'Enter' && visible) { e.preventDefault(); pick(shown[at].value) }
+          else if (e.key === 'Enter' && visible) { e.preventDefault(); pick(shown[at]) }
           // Escape closes the list only, not the dialog around it.
           else if (e.key === 'Escape' && visible) { e.preventDefault(); e.stopPropagation(); setOpen(false) }
           onKeyDown?.(e)
@@ -91,12 +89,11 @@ export default function Suggest({ value, onChange, options, onBlur, onKeyDown, r
               // mousedown would move focus off the box (running its spelling fix) before the pick; preventDefault on
               // click stops a wrapping <label> from clicking the box again and reopening the list.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => { e.preventDefault(); pick(o.value) }}
+              onClick={(e) => { e.preventDefault(); pick(o) }}
               onMouseEnter={() => setActive(i)}
-              className={`cursor-pointer px-3 py-2 ${i === at ? 'bg-navy-50' : ''}`}
+              className={`cursor-pointer px-3 py-2 font-semibold ${i === at ? 'bg-navy-50' : ''}`}
             >
-              <span className="font-semibold">{o.value}</span>
-              {o.hint && <span className="ml-2 text-xs text-slate-500">{o.hint}</span>}
+              {o}
             </li>
           ))}
         </ul>
