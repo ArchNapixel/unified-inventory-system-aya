@@ -25,7 +25,8 @@ export default function Modal({ open, onClose, title, description, children, wid
     <dialog
       ref={ref}
       aria-label={title}
-      onClose={onClose}
+      // Only its own close: a dialog opened inside this one (a confirmation) fires close too, and React passes it up here.
+      onClose={(e) => { if (e.target === e.currentTarget) onClose() }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
       className={`m-auto w-[calc(100%-2rem)] ${wide ? 'max-w-5xl' : 'max-w-xl'} rounded-lg border border-navy-100 bg-white p-0 text-navy-900 shadow-xl backdrop:bg-navy-950/50`}
     >
