@@ -1,6 +1,7 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
 import { departmentMayUse } from './access.ts'
+import { amountError, isoDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -28,6 +29,9 @@ function friendly({ message, code, details }: DbError) {
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
   if (code === '23505' && details?.includes('(item_id, lower(name))')) return 'This item already has a unit with that name.'
+  // 22P02: an id that isn't a uuid (an edited URL or request); 22003: a number too large for its column.
+  if (code === '22P02') return 'That record no longer exists. Refresh the page and try again.'
+  if (code === '22003') return 'That number is too large. Check it and try again.'
   return message
 }
 
@@ -42,19 +46,35 @@ type Settings = {
   min_password_length: number
   session_hours: number
   currency: string
+  max_quantity: number
+  max_price: number
+  max_contents: number
+  max_name_length: number
+  max_code_length: number
+  max_unit_length: number
+  max_supplier_length: number
+  max_note_length: number
+  max_department_name_length: number
+  max_department_code_length: number
+  max_search_length: number
+  login_max_attempts: number
+  login_lockout_minutes: number
 }
-const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency'
+const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
+  + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
+  + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
   if (error) throw new Error(`Settings could not be loaded: ${error.message}`)
-  return data as Settings
+  return data as unknown as Settings // the column list is built from pieces, which supabase-js can't type
 }
 const historyLimit = async () => (await getSettings()).history_limit
 const n = (x: number) => x.toLocaleString('en-US')
 const shortPassword = async (p: unknown) => {
   const min = (await getSettings()).min_password_length
-  return typeof p !== 'string' || p.length < min ? `Use a password of at least ${n(min)} characters.` : null
+  if (typeof p !== 'string' || p.length < min) return `Use a password of at least ${n(min)} characters.`
+  return p.length > maxPassword ? `Use a password of ${n(maxPassword)} characters or fewer.` : null
 }
 
 const send = (res: express.Response, { data, error }: { data: unknown; error: DbError | null }) =>
@@ -62,11 +82,28 @@ const send = (res: express.Response, { data, error }: { data: unknown; error: Db
 
 // Accepts a username or an email; returns the email Supabase Auth knows the user by.
 async function emailFor(login: unknown) {
-  if (typeof login !== 'string' || !login.trim()) return null
+  if (typeof login !== 'string' || !login.trim() || login.length > maxLogin) return null
   if (login.includes('@')) return login.trim()
   const { data } = await db.from('profiles').select('id').eq('username', login.trim().toLowerCase()).maybeSingle()
   return data && ((await auth.admin.getUserById(data.id)).data.user?.email ?? null)
 }
+
+// Sign-in lockout: failed sign-ins and reset-link requests count per account (its email, so a username and its email
+// share one count; an unknown login counts as typed). At `login_max_attempts` within `login_lockout_minutes`
+// (Settings), that login waits. A successful sign-in clears its count.
+// ponytail: a window that slides from the oldest counted attempt, not a fixed lock from the last one.
+const attemptKey = (email: string | null, login: unknown) => (email ?? text(login)?.slice(0, maxLogin) ?? '').toLowerCase()
+async function lockedOut(key: string) {
+  const { login_max_attempts: max, login_lockout_minutes: minutes } = await getSettings()
+  const since = new Date(Date.now() - minutes * 60_000).toISOString()
+  // Older attempts no longer count for anyone.
+  await db.from('login_attempts').delete().lt('at', since)
+  const { count, error } = await db.from('login_attempts').select('id', { count: 'exact', head: true }).eq('login', key).gte('at', since)
+  if (error) throw new Error(`Sign-in attempts could not be checked: ${error.message}`)
+  return (count ?? 0) >= max ? `Too many tries. Wait ${n(minutes)} minutes, then try again.` : null
+}
+const countAttempt = (key: string) => db.from('login_attempts').insert({ login: key })
+const mismatch = 'That username or email and password don’t match. Try again.'
 
 async function userFor(token: unknown) {
   return typeof token === 'string' && token ? (await auth.getUser(token)).data.user : null
@@ -107,9 +144,14 @@ async function keepSignedIn(res: express.Response, s: { access_token: string; re
   return true
 }
 
-async function signIn(res: express.Response, email: string, password: string) {
+// `key` (attemptKey): a failure counts toward the lockout and a success clears it.
+async function signIn(res: express.Response, email: string, password: string, key: string) {
   const result = await auth.signInWithPassword({ email, password })
-  if (result.error) return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
+  if (result.error) {
+    await countAttempt(key)
+    return res.status(400).json({ error: mismatch })
+  }
+  await db.from('login_attempts').delete().eq('login', key)
   const { active, ...s } = await session(result.data.session.access_token, result.data.user)
   if (!active) {
     await auth.admin.signOut(result.data.session.access_token, 'local')
@@ -122,8 +164,15 @@ async function signIn(res: express.Response, email: string, password: string) {
 app.post('/api/login', async (req, res) => {
   const { login, password } = req.body ?? {}
   const email = await emailFor(login)
-  if (!email || typeof password !== 'string') return res.status(400).json({ error: 'That username or email and password don’t match. Try again.' })
-  await signIn(res, email, password)
+  const key = attemptKey(email, login)
+  if (!key || typeof password !== 'string' || password.length > maxPassword) return res.status(400).json({ error: mismatch })
+  const locked = await lockedOut(key)
+  if (locked) return res.status(429).json({ error: locked })
+  if (!email) {
+    await countAttempt(key)
+    return res.status(400).json({ error: mismatch })
+  }
+  await signIn(res, email, password, key)
 })
 
 // A new access token from the cookie's refresh token. Supabase swaps the refresh token for a new one each time,
@@ -154,9 +203,16 @@ app.post('/api/auth/logout', async (req, res) => {
   res.json({ ok: true })
 })
 
-// Always answers the same way, so the form can't be used to find out which accounts exist.
+// Always answers the same way, so the form can't be used to find out which accounts exist. Each request counts toward
+// the sign-in lockout, so it can't flood an inbox; a locked login is told to wait (unknown logins lock the same way).
 app.post('/api/forgot-password', async (req, res) => {
   const email = await emailFor(req.body?.login)
+  const key = attemptKey(email, req.body?.login)
+  if (key) {
+    const locked = await lockedOut(key)
+    if (locked) return res.status(429).json({ error: locked })
+    await countAttempt(key)
+  }
   if (email) {
     const { error } = await auth.resetPasswordForEmail(email, { redirectTo: clientUrl })
     if (error) console.error('reset email failed:', error.message)
@@ -175,7 +231,7 @@ app.post('/api/reset-password', async (req, res) => {
   if (error) return res.status(400).json({ error: error.message })
   // Other signed-in browsers end; this one signs in with the new password, so it stays signed in like any other.
   await endSessions(user.id)
-  await signIn(res, user.email!, password)
+  await signIn(res, user.email!, password, user.email!.toLowerCase())
 })
 
 // Signs the user out everywhere: their refresh tokens stop working and so do their current access tokens.
@@ -202,7 +258,6 @@ app.use('/api', async (req, res, next) => {
 
 // Every write carries the signed-in user so the audit trigger can record who made the change.
 const actor = (res: express.Response) => ['x-user-id', res.locals.userId] as const
-const text = (v: unknown) => (typeof v === 'string' && v.trim()) || null
 
 // Items come with their units; each unit carries its price and its stock at the central inventory.
 const itemColumns = '*, added_by:profiles(username), units:item_units(id, name, contains, contains_unit_id, decimals, price, created_at, stock:stock_balances(quantity, department_id))'
@@ -227,11 +282,13 @@ app.get('/api/items', async (_req, res) => {
   send(res, result.error ? result : { data: result.data.map(toItem), error: null })
 })
 
-// A price from a form: '' or null = not priced yet; otherwise 0 or more, rounded to cents.
-function priceField(raw: unknown) {
-  const price = raw === null || raw === undefined || raw === '' ? null : Number(raw)
-  if (price !== null && !(Number.isFinite(price) && price >= 0)) return { error: 'Enter a price of 0 or more.' }
-  return { price: price === null ? null : Math.round(price * 100) / 100 }
+// A price from a form: '' or null = not priced yet; otherwise 0 up to `max` (Settings), rounded to cents.
+function priceField(raw: unknown, max: number) {
+  if (raw === null || raw === undefined || raw === '') return { price: null }
+  const typed = num(raw)
+  const price = typed === null ? null : Math.round(typed * 100) / 100
+  const error = amountError(price, max, { what: 'a price', zero: true, places: 2 })
+  return error ? { error } : { price }
 }
 
 type UnitChange = { id: string; price?: unknown; contains?: unknown; contains_unit_id?: unknown; decimals?: unknown }
@@ -243,6 +300,7 @@ type UnitChange = { id: string; price?: unknown; contains?: unknown; contains_un
 app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
+  const limits = await getSettings()
   const fields: { name?: string; product_code?: string | null; brand?: string; type?: string } = {}
   if ('name' in body) {
     const name = text(body.name)
@@ -256,6 +314,9 @@ app.patch('/api/items/:id', async (req, res) => {
     if (!value) return res.status(400).json({ error: 'Enter the brand and type.' })
     fields[key] = value
   }
+  const long = tooLong(['the name', fields.name, limits.max_name_length], ['the brand', fields.brand, limits.max_name_length],
+    ['the type', fields.type, limits.max_name_length], ['the product code', fields.product_code, limits.max_code_length])
+  if (long) return res.status(400).json({ error: long })
 
   const { data: units, error } = await db.from('item_units').select('id, name, price, contains, contains_unit_id, decimals').eq('item_id', req.params.id)
   if (error) return send(res, { data: null, error })
@@ -268,31 +329,37 @@ app.patch('/api/items/:id', async (req, res) => {
   if (body.new_unit) {
     const name = text(body.new_unit.name)
     if (name) {
+      const long = tooLong(['the unit name', name, limits.max_unit_length])
+      if (long) return res.status(400).json({ error: long })
       if (units.some((u) => u.name.toLowerCase() === name.toLowerCase())) return res.status(400).json({ error: 'This item already has a unit with that name.' })
-      const p = priceField(body.new_unit.price)
+      const p = priceField(body.new_unit.price, limits.max_price)
       if (p.error) return res.status(400).json({ error: `${name}: ${p.error}` })
-      const decimals = (await getSettings()).decimal_units.some((u) => u.toLowerCase() === name.toLowerCase())
+      const decimals = limits.decimal_units.some((u) => u.toLowerCase() === name.toLowerCase())
       newUnit = { name, price: p.price ?? null, decimals }
       byId.set('new', { id: 'new', name, price: null, contains: null, contains_unit_id: null, decimals })
     }
   }
+  // Numbers come back from the database as strings or numbers.
+  const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b))
   const changes: [string, Record<string, unknown>][] = []
   for (const change of (Array.isArray(body.units) ? body.units : []) as UnitChange[]) {
     const unit = change.id === 'new' ? undefined : byId.get(change.id)
     if (!unit) return res.status(400).json({ error: 'That unit no longer exists. Refresh the page and try again.' })
     const update: Record<string, unknown> = {}
+    // The maximums in Settings apply to new values only: a price saved before a lower maximum doesn't block the form.
     if ('price' in change) {
-      const p = priceField(change.price)
-      if (p.error) return res.status(400).json({ error: `${unit.name}: ${p.error}` })
-      update.price = p.price
+      const p = priceField(change.price, limits.max_price)
+      if (p.error && !same(num(change.price), unit.price)) return res.status(400).json({ error: `${unit.name}: ${p.error}` })
+      if (!p.error) update.price = p.price
     }
     if ('contains_unit_id' in change) {
       const inner = text(change.contains_unit_id)
       if (!inner) Object.assign(update, { contains: null, contains_unit_id: null })
       else {
-        const contains = Number(change.contains)
+        const contains = num(change.contains)
         if (!byId.has(inner)) return res.status(400).json({ error: 'Choose one of this item’s units.' })
-        if (!(Number.isFinite(contains) && contains > 0)) return res.status(400).json({ error: `Enter how many are in 1 ${unit.name}.` })
+        const bad = amountError(contains, limits.max_contents, { what: `how many are in 1 ${unit.name}` })
+        if (bad && !(same(contains, unit.contains) && inner === unit.contains_unit_id)) return res.status(400).json({ error: bad })
         // Following "contains" from the inner unit must never lead back here (box → pc → box).
         const next = (id: string) => (id === change.id ? inner : byId.get(id)?.contains_unit_id ?? null)
         for (let at: string | null = inner, steps = 0; at; at = next(at), steps++) {
@@ -303,8 +370,7 @@ app.patch('/api/items/:id', async (req, res) => {
       }
     }
     if ('decimals' in change) update.decimals = change.decimals === true
-    // Drop what's unchanged (numbers come back from the database as strings or numbers).
-    const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null) || (a != null && b != null && Number(a) === Number(b))
+    // Drop what's unchanged.
     for (const key of Object.keys(update)) if (same(update[key], saved.get(change.id)?.[key])) delete update[key]
     if (Object.keys(update).length) changes.push([change.id, update])
   }
@@ -395,7 +461,10 @@ app.get('/api/items/:id/movements', async (req, res) => {
 // Returns the reversal.
 app.post('/api/movements/:id/reverse', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can reverse entries.' })
-  const { data, error } = await db.rpc('reverse_entry', { p_entry_id: req.params.id, p_reason: text(req.body?.reason), p_user: res.locals.userId }).setHeader(...actor(res))
+  const reason = text(req.body?.reason)
+  const long = tooLong(['the reason', reason, (await getSettings()).max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const { data, error } = await db.rpc('reverse_entry', { p_entry_id: req.params.id, p_reason: reason, p_user: res.locals.userId }).setHeader(...actor(res))
   if (error) return send(res, { data, error })
   send(res, await movement(data))
 })
@@ -418,12 +487,20 @@ app.post('/api/supply-in', async (req, res) => {
   if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
   const unitName = text(unit)
   if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
-  const qty = Number(quantity)
-  if (!(Number.isFinite(qty) && qty > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  const limits = await getSettings()
   const innerName = text(inner_unit)
-  const holds = innerName ? Number(contains) : null
-  if (holds !== null && !(Number.isFinite(holds) && holds > 0)) return res.status(400).json({ error: `Enter how many ${innerName} are in 1 ${unitName}.` })
-  const decimalUnits = (await getSettings()).decimal_units.map((u) => u.toLowerCase())
+  const long = tooLong(['the name', text(name), limits.max_name_length], ['the brand', text(brand), limits.max_name_length],
+    ['the type', text(type), limits.max_name_length], ['the product code', text(product_code), limits.max_code_length],
+    ['the unit', unitName, limits.max_unit_length], ['the smaller unit', innerName, limits.max_unit_length],
+    ['the supplier', text(supplier), limits.max_supplier_length], ['the note', text(note), limits.max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const qty = num(quantity)
+  const badQty = amountError(qty, limits.max_quantity, { what: 'a quantity' })
+  if (badQty) return res.status(400).json({ error: badQty })
+  const holds = innerName ? num(contains) : null
+  const badHolds = innerName && amountError(holds, limits.max_contents, { what: `how many ${innerName} are in 1 ${unitName}` })
+  if (badHolds) return res.status(400).json({ error: badHolds })
+  const decimalUnits = limits.decimal_units.map((u) => u.toLowerCase())
   const { data: entryId, error } = await db.rpc('receive_stock', {
     p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_brand: text(brand), p_type: text(type), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
     p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
@@ -455,8 +532,13 @@ app.post('/api/supply-out', async (req, res) => {
   if (!text(department_id)) return res.status(400).json({ error: 'Choose the department receiving the stock.' })
   if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to release.' })
   if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Release up to ${n(maxReleaseLines)} lines at a time. Split the list and send the rest after.` })
-  const clean = lines.map((l) => ({ unit_id: text(l?.unit_id), quantity: Number(l?.quantity) }))
-  if (clean.some((l) => !l.unit_id || !(Number.isFinite(l.quantity) && l.quantity > 0))) return res.status(400).json({ error: 'Every line needs a quantity above 0.' })
+  const limits = await getSettings()
+  const long = tooLong(['the note', text(note), limits.max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const clean = lines.map((l) => ({ unit_id: text(l?.unit_id), quantity: num(l?.quantity) }))
+  if (clean.some((l) => !l.unit_id)) return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
+  const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean)
+  if (bad) return res.status(400).json({ error: `On every line: ${bad}` })
   if (new Set(clean.map((l) => l.unit_id)).size < clean.length) return res.status(400).json({ error: 'An item’s unit is on the list twice. Refresh the page and try again.' })
   const { data, error } = await db.rpc('release_many', {
     p_department_id: department_id, p_lines: clean, p_note: text(note), p_user: res.locals.userId,
@@ -474,10 +556,17 @@ app.post('/api/departments/:id/open', async (req, res) => {
     return res.status(403).json({ error: 'Only admins and the department’s own staff can open packs.' })
   const { unit_id, count, actual, note } = req.body ?? {}
   if (!text(unit_id)) return res.status(400).json({ error: 'Choose what to open.' })
-  const n = Number(count)
-  if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter how many to open.' })
-  const found = actual === '' || actual === null || actual === undefined ? null : Number(actual)
-  if (found !== null && !(Number.isFinite(found) && found >= 0)) return res.status(400).json({ error: 'Enter the count found, 0 or more.' })
+  const limits = await getSettings()
+  const n = num(count)
+  const bad = amountError(n, limits.max_quantity, { what: 'how many to open' })
+  if (bad) return res.status(400).json({ error: bad })
+  // At most the expected count: open_pack checks that, since it knows what a pack holds.
+  const blank = actual === '' || actual === null || actual === undefined
+  const found = blank ? null : num(actual)
+  const badFound = !blank && amountError(found, Number.MAX_SAFE_INTEGER, { what: 'the count found', zero: true })
+  if (badFound) return res.status(400).json({ error: badFound })
+  const long = tooLong(['the note', text(note), limits.max_note_length])
+  if (long) return res.status(400).json({ error: long })
   const { data, error } = await db.rpc('open_pack', {
     p_department_id: req.params.id, p_unit_id: unit_id, p_count: n, p_actual: found, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
@@ -493,10 +582,13 @@ app.post('/api/departments/:id/sales', async (req, res) => {
     return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
   // `unit_ids`: a merged row's units, oldest item first; record_sale_fifo takes from them in that order.
   const { unit_ids, quantity, kind, note } = req.body ?? {}
-  if (!Array.isArray(unit_ids) || !unit_ids.length || !unit_ids.every((u) => text(u))) return res.status(400).json({ error: 'Choose what was sold or used.' })
+  // At most 1,000 units: a technical cap on the request, far above any brand + type group's size.
+  if (!Array.isArray(unit_ids) || !unit_ids.length || unit_ids.length > 1000 || !unit_ids.every((u) => text(u))) return res.status(400).json({ error: 'Choose what was sold or used.' })
   if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
-  const n = Number(quantity)
-  if (!(Number.isFinite(n) && n > 0)) return res.status(400).json({ error: 'Enter a quantity above 0.' })
+  const limits = await getSettings()
+  const n = num(quantity)
+  const bad = amountError(n, limits.max_quantity, { what: 'a quantity' }) ?? tooLong(['the note', text(note), limits.max_note_length])
+  if (bad) return res.status(400).json({ error: bad })
   const { data, error } = await db.rpc('record_sale_fifo', {
     p_department_id: req.params.id, p_unit_ids: unit_ids, p_quantity: n, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
@@ -600,25 +692,27 @@ app.get('/api/departments/:id/history', async (req, res) => {
 })
 
 // Validates name/code/active from the body; returns only the fields that were sent.
-function departmentFields(body: Record<string, unknown>) {
+async function departmentFields(body: Record<string, unknown>) {
   const fields: { name?: string; code?: string | null; active?: boolean } = {}
   if ('name' in body) {
-    if (typeof body.name !== 'string' || !body.name.trim()) return 'Enter a department name.'
-    fields.name = body.name.trim()
+    const name = text(body.name)
+    if (!name) return 'Enter a department name.'
+    fields.name = name
   }
-  if ('code' in body) fields.code = (typeof body.code === 'string' && body.code.trim()) || null
+  if ('code' in body) fields.code = text(body.code)
   if ('active' in body) fields.active = body.active === true
-  return fields
+  const limits = await getSettings()
+  return tooLong(['the name', fields.name, limits.max_department_name_length], ['the code', fields.code, limits.max_department_code_length]) ?? fields
 }
 
 app.post('/api/departments', async (req, res) => {
-  const fields = departmentFields({ name: '', ...req.body })
+  const fields = await departmentFields({ name: '', ...req.body })
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   send(res, await db.from('departments').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select(departmentColumns).eq(...releasesOnly).single())
 })
 
 app.patch('/api/departments/:id', async (req, res) => {
-  const fields = departmentFields(req.body ?? {})
+  const fields = await departmentFields(req.body ?? {})
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   send(res, await db.from('departments').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(departmentColumns).eq(...releasesOnly).single())
 })
@@ -659,8 +753,14 @@ async function withLines(result: { data: unknown; error: DbError | null }) {
 // ponytail: newest `history_limit` rows only (Settings); add paging when the log outgrows that.
 app.get('/api/audit-log', async (req, res) => {
   const { from, to, user, q, table, action } = req.query
+  // Dates are exact ISO timestamps (the client sends toISOString); `to` can't be before `from`.
+  if ((from && !isoDate(from)) || (to && !isoDate(to))) return res.status(400).json({ error: 'Enter a valid date.' })
+  if (typeof from === 'string' && typeof to === 'string' && from && to && to < from) return res.status(400).json({ error: 'The end date can’t be before the start date.' })
+  const limits = await getSettings()
+  const long = tooLong(['the search', typeof q === 'string' ? q : null, limits.max_search_length], ['the user', typeof user === 'string' ? user : null, limits.max_search_length])
+  if (long) return res.status(400).json({ error: long })
   const columns: string = `*, user:profiles${user ? '!inner' : ''}(username)`
-  let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(await historyLimit())
+  let query = db.from('audit_log').select(columns).order('at', { ascending: false }).limit(limits.history_limit)
   if (typeof from === 'string' && from) query = query.gte('at', from)
   if (typeof to === 'string' && to) query = query.lt('at', to)
   if (typeof user === 'string' && user) query = query.eq('user.username', user)
@@ -690,13 +790,16 @@ app.use('/api/accounts', (_req, res, next) => {
 
 const accountColumns = 'id, username, role, active, department_id, department:departments!department_id(name)'
 
-// Usernames sign in in place of an email, so no '@' and no spaces.
+// Usernames sign in in place of an email (usernameError). `current` is the account's username now: an older one that
+// doesn't fit today's rule can still be kept.
 // Department staff need a department (`department_id`); setting any other role clears it.
-async function accountFields(body: Record<string, unknown>) {
+async function accountFields(body: Record<string, unknown>, current?: string) {
   const fields: { username?: string; role?: string; active?: boolean; department_id?: string | null } = {}
   if ('username' in body) {
     const username = text(body.username)?.toLowerCase()
-    if (!username || /[@\s]/.test(username)) return 'Enter a username without spaces or @.'
+    if (!username) return 'Enter a username.'
+    const bad = username === current ? null : usernameError(username)
+    if (bad) return bad
     fields.username = username
   }
   if ('role' in body) {
@@ -737,7 +840,10 @@ app.post('/api/accounts', async (req, res) => {
 // Change username, role, active and/or (when `password` is non-empty) the password.
 app.patch('/api/accounts/:id', async (req, res) => {
   const { password, ...rest } = req.body ?? {}
-  const fields = await accountFields(rest)
+  const current = await db.from('profiles').select('username').eq('id', req.params.id).maybeSingle()
+  if (current.error) return send(res, current)
+  if (!current.data) return res.status(404).json({ error: 'That account no longer exists. Refresh the page and try again.' })
+  const fields = await accountFields(rest, current.data.username)
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   const tooShort = password ? await shortPassword(password) : null
   if (tooShort) return res.status(400).json({ error: tooShort })
@@ -764,29 +870,54 @@ const settingRanges = {
   page_size: ['Rows per page', 5, 50],
   min_password_length: ['Minimum password length', 6, 72],
   session_hours: ['Hours to stay signed in', 1, 168],
+  max_quantity: ['Largest quantity per entry', 1, 1_000_000_000],
+  max_price: ['Highest price', 1, 1_000_000_000],
+  max_contents: ['Most a pack can hold', 1, 1_000_000],
+  max_name_length: ['Item name, brand and type length', 10, 500],
+  max_code_length: ['Product code length', 3, 100],
+  max_unit_length: ['Unit name length', 2, 50],
+  max_supplier_length: ['Supplier length', 10, 500],
+  max_note_length: ['Note and reason length', 50, 5_000],
+  max_department_name_length: ['Department name length', 10, 500],
+  max_department_code_length: ['Department code length', 2, 50],
+  max_search_length: ['Search length', 10, 500],
+  login_max_attempts: ['Sign-in tries before a wait', 1, 20],
+  login_lockout_minutes: ['Minutes to wait after too many tries', 1, 1_440],
 } as const
 
-// Validates the settings sent in `body`; returns only those fields, or an error message.
-function settingsFields(body: Record<string, unknown>) {
+// Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.
+function settingsFields(body: Record<string, unknown>, current: Settings) {
   const fields: Partial<Settings> = {}
   for (const [key, [label, min, max]] of Object.entries(settingRanges)) {
     if (!(key in body)) continue
-    const value = Number(body[key])
-    if (!Number.isInteger(value) || value < min || value > max) return `${label} must be a whole number from ${n(min)} to ${n(max)}.`
+    const value = num(body[key])
+    if (value === null || !Number.isInteger(value) || value < min || value > max) return `${label} must be a whole number from ${n(min)} to ${n(max)}.`
     fields[key as keyof typeof settingRanges] = value
   }
+  const unitLength = fields.max_unit_length ?? current.max_unit_length
+  const unitList = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(text).filter((u): u is string => !!u))] : [])
+  const listError = (label: string, list: string[]) => list.length > maxListItems
+    ? `List up to ${n(maxListItems)} ${label}.`
+    : tooLong(...list.map((u) => [`each unit`, u, unitLength] as [string, string, number]))
   if ('units' in body) {
-    const units = Array.isArray(body.units) ? [...new Set(body.units.map(text).filter((u): u is string => !!u))] : []
+    const units = unitList(body.units)
     if (!units.length) return 'Add at least one unit.'
+    const bad = listError('unit suggestions', units)
+    if (bad) return bad
     fields.units = units
   }
   // May be empty: then no new unit allows decimals.
   if ('decimal_units' in body) {
-    fields.decimal_units = Array.isArray(body.decimal_units) ? [...new Set(body.decimal_units.map(text).filter((u): u is string => !!u))] : []
+    const units = unitList(body.decimal_units)
+    const bad = listError('units that allow decimals', units)
+    if (bad) return bad
+    fields.decimal_units = units
   }
   if ('default_unit' in body) {
     const unit = text(body.default_unit)
     if (!unit) return 'Enter the default unit.'
+    const bad = tooLong(['the default unit', unit, unitLength])
+    if (bad) return bad
     fields.default_unit = unit
   }
   if ('currency' in body) {
@@ -799,7 +930,7 @@ function settingsFields(body: Record<string, unknown>) {
 
 app.patch('/api/settings', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can change settings.' })
-  const fields = settingsFields(req.body ?? {})
+  const fields = settingsFields(req.body ?? {}, await getSettings())
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   send(res, await db.from('settings').update(fields).setHeader(...actor(res)).eq('singleton', true).select(settingsColumns).single())
 })

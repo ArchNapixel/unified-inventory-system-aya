@@ -1,14 +1,20 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { api, money, settings, type Settings as SettingsType } from './api'
-import { field, primaryButton, Toast } from './Modal'
+import { field, numberKeys, primaryButton, Toast } from './Modal'
 
 type Row = { name: keyof SettingsType; label: string; hint?: string; input: (props: { defaultValue: string }) => ReactNode }
 
 const range = (min: number, max: number) => `${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}.`
 const numberInput = (name: string, min: number, max: number) => ({ defaultValue }: { defaultValue: string }) =>
-  <input id={name} name={name} type="number" required min={min} max={max} step={1} inputMode="numeric" defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+  <input id={name} name={name} type="number" required min={min} max={max} step={1} inputMode="numeric" onKeyDown={numberKeys} defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+// Unit lists are comma-separated, so their box allows a full list of the longest unit names.
 const textInput = (name: string, required = true) => ({ defaultValue }: { defaultValue: string }) =>
-  <input id={name} name={name} required={required} defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+  <input id={name} name={name} required={required} maxLength={50 * (settings.max_unit_length + 2)} defaultValue={defaultValue} className={`${field} sm:mt-0`} />
+// A number setting with its allowed range in the hint; the server checks the same range.
+const numberRow = (name: keyof SettingsType, label: string, hint: string, min: number, max: number): Row =>
+  ({ name, label, hint: `${hint} ${range(min, max)}`, input: numberInput(name, min, max) })
+const lengthRow = (name: keyof SettingsType, label: string, min: number, max: number) =>
+  numberRow(name, label, 'Characters.', min, max)
 // Settings that are lists, typed as comma-separated text.
 const lists = ['units', 'decimal_units']
 
@@ -27,12 +33,31 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
         hint: 'A new unit with one of these names accepts quantities like 2.5, separated by commas. Units already added keep their setting; change it in Edit item.',
         input: textInput('decimal_units', false),
       },
+      numberRow('max_quantity', 'Largest quantity per entry', 'The most one delivery, release, sale, use or opening can record, in any unit. Stops typos like 10000 for 100.', 1, 1_000_000_000),
+      numberRow('max_contents', 'Most a pack can hold', 'The highest “1 box holds …” count.', 1, 1_000_000),
     ],
   },
   {
     id: 'pricing',
     title: 'Pricing',
-    rows: [{ name: 'currency', label: 'Currency', input: () => null }], // rendered by CurrencyRow for the live preview
+    rows: [
+      { name: 'currency', label: 'Currency', input: () => null }, // rendered by CurrencyRow for the live preview
+      numberRow('max_price', 'Highest price per unit', 'Prices above this are refused. Prices already saved stay as they are.', 1, 1_000_000_000),
+    ],
+  },
+  {
+    id: 'text',
+    title: 'Text lengths',
+    rows: [
+      lengthRow('max_name_length', 'Item name, brand and type', 10, 500),
+      lengthRow('max_code_length', 'Product code', 3, 100),
+      lengthRow('max_unit_length', 'Unit name', 2, 50),
+      lengthRow('max_supplier_length', 'Supplier', 10, 500),
+      lengthRow('max_note_length', 'Notes and reasons', 50, 5_000),
+      lengthRow('max_department_name_length', 'Department name', 10, 500),
+      lengthRow('max_department_code_length', 'Department code', 2, 50),
+      lengthRow('max_search_length', 'Search boxes', 10, 500),
+    ],
   },
   {
     id: 'lists',
@@ -49,6 +74,8 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
     rows: [
       { name: 'min_password_length', label: 'Minimum password length', hint: `Applies to new accounts and password changes. ${range(6, 72)}`, input: numberInput('min_password_length', 6, 72) },
       { name: 'session_hours', label: 'Stay signed in for (hours)', hint: `After this long since entering their password, people are asked to sign in again. What they’ve typed is kept. ${range(1, 168)}`, input: numberInput('session_hours', 1, 168) },
+      numberRow('login_max_attempts', 'Sign-in tries before a wait', 'Wrong passwords and reset-link requests for one username or email. Then that login waits.', 1, 20),
+      numberRow('login_lockout_minutes', 'Minutes to wait after too many tries', 'Tries older than this stop counting.', 1, 1_440),
     ],
   },
 ]

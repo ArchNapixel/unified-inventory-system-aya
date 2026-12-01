@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType, useChanges } from './api'
+import { api, maxPassword, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType, useChanges } from './api'
 import Login from './Login'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 import Dashboard from './Dashboard'
@@ -117,7 +117,7 @@ function SignInAgain({ username, onLogout }: { username: string; onLogout: () =>
         </label>
         <label className="mb-4 block text-sm font-semibold">
           Password
-          <input name="password" type="password" required autoFocus autoComplete="current-password" className={field} />
+          <input name="password" type="password" required maxLength={maxPassword} autoFocus autoComplete="current-password" className={field} />
         </label>
         {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
         <div className="flex flex-wrap gap-3">

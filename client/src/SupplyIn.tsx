@@ -4,7 +4,7 @@ import { useItemName } from './ItemTable'
 import Suggest from './Suggest'
 import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import { field, primaryButton, secondaryButton, Toast } from './Modal'
+import { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
 import { ordered, qty, stockText } from './units'
 
@@ -176,12 +176,12 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     <form onSubmit={add}>
       <label className="mb-4 block text-sm font-semibold">
         Product code <span className="font-normal text-slate-400">(optional)</span>
-        <input name="product_code" autoFocus autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
+        <input name="product_code" maxLength={settings.max_code_length} autoFocus autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
       </label>
       <label className="mb-1 block text-sm font-semibold">
         Item name
         <Suggest
-          name="name" required value={name} readOnly={!!byCode} onChange={(v) => nameBox.onChange({ target: { value: v } })}
+          name="name" required maxLength={settings.max_name_length} value={name} readOnly={!!byCode} onChange={(v) => nameBox.onChange({ target: { value: v } })}
           onBlur={byCode ? undefined : nameLeft} className={`${field} read-only:bg-slate-100`}
           options={[...new Set(items?.map((i) => i.name))]}
         />
@@ -201,25 +201,25 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           Brand
           {existing
             ? <input value={brand} readOnly className={`${field} bg-slate-100`} />
-            : <Suggest name="brand" required options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
+            : <Suggest name="brand" required maxLength={settings.max_name_length} options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
           {!existing && brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
           {existing
             ? <input value={type} readOnly className={`${field} bg-slate-100`} />
-            : <Suggest name="type" required options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
+            : <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
           {!existing && typeBox.note}
         </label>
       </div>
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
           Quantity
-          <input name="quantity" type="number" min={decimals ? 0.001 : 1} step={decimals ? 'any' : 1} inputMode={decimals ? 'decimal' : 'numeric'} required className={field} />
+          <input name="quantity" type="number" min={decimals ? 0.001 : 1} max={settings.max_quantity} onKeyDown={numberKeys} step={decimals ? 'any' : 1} inputMode={decimals ? 'decimal' : 'numeric'} required className={field} />
         </label>
         <label className="block text-sm font-semibold">
           Unit
-          <Suggest name="unit" required options={existing ? ordered(existing.units).map((u) => u.name) : settings.units} value={unit} onChange={setTypedUnit} className={field} />
+          <Suggest name="unit" required maxLength={settings.max_unit_length} options={existing ? ordered(existing.units).map((u) => u.name) : settings.units} value={unit} onChange={setTypedUnit} className={field} />
         </label>
       </div>
       {inner ? (
@@ -231,9 +231,9 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           <legend className="text-sm font-semibold">Pack contents <span className="font-normal text-slate-400">(optional)</span></legend>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
             <span>1 {unit.trim() || 'unit'} holds</span>
-            <input name="contains" type="number" min={0.001} step="any" inputMode="decimal" value={holds} onChange={(e) => setHolds(e.target.value)} aria-label={`How many in 1 ${unit.trim() || 'unit'}`} placeholder="20" className={`${inline} w-28`} />
+            <input name="contains" type="number" min={0.001} max={settings.max_contents} onKeyDown={numberKeys} step="any" inputMode="decimal" value={holds} onChange={(e) => setHolds(e.target.value)} aria-label={`How many in 1 ${unit.trim() || 'unit'}`} placeholder="20" className={`${inline} w-28`} />
             <Suggest
-              name="inner_unit" required={!!holds} value={innerUnit} onChange={setInnerUnit} aria-label="Smaller unit inside it" placeholder="pcs" className={`${inline} w-32`}
+              name="inner_unit" required={!!holds} maxLength={settings.max_unit_length} value={innerUnit} onChange={setInnerUnit} aria-label="Smaller unit inside it" placeholder="pcs" className={`${inline} w-32`}
               options={[...new Set([...(existing?.units.map((u) => u.name) ?? []), ...settings.units])]}
             />
           </div>
@@ -241,7 +241,7 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
       )}
       <label className="mb-6 block text-sm font-semibold">
         Supplier <span className="font-normal text-slate-400">(optional)</span>
-        <input name="supplier" className={field} />
+        <input name="supplier" maxLength={settings.max_supplier_length} className={field} />
       </label>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}

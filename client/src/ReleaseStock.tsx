@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, post, savedSession, type Department, type Item, type Unit, useChanges } from './api'
+import { api, post, savedSession, settings, type Department, type Item, type Unit, useChanges } from './api'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
-import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
+import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { inStock, missingSetup, ordered, qty, stockText } from './units'
 
 // One unit of one item on the list. `quantity` is what's typed, so a half-typed number isn't lost.
@@ -21,6 +21,8 @@ function lineProblem(unit: Unit | undefined, typed: string) {
   if (typed.trim() === '' || !Number.isFinite(n) || n <= 0) return 'Enter a quantity above 0.'
   if (!unit.decimals && n !== Math.trunc(n)) return `${unit.name} can’t be split. Enter a whole number.`
   if (n > unit.stock) return `Only ${qty(unit.stock)} ${unit.name} in stock.`
+  if (n > settings.max_quantity) return `Release up to ${qty(settings.max_quantity)} at a time (Settings).`
+  if (Number(n.toFixed(3)) !== n) return 'Use at most 3 decimal places.'
   return null
 }
 
@@ -72,13 +74,14 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const addable = (i: Item) => !missingSetup(i).length && !fullyAdded(i)
 
   const update = (change: Partial<Draft>) => setDraft((d) => ({ ...d, ...change }))
-  // Adds every unit of the items that has stock, at its full stock; units already on the list stay as they are.
+  // Adds every unit of the items that has stock, at its full stock (up to the largest quantity per entry in Settings);
+  // units already on the list stay as they are.
   function add(list: Item[]) {
     setDone('')
     setDraft((d) => {
       const have = new Set(d.lines.map((l) => l.unit_id))
       const extra = list.filter((i) => !missingSetup(i).length).flatMap((i) =>
-        ordered(i.units).filter((u) => u.stock > 0 && !have.has(u.id)).map((u) => ({ item_id: i.id, unit_id: u.id, quantity: String(u.stock) })))
+        ordered(i.units).filter((u) => u.stock > 0 && !have.has(u.id)).map((u) => ({ item_id: i.id, unit_id: u.id, quantity: String(Math.min(u.stock, settings.max_quantity)) })))
       return { ...d, lines: [...d.lines, ...extra] }
     })
   }
@@ -191,7 +194,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                           <span className="sr-only">Quantity of {l.item?.name} in {l.unit?.name}</span>
                           <input
                             type="number" value={l.quantity} onChange={(e) => setQuantity(l.unit_id, e.target.value)}
-                            min={l.unit?.decimals ? 0.001 : 1} max={l.unit?.stock} step={l.unit?.decimals ? 'any' : 1} inputMode={l.unit?.decimals ? 'decimal' : 'numeric'}
+                            min={l.unit?.decimals ? 0.001 : 1} max={Math.min(l.unit?.stock ?? Infinity, settings.max_quantity)} onKeyDown={numberKeys} step={l.unit?.decimals ? 'any' : 1} inputMode={l.unit?.decimals ? 'decimal' : 'numeric'}
                             aria-invalid={!!l.problem}
                             className="w-20 rounded-sm border border-slate-400 px-2 py-1 text-right tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200 aria-invalid:border-red-600"
                           />
@@ -210,7 +213,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
             <div className="border-t border-navy-100 p-3">
               <label className="mb-3 block text-sm font-semibold">
                 Note <span className="font-normal text-slate-500">(optional)</span>
-                <input value={draft.note} onChange={(e) => update({ note: e.target.value })} className={`${field} py-2 text-sm`} />
+                <input value={draft.note} maxLength={settings.max_note_length} onChange={(e) => update({ note: e.target.value })} className={`${field} py-2 text-sm`} />
               </label>
               <button onClick={() => setConfirming('send')} disabled={!ready || busy} className={`w-full ${primaryButton}`}>
                 {department ? `Release ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} to ${department.name}` : 'Choose a department to release to'}

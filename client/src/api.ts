@@ -174,7 +174,27 @@ export type Settings = {
   min_password_length: number
   session_hours: number
   currency: string
+  // Largest amounts one entry accepts.
+  max_quantity: number
+  max_price: number
+  max_contents: number
+  // Longest text each field accepts (maxLength on the inputs; the server checks the same).
+  max_name_length: number // item name, brand, type
+  max_code_length: number // product code
+  max_unit_length: number
+  max_supplier_length: number
+  max_note_length: number // notes and reversal reasons
+  max_department_name_length: number
+  max_department_code_length: number
+  max_search_length: number
+  // Sign-in lockout (server only; shown on the Settings page).
+  login_max_attempts: number
+  login_lockout_minutes: number
 }
+
+// Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.
+export const maxPassword = 72
+export const maxLogin = 254
 
 // Business values from the Settings page. App loads them right after sign-in, before any page renders,
 // and the Settings page updates this object when an admin saves.

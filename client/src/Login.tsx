@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { maxLogin, maxPassword } from './api'
 import { field, primaryButton } from './Modal'
 
 type Mode = 'login' | 'forgot' | 'sent' | 'reset'
@@ -61,7 +62,7 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
             {mode !== 'reset' && (
               <label className={label}>
                 Username or email
-                <input key={mode} name="login" autoComplete="username" required autoFocus className={field} />
+                <input key={mode} name="login" autoComplete="username" required maxLength={maxLogin} autoFocus className={field} />
               </label>
             )}
             {mode !== 'forgot' && (
@@ -71,6 +72,7 @@ export default function Login({ reset, notice = '', onLogin, onForgot, onReset }
                   name="password"
                   type="password"
                   required
+                  maxLength={maxPassword}
                   autoFocus={mode === 'reset'}
                   autoComplete={mode === 'reset' ? 'new-password' : 'current-password'}
                   className={field}

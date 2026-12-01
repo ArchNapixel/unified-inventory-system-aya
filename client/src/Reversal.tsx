@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { post, type Movement } from './api'
+import { post, settings, type Movement } from './api'
 import Modal, { field, primaryButton, rowButton, secondaryButton } from './Modal'
 import { qty } from './units'
 
@@ -85,7 +85,7 @@ function ReverseForm({ entry, onClose, onReversed }: Omit<EntryProps, 'entry' | 
       <p className="mb-4 text-sm">Reversing the {entry.summary} on {new Date(entry.created_at).toLocaleDateString('en-CA')}.</p>
       <label className="mb-6 block text-sm font-semibold">
         Reason
-        <textarea name="reason" required rows={2} autoFocus placeholder="e.g. wrong department" className={field} />
+        <textarea name="reason" required maxLength={settings.max_note_length} rows={2} autoFocus placeholder="e.g. wrong department" className={field} />
       </label>
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">

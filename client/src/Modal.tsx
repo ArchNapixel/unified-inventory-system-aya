@@ -1,4 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+
+// onKeyDown for number boxes: browsers let e, + and - through (1e5, -3), which no quantity or price needs.
+export const numberKeys = (e: KeyboardEvent<HTMLInputElement>) => { if ('eE+-'.includes(e.key)) e.preventDefault() }
 
 export const field = 'mt-1.5 w-full rounded-sm border border-slate-400 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200'
 export const primaryButton = 'rounded-sm bg-blue-700 px-6 py-3 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60'

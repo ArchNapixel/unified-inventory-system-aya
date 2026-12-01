@@ -4,7 +4,7 @@ import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
-import Modal, { field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
+import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
 // stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
@@ -467,17 +467,17 @@ function OpenForm({ departmentId, departmentName, rows, onDone, onCancel }: Form
       <div className="mb-4 grid grid-cols-2 gap-4">
         <label className="block text-sm font-semibold">
           {unit.name} to open
-          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={row.open_max} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus className={field} />
+          <input name="count" type="number" required min={unit.decimals ? 0.001 : 1} max={Math.min(row.open_max, settings.max_quantity)} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} value={count} onChange={(e) => setCount(e.target.value)} autoFocus className={field} />
         </label>
         <label className="block text-sm font-semibold">
           {innerName} actually inside
-          <input type="number" min={0} step="any" value={actual ?? String(expected)} onChange={(e) => setActual(e.target.value)} className={field} />
+          <input type="number" min={0} max={expected} onKeyDown={numberKeys} step="any" value={actual ?? String(expected)} onChange={(e) => setActual(e.target.value)} className={field} />
         </label>
       </div>
       {differs && (
         <label className="mb-4 block text-sm font-semibold">
           Why the count differs <span className="font-normal text-amber-800">(required: expected {qty(expected)})</span>
-          <input name="note" required placeholder="e.g. two pens missing" className={field} />
+          <input name="note" required maxLength={settings.max_note_length} placeholder="e.g. two pens missing" className={field} />
         </label>
       )}
       {holds > 0 && innerName && <p className="mb-5 text-sm text-slate-600">{departmentName} gets <span className="font-bold tabular-nums">{qty(found)}</span> {innerName}.</p>}
@@ -518,7 +518,7 @@ function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }
       {picker}
       <label className="mb-4 block text-sm font-semibold">
         {unit.name} {kind === 'sale' ? 'sold' : 'used'}
-        <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={row.quantity} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
+        <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={Math.min(row.quantity, settings.max_quantity)} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
       </label>
       {kind === 'sale' && unit.price !== null && (
         <p className="mb-5 text-sm text-slate-600">

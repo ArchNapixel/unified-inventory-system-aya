@@ -77,7 +77,7 @@ export function FilterBar<T extends Filters>({ filter, search, fields, extra }: 
         {/* The label is for screen readers; the placeholder says what the box searches. */}
         <label className="min-w-0 flex-1">
           <span className="sr-only">{search.label}</span>
-          <input type="search" value={f[search.key]} onChange={set(search.key)} placeholder={search.placeholder} className={`${input.replace('mt-1.5 ', '')} placeholder:text-slate-400`} />
+          <input type="search" maxLength={settings.max_search_length} value={f[search.key]} onChange={set(search.key)} placeholder={search.placeholder} className={`${input.replace('mt-1.5 ', '')} placeholder:text-slate-400`} />
         </label>
         <button
           ref={button}

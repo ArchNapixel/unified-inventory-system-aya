@@ -516,7 +516,8 @@ end $$;
 -- A department opens p_count packs of one unit (boxes) into the smaller unit they hold (pc): −p_count box,
 -- +the pieces. What a pack holds ("1 box = 50 pc") and the smaller unit's price are set by the admin at central
 -- (Edit item) beforehand; until both are set, opening is refused, so pieces never reach a shelf unpriced.
--- p_actual is the count actually found (a short or damaged box) and needs a p_note when it differs. Returns the entry id.
+-- p_actual is the count actually found (a short or damaged box): never more than expected, and it needs a p_note when
+-- it differs. Returns the entry id.
 create function open_pack(p_department_id uuid, p_unit_id uuid, p_count numeric, p_actual numeric, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
@@ -541,6 +542,9 @@ begin
 
   v_actual := coalesce(p_actual, p_count * unit.contains);
   if v_actual < 0 then raise exception 'The count found can''t be below 0.'; end if;
+  if v_actual > p_count * unit.contains then
+    raise exception 'The count found can''t be more than the expected %.', fmt_qty(p_count * unit.contains);
+  end if;
   if v_actual <> p_count * unit.contains and coalesce(trim(p_note), '') = '' then
     raise exception 'Add a note saying why the count differs from the expected %.', fmt_qty(p_count * unit.contains);
   end if;
@@ -641,12 +645,40 @@ create table settings (
   min_password_length integer not null default 6 check (min_password_length between 6 and 72),
   -- Hours a sign-in lasts (renewed quietly) before the password is asked again.
   session_hours integer not null default 12 check (session_hours between 1 and 168),
-  currency text not null default 'PHP' check (currency ~ '^[A-Z]{3}$')
+  currency text not null default 'PHP' check (currency ~ '^[A-Z]{3}$'),
+  -- Largest amounts one entry accepts (stops typos like 10000 for 100): a quantity in any unit, a price per unit,
+  -- and what one pack holds.
+  max_quantity integer not null default 1000 check (max_quantity between 1 and 1000000000),
+  max_price integer not null default 20000 check (max_price between 1 and 1000000000),
+  max_contents integer not null default 1000 check (max_contents between 1 and 1000000),
+  -- Longest text each field accepts, in characters.
+  max_name_length integer not null default 100 check (max_name_length between 10 and 500),
+  max_code_length integer not null default 50 check (max_code_length between 3 and 100),
+  max_unit_length integer not null default 20 check (max_unit_length between 2 and 50),
+  max_supplier_length integer not null default 100 check (max_supplier_length between 10 and 500),
+  max_note_length integer not null default 500 check (max_note_length between 50 and 5000),
+  max_department_name_length integer not null default 100 check (max_department_name_length between 10 and 500),
+  max_department_code_length integer not null default 10 check (max_department_code_length between 2 and 50),
+  max_search_length integer not null default 100 check (max_search_length between 10 and 500),
+  -- Sign-in lockout: this many failed sign-ins or reset-link requests for one login within the minutes below, and
+  -- that login waits.
+  login_max_attempts integer not null default 3 check (login_max_attempts between 1 and 20),
+  login_lockout_minutes integer not null default 15 check (login_lockout_minutes between 1 and 1440)
 );
 alter table settings enable row level security;
 insert into settings default values;
 create trigger settings_audit after update on settings
   for each row execute function log_change();
+
+-- Failed sign-ins and reset-link requests, per login (the account's email, or what was typed for an unknown login).
+-- Cleared on a successful sign-in; rows older than the lockout window are deleted as new attempts come in.
+create table login_attempts (
+  id bigint generated always as identity primary key,
+  login text not null,
+  at timestamptz not null default now()
+);
+create index login_attempts_login_idx on login_attempts (login, at);
+alter table login_attempts enable row level security;
 
 -- Signs a user out everywhere (after a password change): their refresh tokens go with their sessions, and access
 -- tokens for a deleted session are refused. Only the server (service role) may call it.

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges } from './api'
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
 import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
-import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
+import Modal, { ConfirmDelete, field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { ReversalTag } from './Reversal'
 import { AddItemForm, type Received } from './SupplyIn'
 import ReleaseStock from './ReleaseStock'
@@ -294,21 +294,21 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       <div className="mb-5 grid gap-4 sm:grid-cols-[1fr_16rem]">
         <label className="block text-sm font-semibold">
           Name
-          <input name="name" required value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus={!priceUnitId} className={field} />
+          <input name="name" required maxLength={settings.max_name_length} value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus={!priceUnitId} className={field} />
           {nameBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Product code
-          <input name="product_code" defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
+          <input name="product_code" maxLength={settings.max_code_length} defaultValue={item.product_code ?? ''} className={`${field} font-mono uppercase`} />
         </label>
         <label className="block text-sm font-semibold">
           Brand
-          <Suggest name="brand" required options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
+          <Suggest name="brand" required maxLength={settings.max_name_length} options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
           {brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
-          <Suggest name="type" required options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
+          <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
           {typeBox.note}
         </label>
         {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}
@@ -334,13 +334,13 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
                 <tr key={u.id} className="border-t border-navy-100">
                   <td className="px-3 py-2 font-bold">{u.name}</td>
                   <td className="px-3 py-2">
-                    <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} step="0.01" inputMode="decimal" defaultValue={u.price ?? ''} placeholder="Needs price" autoFocus={u.id === priceUnitId} className={`${input} w-32`} />
+                    <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} max={Math.max(settings.max_price, u.price ?? 0)} step="0.01" inputMode="decimal" onKeyDown={numberKeys} defaultValue={u.price ?? ''} placeholder="Needs price" autoFocus={u.id === priceUnitId} className={`${input} w-32`} />
                   </td>
                   <td className="px-3 py-2">
                     {!smallest && (others.length || adding) ? (
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <span>1 {u.name} =</span>
-                        <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} step="any" inputMode="decimal" defaultValue={u.contains ?? ''} className={`${input} w-24`} />
+                        <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} max={Math.max(settings.max_contents, u.contains ?? 0)} step="any" inputMode="decimal" onKeyDown={numberKeys} defaultValue={u.contains ?? ''} className={`${input} w-24`} />
                         <select name={`inner-${u.id}`} aria-label={`Unit inside 1 ${u.name}`} defaultValue={u.contains_unit_id ?? ''} className={`${input} w-28`}>
                           <option value="">not set</option>
                           {others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -357,10 +357,10 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
             })}
             <tr className="border-t border-navy-100 bg-navy-50/40">
               <td className="px-3 py-2">
-                <Suggest aria-label="New unit name" options={settings.units} value={newName} onChange={setNewName} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
+                <Suggest aria-label="New unit name" maxLength={settings.max_unit_length} options={settings.units} value={newName} onChange={setNewName} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
               </td>
               <td className="px-3 py-2">
-                <input name="price-new" aria-label="Price per new unit" type="number" min={0} step="0.01" inputMode="decimal" disabled={!adding} placeholder="Needs price" className={`${input} w-32`} />
+                <input name="price-new" aria-label="Price per new unit" type="number" min={0} max={settings.max_price} onKeyDown={numberKeys} step="0.01" inputMode="decimal" disabled={!adding} placeholder="Needs price" className={`${input} w-32`} />
               </td>
               <td className="px-3 py-2" colSpan={2} />
             </tr>

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Account, type Department, type Role, useChanges } from './api'
+import { api, maxPassword, post, settings, type Account, type Department, type Role, useChanges } from './api'
 
 const roleLabels: Record<Role, string> = { admin: 'Admin', encoder: 'Encoder', department: 'Department staff' }
 import { FilterBar, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
@@ -155,12 +155,12 @@ function AccountForm({ account, departments, isMe, onSaved, onCancel }: FormProp
   return (
     <form onSubmit={save}>
       <label className="mb-4 block text-sm font-semibold">
-        Username
-        <input name="username" required autoComplete="off" autoCapitalize="none" defaultValue={account?.username} autoFocus className={field} />
+        Username <span className="font-normal text-slate-400">(3 to 30 lowercase letters, numbers, . _ or -)</span>
+        <input name="username" required maxLength={30} autoComplete="off" autoCapitalize="none" defaultValue={account?.username} autoFocus className={field} />
       </label>
       <label className="mb-4 block text-sm font-semibold">
         {account ? 'New password' : 'Password'} <span className="font-normal text-slate-400">({account ? 'leave empty to keep the current one; ' : ''}at least {settings.min_password_length.toLocaleString('en-US')} characters)</span>
-        <input name="password" type="password" required={!account} minLength={settings.min_password_length} autoComplete="new-password" className={field} />
+        <input name="password" type="password" required={!account} minLength={settings.min_password_length} maxLength={maxPassword} autoComplete="new-password" className={field} />
       </label>
       <label className="mb-6 block text-sm font-semibold">
         Role

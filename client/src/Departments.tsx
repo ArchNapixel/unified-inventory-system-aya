@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Department, useChanges } from './api'
+import { api, post, settings, type Department, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
@@ -182,11 +182,11 @@ function DepartmentForm({ department, onSaved, onCancel }: FormProps) {
       <div className="mb-6 grid gap-4 sm:grid-cols-[1fr_8rem]">
         <label className="block text-sm font-semibold">
           Name
-          <input name="name" required autoFocus defaultValue={department?.name} placeholder="e.g. Maintenance" className={`${field} placeholder:text-slate-400`} />
+          <input name="name" required maxLength={settings.max_department_name_length} autoFocus defaultValue={department?.name} placeholder="e.g. Maintenance" className={`${field} placeholder:text-slate-400`} />
         </label>
         <label className="block text-sm font-semibold">
           Code <span className="font-normal text-slate-400">(optional)</span>
-          <input name="code" defaultValue={department?.code ?? ''} placeholder="MNT" className={`${field} font-mono placeholder:text-slate-400`} />
+          <input name="code" maxLength={settings.max_department_code_length} defaultValue={department?.code ?? ''} placeholder="MNT" className={`${field} font-mono placeholder:text-slate-400`} />
         </label>
       </div>
 
