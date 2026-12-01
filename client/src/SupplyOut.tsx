@@ -5,7 +5,7 @@ import { Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
 import { qty } from './units'
 
-// Every release from central, to view. Stock is released on the Release stock page; admins can reverse a release here.
+// Every release from central, to view. Stock is released from Overall Inventory's Release stock popup; admins can reverse a release here.
 export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [error, setError] = useState('')

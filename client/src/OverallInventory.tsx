@@ -5,14 +5,15 @@ import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
 import { ReversalTag } from './Reversal'
 import { AddItemForm, type Received } from './SupplyIn'
+import ReleaseStock from './ReleaseStock'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
-// Leaves #/inventory/add, closing that form.
+// Leaves #/inventory/add or #/inventory/release, closing that popup.
 const closeForm = () => { location.hash = '#/inventory' }
 
-// All items plus every stock movement, and where stock is recorded: Add item (a delivery), and a link to the Release
-// stock page, for admins and encoders. `open` is the form the address asks for. Admins also edit and delete items.
-export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; open: 'add' | null }) {
+// All items plus every stock movement, and where stock is recorded: Add item (a delivery) and Release stock (a list of
+// items to one department), for admins and encoders. `open` is the form the address asks for. Admins also edit and delete items.
+export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; open: 'add' | 'release' | null }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const itemFilter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', unit: '', user: '', from: '', to: '' })
@@ -23,10 +24,12 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
-  useEffect(() => {
+  // Reloaded after a release, so stock and movements show it.
+  function load() {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
-  }, [])
+  }
+  useEffect(load, [])
 
   function onReceived({ item, movement }: Received, isNew: boolean) {
     setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
@@ -196,6 +199,9 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       </Modal>
       <Modal open={open === 'add'} onClose={closeForm} title="Add item" description="Record stock that arrived. Enter its product code, or pick an existing item by name. A new code or name creates a new item.">
         <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
+      </Modal>
+      <Modal open={open === 'release'} onClose={closeForm} wide title="Release stock" description="Add items to the list, check the quantities, then release them all to one department.">
+        <ReleaseStock isAdmin={isAdmin} onReleased={load} />
       </Modal>
       <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>

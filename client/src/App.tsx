@@ -6,7 +6,6 @@ import Dashboard from './Dashboard'
 import OverallInventory from './OverallInventory'
 import SupplyIn from './SupplyIn'
 import ItemRecord from './ItemRecord'
-import ReleaseStock from './ReleaseStock'
 import AuditLog from './AuditLog'
 import Accounts from './Accounts'
 import Settings from './Settings'
@@ -251,8 +250,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/supply-out' ? <SupplyOut isAdmin={isAdmin} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
-            : route === '#/inventory/release' ? <ReleaseStock isAdmin={isAdmin} />
-            : route.startsWith('#/inventory') ? <OverallInventory isAdmin={isAdmin} open={route === '#/inventory/add' ? 'add' : null} />
+            : route.startsWith('#/inventory') ? <OverallInventory isAdmin={isAdmin} open={route === '#/inventory/add' ? 'add' : route === '#/inventory/release' ? 'release' : null} />
             : isAdmin ? <Dashboard />
             : <OverallInventory isAdmin={false} open={null} />}
         </div>

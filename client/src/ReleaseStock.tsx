@@ -33,7 +33,8 @@ function totals(lines: { unit?: Unit; quantity: string }[]) {
 
 // Central → a department, many items at once: pick items on the left (each comes in with all its stock), adjust
 // quantities on the right, then send the whole list in one go. Everything saves together or nothing does.
-export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
+// Shown in Overall Inventory's Release stock popup; closing it keeps the list (saved in the browser).
+export default function ReleaseStock({ isAdmin, onReleased }: { isAdmin: boolean; onReleased: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [departments, setDepartments] = useState<Department[] | null>(null)
   const [draft, setDraft] = useState(loadDraft)
@@ -99,6 +100,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
       setDone(`Released ${count.toLocaleString('en-US')} line${count === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
       setDraft({ ...empty, department_id: draft.department_id })
       loadItems()
+      onReleased()
     } catch (err) {
       setError((err as Error).message)
     }
@@ -107,14 +109,12 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   }
 
   const cell = 'px-3 py-2'
-  const panel = 'flex max-h-[calc(100vh-12rem)] min-h-80 flex-col rounded-lg border border-navy-900 bg-white'
+  // Sized so the popup fits a 1366×768 screen; each panel scrolls on its own.
+  const panel = 'flex h-[calc(100vh-22rem)] min-h-64 flex-col rounded-lg border border-navy-900 bg-white'
 
   return (
-    <section>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Release stock</h1>
-        <a href="#/supply-out" className="text-sm font-semibold text-blue-700 hover:underline">See past releases on Supply Out</a>
-      </div>
+    <>
+      <p className="-mt-5 mb-4 text-sm"><a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See past releases on Supply Out</a></p>
       <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
@@ -236,6 +236,6 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
           <button onClick={() => { update({ lines: [] }); setConfirming(null) }} className="rounded-sm bg-red-700 px-6 py-3 text-sm font-bold text-white hover:bg-red-800">Clear list</button>
         </div>
       </Modal>
-    </section>
+    </>
   )
 }
