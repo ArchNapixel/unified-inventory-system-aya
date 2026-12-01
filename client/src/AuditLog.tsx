@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, money, settings, type AuditEntry, type Department, type Item } from './api'
+import { api, money, settings, type AuditEntry, type Department, type Item, useChanges } from './api'
 import { dayStart, FilterBar, Pager, useFilters, usePage } from './Filters'
 import { qty } from './units'
 
@@ -80,6 +80,7 @@ export default function AuditLog() {
   const filter = useFilters({ q: '', table: '', action: '', user: '', from: '', to: '' })
   const { filters, active: filtered } = filter
   const [error, setError] = useState('')
+  const refresh = useChanges()
 
   useEffect(() => {
     api<{ username: string }[]>('/audit-log/users').then((u) => setUsers(u.map((x) => x.username)), () => {})
@@ -90,7 +91,7 @@ export default function AuditLog() {
       setUnitItems(Object.fromEntries(list.flatMap((i) => i.units.map((u) => [u.id, i]))))
     }, () => {})
     api<Department[]>('/departments').then((list) => setDepartmentNames(Object.fromEntries(list.map((d) => [d.id, d]))), () => {})
-  }, [])
+  }, [refresh])
 
   useEffect(() => {
     const params = new URLSearchParams()
@@ -105,7 +106,7 @@ export default function AuditLog() {
       api<AuditEntry[]>(`/audit-log?${params}`).then((e) => { setEntries(e); setError('') }, (e) => setError(e.message))
     }, 250)
     return () => clearTimeout(t)
-  }, [filters])
+  }, [filters, refresh])
 
   const page = usePage(entries, filters)
   const cell = 'px-3 py-2'

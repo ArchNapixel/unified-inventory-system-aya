@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
-import { api, type Item, type Movement } from './api'
+import { api, type Item, type Movement, useChanges } from './api'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog, signed } from './Reversal'
 import { Stock } from './ItemTable'
 import { adjust, qty } from './units'
 
-type Props = { item: Item | null; isAdmin: boolean; onClose: () => void; onChanged: () => void }
+type Props = { item: Item | null; isAdmin: boolean; onClose: () => void }
 
 // Every delivery, release and reversal for one item, with the balance after each. Admins can reverse entries here.
-export default function ItemHistory({ item, isAdmin, onClose, onChanged }: Props) {
+export default function ItemHistory({ item, isAdmin, onClose }: Props) {
   return (
     <Modal
       open={!!item}
@@ -18,7 +18,7 @@ export default function ItemHistory({ item, isAdmin, onClose, onChanged }: Props
       title={`History: ${item?.name ?? ''}`}
       description="Every delivery, release and reversal for this item, newest first, with the central stock of that unit left after each."
     >
-      {item && <History item={item} isAdmin={isAdmin} onChanged={onChanged} />}
+      {item && <History item={item} isAdmin={isAdmin} />}
     </Modal>
   )
 }
@@ -40,7 +40,7 @@ function withStockAfter(movements: Movement[], item: Item) {
   })
 }
 
-function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; onChanged: () => void }) {
+function History({ item, isAdmin }: { item: Item; isAdmin: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [current, setCurrent] = useState(item)
   const [reversing, setReversing] = useState<Movement | null>(null)
@@ -50,14 +50,13 @@ function History({ item, isAdmin, onChanged }: { item: Item; isAdmin: boolean; o
   const { filters: f, clear } = filter
 
   const load = () => api<Movement[]>(`/items/${item.id}/movements`).then(setMovements, (e) => setError(e.message))
-  useEffect(() => { load() }, [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const changes = useChanges()
+  useEffect(() => { load() }, [item.id, changes]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function onReversed(original: Movement, reversal: Movement) {
     setReversing(null)
     setCurrent((i) => adjust(i, reversal.unit_id, signed(reversal)))
     setDone(`Reversed the ${describe(original)}.`)
-    await load()
-    onChanged()
   }
 
   const rows = movements && withStockAfter(movements, current)

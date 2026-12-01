@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, plural, type Item } from './api'
+import { api, plural, type Item, useChanges } from './api'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
 import { inStock, isReady } from './units'
@@ -9,9 +9,10 @@ export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
   const [error, setError] = useState('')
 
+  const changes = useChanges()
   useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
-  }, [])
+  }, [changes])
 
   // In-stock items central can't release yet (a unit without a price, or a pack without its contents).
   const notReady = items?.filter((i) => inStock(i) && !isReady(i)).length ?? 0

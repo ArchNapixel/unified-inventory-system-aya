@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Movement } from './api'
+import { api, type Movement, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import { Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
@@ -12,9 +12,10 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
   const [done, setDone] = useState('')
   const [reversing, setReversing] = useState<Movement | null>(null)
 
+  const changes = useChanges()
   useEffect(() => {
     api<Movement[]>('/supply-out').then(setMovements, (e) => setError(e.message))
-  }, [])
+  }, [changes])
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)

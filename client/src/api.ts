@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+
 export type Role = 'admin' | 'encoder' | 'department'
 // Department staff carry their department; everyone else has none.
 export type Session = { token: string; username: string; role: Role; department?: { id: string; name: string } | null }
@@ -135,7 +137,26 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ? 'The server didn’t answer. Check your connection and try again.'
     : 'The server didn’t answer, so this may or may not have gone through. Check the list before trying again.')
   if (!r.res.ok) throw new Error(r.body.error ?? 'Request failed')
+  // A save can change more than the page shows (a price shared by a brand + type group, stock on other pages),
+  // so every page reloads its data (see useChanges).
+  if (!read) dispatchEvent(new Event('data-changed'))
   return r.body
+}
+
+// Goes up by 1 after any save in this app and whenever the window gets focus again (picking up changes made by others
+// or in another tab). Pages list it in the dependencies of the effect that loads their data, so they reload.
+export function useChanges() {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    const bump = () => setN((x) => x + 1)
+    addEventListener('data-changed', bump)
+    addEventListener('focus', bump)
+    return () => {
+      removeEventListener('data-changed', bump)
+      removeEventListener('focus', bump)
+    }
+  }, [])
+  return n
 }
 
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })

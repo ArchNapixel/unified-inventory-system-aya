@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, post, savedSession, type Department, type Item, type Unit } from './api'
+import { api, post, savedSession, type Department, type Item, type Unit, useChanges } from './api'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
 import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { inStock, missingSetup, ordered, qty, stockText } from './units'
@@ -34,7 +34,7 @@ function totals(lines: { unit?: Unit; quantity: string }[]) {
 // Central → a department, many items at once: pick items on the left (each comes in with all its stock), adjust
 // quantities on the right, then send the whole list in one go. Everything saves together or nothing does.
 // Shown in Overall Inventory's Release stock popup; closing it keeps the list (saved in the browser).
-export default function ReleaseStock({ isAdmin, onReleased }: { isAdmin: boolean; onReleased: () => void }) {
+export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [departments, setDepartments] = useState<Department[] | null>(null)
   const [draft, setDraft] = useState(loadDraft)
@@ -45,11 +45,11 @@ export default function ReleaseStock({ isAdmin, onReleased }: { isAdmin: boolean
   const filter = useFilters({ q: '', brand: '', type: '', ready: '' })
   const f = filter.filters
 
-  const loadItems = () => api<Item[]>('/items').then(setItems, (e) => setError(e.message))
+  const changes = useChanges()
   useEffect(() => {
-    loadItems()
+    api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
-  }, [])
+  }, [changes])
   useEffect(() => { localStorage.setItem(draftKey(), JSON.stringify(draft)) }, [draft])
 
   const byItem = new Map(items?.map((i) => [i.id, i]))
@@ -99,8 +99,6 @@ export default function ReleaseStock({ isAdmin, onReleased }: { isAdmin: boolean
       })
       setDone(`Released ${count.toLocaleString('en-US')} line${count === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
       setDraft({ ...empty, department_id: draft.department_id })
-      loadItems()
-      onReleased()
     } catch (err) {
       setError((err as Error).message)
     }

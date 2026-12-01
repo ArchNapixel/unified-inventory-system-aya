@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, plural, settings, type Item, type Movement } from './api'
+import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges } from './api'
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
 import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } from './Modal'
@@ -24,12 +24,11 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
-  // Reloaded after a release, so stock and movements show it.
-  function load() {
+  const changes = useChanges()
+  useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
-  }
-  useEffect(load, [])
+  }, [changes])
 
   function onReceived({ item, movement }: Received, isNew: boolean) {
     setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
@@ -201,7 +200,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
         <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
       </Modal>
       <Modal open={open === 'release'} onClose={closeForm} wide title="Release stock" description="Add items to the list, check the quantities, then release them all to one department.">
-        <ReleaseStock isAdmin={isAdmin} onReleased={load} />
+        <ReleaseStock isAdmin={isAdmin} />
       </Modal>
       <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
     </section>
@@ -227,11 +226,46 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
   const units = ordered(item.units)
   const input = field.replace('mt-1.5 ', '')
   const adding = newName.trim()
+  // A save that changes a price or pack contents waits here for the admin to confirm it.
+  const [pending, setPending] = useState<{ body: object; changes: string[]; group: Item[]; product: string } | null>(null)
 
-  async function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
+  // What the form changes in the prices and pack contents the brand + type group shares, as "box: ₱200.00 → ₱240.00".
+  function sharedChanges(form: FormData) {
+    const price = (p: number | null) => (p === null ? 'no price' : money(p))
+    const contents = (unit: string, n: number | null, innerId: string | null) => {
+      const inner = innerId === 'new' ? adding : units.find((u) => u.id === innerId)?.name
+      return n && inner ? `1 ${unit} = ${qty(n)} ${inner}` : 'contents not set'
+    }
+    return units.flatMap((u) => {
+      const out: string[] = []
+      const typed = String(form.get(`price-${u.id}`) ?? '').trim()
+      const next = typed === '' ? null : Number(typed)
+      if (next !== u.price) out.push(`${u.name}: ${price(u.price)} → ${price(next)}`)
+      if (form.has(`contains-${u.id}`)) {
+        const n = String(form.get(`contains-${u.id}`)).trim()
+        const innerId = String(form.get(`inner-${u.id}`) ?? '') || null
+        const nextN = n === '' ? null : Number(n)
+        if (nextN !== u.contains || innerId !== u.contains_unit_id)
+          out.push(`${contents(u.name, u.contains, u.contains_unit_id)} → ${contents(u.name, nextN, innerId)}`)
+      }
+      return out
+    })
+  }
+
+  async function send(body: object) {
     setBusy(true)
     setError('')
+    try {
+      onSaved(await api<Item>(`/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(body) }))
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+      setPending(null)
+    }
+  }
+
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
     const form = new FormData(e.currentTarget)
     const body = {
       name: form.get('name'),
@@ -247,12 +281,11 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       })),
       new_unit: adding ? { name: adding, price: form.get('price-new') } : null,
     }
-    try {
-      onSaved(await api<Item>(`/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(body) }))
-    } catch (err) {
-      setError((err as Error).message)
-      setBusy(false)
-    }
+    const changes = sharedChanges(form)
+    if (!changes.length) return send(body)
+    // The other items that share these prices and contents (same brand + type as the form says).
+    const group = others.filter((i) => lower(i.brand) === lower(String(form.get('brand'))) && lower(i.type) === lower(String(form.get('type'))))
+    setPending({ body, changes, group, product: `${String(form.get('brand')).trim()} ${String(form.get('type')).trim()}` })
   }
 
   return (
@@ -343,6 +376,25 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save changes'}</button>
         <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
+
+      {/* Cancel comes first, so Enter doesn't confirm by accident. */}
+      <Modal open={!!pending} onClose={() => setPending(null)} title={`Change ${pending?.product ?? ''}?`}>
+        {pending && (
+          <>
+            <ul className="mb-4 list-disc pl-5 text-sm">
+              {pending.changes.map((c) => <li key={c}>{c}</li>)}
+            </ul>
+            <p className="mb-6 text-sm text-slate-600">
+              {pending.group.length > 0 && <>Items with the same brand and type share one price and pack contents, so this also changes <span className="font-bold text-navy-900">{plural(pending.group.length)}</span>: {pending.group.map((i) => (i.product_code ? `${i.name} (${i.product_code})` : i.name)).join(', ')}. </>}
+              Every department sees it right away. Past sales keep the price they were sold at.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={() => setPending(null)} className={secondaryButton}>Cancel</button>
+              <button type="button" onClick={() => send(pending.body)} disabled={busy} className={primaryButton}>{busy ? 'Saving…' : pending.group.length ? 'Change for all' : 'Save changes'}</button>
+            </div>
+          </>
+        )}
+      </Modal>
     </form>
   )
 }

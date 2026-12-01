@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, money, plural, post, settings, type Department } from './api'
+import { api, money, plural, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
@@ -98,10 +98,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
     )
     api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, fail)
   }
+  const refresh = useChanges()
   useEffect(() => {
     api<Department[]>('/departments').then((list) => setDepartment(list.find((d) => d.id === id) ?? null), (e) => setError(e.message))
     load()
-  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function changed(message: string) {
     setOpening(null)

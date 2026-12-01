@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType } from './api'
+import { api, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType, useChanges } from './api'
 import Login from './Login'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 import Dashboard from './Dashboard'
@@ -132,16 +132,13 @@ function SignInAgain({ username, onLogout }: { username: string; onLogout: () =>
 const linkClass =
   'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
 
-// Active departments for the sidebar dropdown; the Departments page fires 'departments-changed' after edits.
+// Active departments for the sidebar dropdown, reloaded after any change (useChanges).
 function useActiveDepartments(enabled: boolean) {
   const [departments, setDepartments] = useState<Department[]>([])
+  const changes = useChanges()
   useEffect(() => {
-    if (!enabled) return
-    const load = () => api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), () => {})
-    load()
-    addEventListener('departments-changed', load)
-    return () => removeEventListener('departments-changed', load)
-  }, [enabled])
+    if (enabled) api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), () => {})
+  }, [enabled, changes])
   return departments
 }
 

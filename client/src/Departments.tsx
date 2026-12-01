@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, type Department } from './api'
+import { api, post, type Department, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
@@ -21,9 +21,10 @@ export default function Departments({ adding }: { adding: boolean }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
+  const changes = useChanges()
   useEffect(() => {
     api<Department[]>('/departments').then(setDepartments, (e) => setError(e.message))
-  }, [])
+  }, [changes])
 
   function saved(d: Department, message: string) {
     setDepartments((list) => {
@@ -33,7 +34,6 @@ export default function Departments({ adding }: { adding: boolean }) {
     setDone(message)
     setError('')
     closeModal()
-    dispatchEvent(new Event('departments-changed'))
   }
 
   async function setActive(d: Department, active: boolean) {
@@ -50,7 +50,6 @@ export default function Departments({ adding }: { adding: boolean }) {
       await api(`/departments/${d.id}`, { method: 'DELETE' })
       setDepartments((list) => list?.filter((x) => x.id !== d.id) ?? null)
       setDone(`Deleted “${d.name}”.`)
-      dispatchEvent(new Event('departments-changed'))
       setError('')
     } catch (err) {
       setError((err as Error).message)

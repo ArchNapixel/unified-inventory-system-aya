@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Item } from './api'
+import { api, type Item, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import ItemHistory from './ItemHistory'
 import { Stock } from './ItemTable'
@@ -13,9 +13,8 @@ export default function ItemRecord({ isAdmin }: { isAdmin: boolean }) {
   const filter = useFilters({ q: '', stock: '', brand: '', type: '', from: '', to: '' })
   const { filters: f, clear } = filter
 
-  // Reloaded after a reversal in the History popup, so the Stock column stays current.
-  const load = () => api<Item[]>('/items').then(setItems, (e) => setError(e.message))
-  useEffect(() => { load() }, [])
+  const changes = useChanges()
+  useEffect(() => { api<Item[]>('/items').then(setItems, (e) => setError(e.message)) }, [changes])
 
   const shown = items?.filter((i) =>
     matches(f.q, i.product_code)
@@ -79,7 +78,7 @@ export default function ItemRecord({ isAdmin }: { isAdmin: boolean }) {
       </div>
       {items && <Pager pager={page} total={items.length} noun={['item', 'items']} />}
 
-      <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} onChanged={load} />
+      <ItemHistory item={historyOf} isAdmin={isAdmin} onClose={() => setHistoryOf(null)} />
     </section>
   )
 }

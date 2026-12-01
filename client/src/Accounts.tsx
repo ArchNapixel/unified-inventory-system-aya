@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Account, type Department, type Role } from './api'
+import { api, post, settings, type Account, type Department, type Role, useChanges } from './api'
 
 const roleLabels: Record<Role, string> = { admin: 'Admin', encoder: 'Encoder', department: 'Department staff' }
 import { FilterBar, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
@@ -14,10 +14,11 @@ export default function Accounts({ me }: { me: string }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
+  const changes = useChanges()
   useEffect(() => {
     api<Account[]>('/accounts').then(setAccounts, (e) => setError(e.message))
     api<Department[]>('/departments').then(setDepartments, (e) => setError(e.message))
-  }, [])
+  }, [changes])
 
   function saved(a: Account, message: string) {
     setAccounts((list) => [...(list ?? []).filter((x) => x.id !== a.id), a].sort((x, y) => x.username.localeCompare(y.username)))

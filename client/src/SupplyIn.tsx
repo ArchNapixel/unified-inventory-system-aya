@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Item, type Movement } from './api'
+import { api, post, settings, type Item, type Movement, useChanges } from './api'
 import { UnitList, useItemName } from './ItemTable'
 import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
@@ -16,9 +16,10 @@ export default function SupplyIn({ isAdmin }: { isAdmin: boolean }) {
   const [done, setDone] = useState('')
   const [reversing, setReversing] = useState<Movement | null>(null)
 
+  const changes = useChanges()
   useEffect(() => {
     api<Movement[]>('/supply-in').then(setMovements, (e) => setError(e.message))
-  }, [])
+  }, [changes])
 
   function onReversed(original: Movement) {
     setMovements((list) => list?.map((x) => (x.id === original.id ? original : x)) ?? null)
