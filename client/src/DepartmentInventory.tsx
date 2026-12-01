@@ -95,9 +95,9 @@ const statusOf = (p: Product): Status =>
   p.rows.every((r) => r.quantity <= 0) ? 'out' : p.rows.some((r) => r.quantity <= settings.low_stock_level) ? 'low' : 'ok'
 const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold'
 const statusStyle: Record<Status, { label: string; badge: string; bar: string }> = {
-  ok: { label: 'In stock', badge: 'text-slate-500', bar: 'border-l-transparent' },
+  ok: { label: 'Available', badge: `${pill} border-green-700 bg-green-50 text-green-800`, bar: 'border-l-transparent' },
   low: { label: 'Low', badge: `${pill} border-amber-700 bg-amber-50 text-amber-800`, bar: 'border-l-amber-500' },
-  out: { label: 'Out', badge: `${pill} border-red-700 bg-red-50 text-red-700`, bar: 'border-l-red-600' },
+  out: { label: 'No Stock', badge: `${pill} border-red-700 bg-red-50 text-red-700`, bar: 'border-l-red-600' },
 }
 const lastReceived = (p: Product) =>
   p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
@@ -184,7 +184,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const views: [label: string, count: number, stock: string, price: string][] = [
     ['All', productCount, '', ''],
     ['Low', lowCount, 'low', ''],
-    ['Out', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
+    ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
     ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none'],
   ]
   const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
@@ -260,7 +260,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         filter={filter}
         search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
         fields={[
-          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'Out'], ['ok', 'In stock']] },
+          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'No Stock'], ['ok', 'Available']] },
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
           { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
@@ -307,9 +307,9 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                     {last ? day(last) : '—'}
                   </td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    {/* Selling is switched off for now: SaleForm and kind 'sale' stay, so it can come back as one button. */}
+                    {/* Sell and Use are switched off for now: SaleForm and kinds 'sale'/'use' stay, so either can come back as one button:
+                        <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button> */}
                     <div className="-my-1 flex justify-end gap-1">
-                      <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
                       <button
                         onClick={() => setOpening(p)}
                         disabled={!openable}
