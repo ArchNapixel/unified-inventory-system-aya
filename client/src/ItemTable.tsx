@@ -41,9 +41,6 @@ export function Stock({ item }: { item: Item }) {
   )
 }
 
-// Suggestions for unit inputs: <input list="units">.
-export const UnitList = () => <datalist id="units">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
-
 // A name, brand or type box (Add item, Edit item): on leaving it, typos are fixed against `names`, the values already
 // saved (spelling.ts), and the text is title-cased. `note` says what changed, with Undo to put back exactly what was
 // typed. onBlur returns the final text; `set` fills the box (a suggested brand or type).

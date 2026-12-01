@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, settings, type Item, type Movement, useChanges } from './api'
-import { UnitList, useItemName } from './ItemTable'
+import { useItemName } from './ItemTable'
+import Suggest from './Suggest'
 import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import { field, primaryButton, secondaryButton, Toast } from './Modal'
@@ -106,6 +107,7 @@ type FormProps = { items: Item[] | null; onReceived: (r: Received, isNew: boolea
 // holds ("1 box holds 20 pcs"); prices are set by admins in Edit item.
 export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const [holds, setHolds] = useState('') // pack contents count; once typed, the smaller unit is required
+  const [innerUnit, setInnerUnit] = useState('') // the smaller unit in pack contents
   const [code, setCode] = useState('')
   const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
   // Brand and type: suggested from the most similar saved item when the name box is left, picked from saved values,
@@ -174,19 +176,17 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     <form onSubmit={add}>
       <label className="mb-4 block text-sm font-semibold">
         Product code <span className="font-normal text-slate-400">(optional)</span>
-        <input name="product_code" autoFocus list="item-codes" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
+        <input name="product_code" autoFocus autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} className={`${field} font-mono uppercase`} />
       </label>
-      <datalist id="item-codes">
-        {items?.filter((i) => i.product_code).map((i) => <option key={i.id} value={i.product_code!}>{i.name}</option>)}
-      </datalist>
       <label className="mb-1 block text-sm font-semibold">
         Item name
-        <input name="name" required list="item-names" autoComplete="off" value={name} readOnly={!!byCode} onChange={nameBox.onChange} onBlur={byCode ? undefined : nameLeft} className={`${field} read-only:bg-slate-100`} />
+        <Suggest
+          name="name" required value={name} readOnly={!!byCode} onChange={(v) => nameBox.onChange({ target: { value: v } })}
+          onBlur={byCode ? undefined : nameLeft} className={`${field} read-only:bg-slate-100`}
+          options={[...new Set(items?.map((i) => i.name))]}
+        />
         {!byCode && nameBox.note}
       </label>
-      <datalist id="item-names">
-        {items?.map((i) => <option key={i.id} value={i.name}>{[i.product_code ?? 'No code', `${stockText(i)} in stock`].join(' · ')}</option>)}
-      </datalist>
       {sameName.length > 1 && (
         <label className="mt-3 block text-sm font-semibold">
           {sameName.length.toLocaleString('en-US')} items are called “{sameName[0].name}”. Which one arrived?
@@ -201,18 +201,16 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           Brand
           {existing
             ? <input value={brand} readOnly className={`${field} bg-slate-100`} />
-            : <input name="brand" required list="brands" autoComplete="off" value={brandBox.name} onChange={brandBox.onChange} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
+            : <Suggest name="brand" required options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
           {!existing && brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
           {existing
             ? <input value={type} readOnly className={`${field} bg-slate-100`} />
-            : <input name="type" required list="types" autoComplete="off" value={typeBox.name} onChange={typeBox.onChange} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
+            : <Suggest name="type" required options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
           {!existing && typeBox.note}
         </label>
-        <datalist id="brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
-        <datalist id="types">{types.map((t) => <option key={t} value={t} />)}</datalist>
       </div>
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
@@ -221,8 +219,7 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
         </label>
         <label className="block text-sm font-semibold">
           Unit
-          <input name="unit" required list={existing ? 'item-units' : 'units'} autoComplete="off" value={unit} onChange={(e) => setTypedUnit(e.target.value)} className={field} />
-          {existing ? <datalist id="item-units">{ordered(existing.units).map((u) => <option key={u.id} value={u.name} />)}</datalist> : <UnitList />}
+          <Suggest name="unit" required options={existing ? ordered(existing.units).map((u) => u.name) : settings.units} value={unit} onChange={setTypedUnit} className={field} />
         </label>
       </div>
       {inner ? (
@@ -235,8 +232,10 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
             <span>1 {unit.trim() || 'unit'} holds</span>
             <input name="contains" type="number" min={0.001} step="any" inputMode="decimal" value={holds} onChange={(e) => setHolds(e.target.value)} aria-label={`How many in 1 ${unit.trim() || 'unit'}`} placeholder="20" className={`${inline} w-28`} />
-            <input name="inner_unit" required={!!holds} list="inner-units" autoComplete="off" aria-label="Smaller unit inside it" placeholder="pcs" className={`${inline} w-32`} />
-            <datalist id="inner-units">{[...new Set([...(existing?.units.map((u) => u.name) ?? []), ...settings.units])].map((u) => <option key={u} value={u} />)}</datalist>
+            <Suggest
+              name="inner_unit" required={!!holds} value={innerUnit} onChange={setInnerUnit} aria-label="Smaller unit inside it" placeholder="pcs" className={`${inline} w-32`}
+              options={[...new Set([...(existing?.units.map((u) => u.name) ?? []), ...settings.units])]}
+            />
           </div>
         </fieldset>
       )}

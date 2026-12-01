@@ -6,6 +6,7 @@ import Modal, { ConfirmDelete, field, primaryButton, secondaryButton, Toast } fr
 import { ReversalTag } from './Reversal'
 import { AddItemForm, type Received } from './SupplyIn'
 import ReleaseStock from './ReleaseStock'
+import Suggest from './Suggest'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 
 // Leaves #/inventory/add or #/inventory/release, closing that popup.
@@ -302,16 +303,14 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         </label>
         <label className="block text-sm font-semibold">
           Brand
-          <input name="brand" required list="edit-brands" autoComplete="off" value={brandBox.name} onChange={brandBox.onChange} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
+          <Suggest name="brand" required options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
           {brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
-          <input name="type" required list="edit-types" autoComplete="off" value={typeBox.name} onChange={typeBox.onChange} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
+          <Suggest name="type" required options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
           {typeBox.note}
         </label>
-        <datalist id="edit-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist>
-        <datalist id="edit-types">{types.map((t) => <option key={t} value={t} />)}</datalist>
         {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}
       </div>
 
@@ -358,8 +357,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
             })}
             <tr className="border-t border-navy-100 bg-navy-50/40">
               <td className="px-3 py-2">
-                <input aria-label="New unit name" list="new-unit-names" autoComplete="off" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
-                <datalist id="new-unit-names">{settings.units.map((u) => <option key={u} value={u} />)}</datalist>
+                <Suggest aria-label="New unit name" options={settings.units} value={newName} onChange={setNewName} placeholder="Add unit, e.g. pc" className={`${input} w-32`} />
               </td>
               <td className="px-3 py-2">
                 <input name="price-new" aria-label="Price per new unit" type="number" min={0} step="0.01" inputMode="decimal" disabled={!adding} placeholder="Needs price" className={`${input} w-32`} />
