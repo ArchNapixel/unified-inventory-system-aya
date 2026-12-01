@@ -20,7 +20,7 @@ type StockRow = {
   quantity: number
   deliveries: number
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
-  item: { id: string; name: string; product_code: string | null; brand: string | null; type: string | null } | null
+  item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
   // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
   opens_into: { name: string; price: number | null } | null
   unit: {
@@ -73,10 +73,9 @@ function changes(e: HistoryEntry) {
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
 
 // The Stock tab shows one row per product (its units side by side), grouped under its Type.
-// A product is a brand + type (or one item without them); `rows` are its units here, the bulk unit first.
+// A product is a brand + type; `rows` are its units here, the bulk unit first.
 type Product = { key: string; label: string; name: string; rows: StockRow[] }
 type TypeGroup = { type: string; products: Product[] }
-const noType = 'No type yet'
 // Above this many products the groups start collapsed, so a big department opens as a short list of types.
 // ponytail: fixed cut-off; move it to Settings if owners want to tune it.
 const collapseAbove = 50
@@ -84,20 +83,19 @@ const collapseAbove = 50
 function groupByType(rows: StockRow[]): TypeGroup[] {
   const products = new Map<string, Product>()
   for (const r of rows) {
-    const grouped = !!(r.item?.brand && r.item.type)
-    const key = grouped ? `${r.item!.brand}|${r.item!.type}`.toLowerCase() : `item:${r.item_id}`
-    const p = products.get(key) ?? { key, label: grouped ? r.item!.brand! : r.name, name: r.name, rows: [] }
+    const key = `${r.item?.brand}|${r.item?.type}`.toLowerCase()
+    const p = products.get(key) ?? { key, label: r.item?.brand ?? r.name, name: r.name, rows: [] }
     p.rows.push(r)
     products.set(key, p)
   }
   const types = new Map<string, Product[]>()
   for (const p of products.values()) {
     p.rows.sort((a, b) => Number(b.unit.contains !== null) - Number(a.unit.contains !== null) || a.unit.name.localeCompare(b.unit.name))
-    const type = p.rows[0].item?.type ?? noType
+    const type = p.rows[0].item?.type ?? ''
     types.set(type, [...(types.get(type) ?? []), p].sort((a, b) => a.label.localeCompare(b.label)))
   }
   return [...types].map(([type, products]) => ({ type, products }))
-    .sort((a, b) => Number(a.type === noType) - Number(b.type === noType) || a.type.localeCompare(b.type))
+    .sort((a, b) => a.type.localeCompare(b.type))
 }
 
 // "38 box · 60 pcs": stock added up per unit name.

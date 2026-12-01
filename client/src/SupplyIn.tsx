@@ -200,14 +200,14 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
         <label className="block text-sm font-semibold">
           Brand
           {existing
-            ? <input value={brand || 'Not set'} readOnly className={`${field} bg-slate-100`} />
+            ? <input value={brand} readOnly className={`${field} bg-slate-100`} />
             : <input name="brand" required list="brands" autoComplete="off" value={brandBox.name} onChange={brandBox.onChange} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />}
           {!existing && brandBox.note}
         </label>
         <label className="block text-sm font-semibold">
           Type
           {existing
-            ? <input value={type || 'Not set'} readOnly className={`${field} bg-slate-100`} />
+            ? <input value={type} readOnly className={`${field} bg-slate-100`} />
             : <input name="type" required list="types" autoComplete="off" value={typeBox.name} onChange={typeBox.onChange} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />}
           {!existing && typeBox.note}
         </label>

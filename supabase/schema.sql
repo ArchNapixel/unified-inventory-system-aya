@@ -17,11 +17,12 @@ create table items (
   name text not null,
   product_code text unique,
   -- Brand + type ("Faber-Castell", "Dust-Free Eraser"): items sharing both are one product to departments (one row
-  -- there) and share each unit's price and pack contents (see share_with_group). Null until encoded: not ready.
-  brand text,
-  type text,
+  -- there) and share each unit's price and pack contents (see share_with_group). Required.
+  brand text not null,
+  type text not null,
   created_by uuid references profiles(id),  -- set by the server
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint items_brand_type_check check (trim(brand) <> '' and trim(type) <> '')
 );
 alter table items enable row level security;
 create index items_group_idx on items (lower(brand), lower(type));
@@ -432,14 +433,12 @@ begin
   return v_entry;
 end $$;
 
--- What an item still needs before central can release it, as "the brand and type, the price of pc, what 1 box holds";
--- null = ready. Brand and type are needed so departments merge it with the same product.
+-- What an item still needs before central can release it, as "the price of pc, what 1 box holds"; null = ready.
 -- Every unit needs a price, and every unit but one needs what it holds, so the units form one chain (case → box → pc).
 -- The one exempt is the newest unit without contents: usually the smaller unit the admin added last.
 -- Same rule as missingSetup in client/src/units.ts.
 create function item_setup_missing(p_item_id uuid) returns text language sql stable as $$
   select nullif(concat_ws(', ',
-    (select 'the brand and type' from items where id = p_item_id and (brand is null or type is null)),
     (select string_agg('the price of ' || name, ', ' order by created_at) from item_units where item_id = p_item_id and price is null),
     (select string_agg('what 1 ' || name || ' holds', ', ' order by created_at)
        from (select name, created_at from item_units where item_id = p_item_id and contains_unit_id is null

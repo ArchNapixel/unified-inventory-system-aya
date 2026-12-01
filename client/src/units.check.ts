@@ -30,8 +30,6 @@ check('linked and priced chain is ready', missingSetup(pen), [])
 check('one priced unit is ready', missingSetup({ units: [unit('box', 5)] }), [])
 check('unpriced and unlinked units are named', missingSetup({ units: [unit('box', 5), { ...unit('pc', 0, null, null, '2026-02-01'), price: null }] }),
   ['the price of pc', 'what 1 box holds'])
-check('missing brand comes first', missingSetup({ brand: 'Pilot', type: null, units: [unit('box', 5)] }), ['the brand and type'])
-check('brand and type set is ready', missingSetup({ brand: 'Pilot', type: 'Gel Pen', units: [unit('box', 5)] }), [])
 
 if (failed) throw new Error(`${failed} unit checks failed`)
 console.log('All unit checks pass.')

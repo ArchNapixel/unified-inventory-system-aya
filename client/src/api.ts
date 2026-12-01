@@ -20,8 +20,8 @@ export type Item = {
   name: string
   product_code: string | null
   // Items with the same brand + type are one product to departments and share unit prices and pack contents.
-  brand: string | null // null on items saved before brands: not ready until an admin sets it
-  type: string | null
+  brand: string // required, like type
+  type: string
   units: Unit[]
   created_at: string
   added_by: { username: string } | null

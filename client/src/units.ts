@@ -2,7 +2,7 @@
 // self-check (units.check.ts) can run it with plain Node.
 
 export type UnitLike = { id: string; name: string; contains: number | null; contains_unit_id: string | null; price: number | null; stock: number; created_at: string }
-type ItemLike = { units: UnitLike[]; brand?: string | null; type?: string | null }
+type ItemLike = { units: UnitLike[] }
 
 // "1,250.5": commas, up to 3 decimals, no trailing zeros.
 export const qty = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 3 })
@@ -26,14 +26,12 @@ export const ordered = <U extends UnitLike>(units: U[]) =>
 export const inStock = (item: ItemLike) => item.units.some((u) => u.stock > 0)
 export const needsPrice = (item: ItemLike) => item.units.some((u) => u.price === null)
 
-// What an item still needs before central can release it ("the brand and type", "the price of pc", "what 1 box holds");
-// empty = ready. Brand and type (when the item carries them) so departments merge it with the same product; every unit
-// needs a price, and every unit but the newest one without contents (usually the smaller unit) needs what it holds.
+// What an item still needs before central can release it ("the price of pc", "what 1 box holds"); empty = ready.
+// Every unit needs a price, and every unit but the newest one without contents (usually the smaller unit) needs what it holds.
 // Same rule as item_setup_missing in supabase/schema.sql, which enforces it.
 export function missingSetup(item: ItemLike) {
   const byAge = [...item.units].sort((a, b) => a.created_at.localeCompare(b.created_at))
   return [
-    ...('brand' in item && (!item.brand || !item.type) ? ['the brand and type'] : []),
     ...byAge.filter((u) => u.price === null).map((u) => `the price of ${u.name}`),
     ...byAge.filter((u) => !u.contains_unit_id).slice(0, -1).map((u) => `what 1 ${u.name} holds`),
   ]
