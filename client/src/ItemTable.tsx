@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { money, settings, type Item } from './api'
+import { money, type Item } from './api'
 import { rowButton } from './Modal'
 import { missingSetup, ordered, qty } from './units'
 import { correct, titleCase, type Change } from './spelling'
