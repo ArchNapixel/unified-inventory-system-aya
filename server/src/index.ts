@@ -865,7 +865,21 @@ for (const [list, one] of Object.entries(lists)) {
 
   app.get(base, async (_req, res) => {
     const result = await db.rpc(`list_${list}`)
-    send(res, result.error || res.locals.role === 'admin' ? result : { data: result.data.filter((x: { active: boolean }) => x.active), error: null })
+    if (result.error) return send(res, result)
+    let rows = (result.data as { id: string; active: boolean }[]).filter((x) => x.active || res.locals.role === 'admin')
+    // Types carry the catalog category they're filed under, so the Type pickers can group by it (null = in no catalog).
+    // ponytail: a type filed in several departments' catalogs gets the first category name A–Z; list each if that matters.
+    if (list === 'types') {
+      const filed = await db.from('catalog_items').select('type_id, category:catalog_categories(name)')
+      if (filed.error) return send(res, filed)
+      const category = new Map<string, string>()
+      for (const f of filed.data as unknown as { type_id: string; category: { name: string } }[]) {
+        const have = category.get(f.type_id)
+        if (!have || f.category.name.localeCompare(have) < 0) category.set(f.type_id, f.category.name)
+      }
+      rows = rows.map((r) => ({ ...r, category: category.get(r.id) ?? null }))
+    }
+    res.json(rows)
   })
 
   // Rename (name) and/or switch on or off (active).

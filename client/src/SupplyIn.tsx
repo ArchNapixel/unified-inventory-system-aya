@@ -243,8 +243,8 @@ function LineForm({ items, lines, onAdd, onClear }: LineFormProps) {
   const nameBox = useItemName('')
   // Brand and type: suggested from the most similar saved item when the name box is left, and picked from saved values.
   // They decide which items departments see as one product.
-  const brands = useNames('brands')
-  const types = useNames('types')
+  const { names: brands } = useNames('brands')
+  const { names: types, group: typeGroup } = useNames('types')
   const brandBox = useItemName('')
   const typeBox = useItemName('')
   // Serial numbers are offered only while some department tracks them.
@@ -377,7 +377,7 @@ function LineForm({ items, lines, onAdd, onClear }: LineFormProps) {
           Type
           {existing
             ? <input value={type} readOnly className={`${field} bg-slate-100`} />
-            : <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} placeholder="e.g. Dust-Free Eraser" aria-invalid={!!problems.type} className={`${field} ${bad}`} />}
+            : <Suggest name="type" required maxLength={settings.max_name_length} options={types} group={typeGroup} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} placeholder="e.g. Dust-Free Eraser" aria-invalid={!!problems.type} className={`${field} ${bad}`} />}
           {!existing && err('type')}
         </label>
       </div>

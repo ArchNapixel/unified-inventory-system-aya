@@ -209,8 +209,8 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
 // `others`: the other items, for telling when a brand + type change joins an existing group.
 function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: Item; priceUnitId?: string; others: Item[]; onSaved: (item: Item) => void; onCancel: () => void }) {
   const nameBox = useItemName(item.name)
-  const brands = useNames('brands')
-  const types = useNames('types')
+  const { names: brands } = useNames('brands')
+  const { names: types, group: typeGroup } = useNames('types')
   const brandBox = useItemName(item.brand ?? '')
   const typeBox = useItemName(item.type ?? '')
   const lower = (s: string | null) => (s ?? '').trim().toLowerCase()
@@ -308,7 +308,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         </label>
         <label className="block text-sm font-semibold">
           Type
-          <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} placeholder="e.g. Dust-Free Eraser" className={field} />
+          <Suggest name="type" required maxLength={settings.max_name_length} options={types} group={typeGroup} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} placeholder="e.g. Dust-Free Eraser" className={field} />
         </label>
         <label className="block text-sm font-semibold">
           Reorder level
