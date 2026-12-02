@@ -737,7 +737,13 @@ create table settings (
   -- Sign-in lockout: this many failed sign-ins or reset-link requests for one login within the minutes below, and
   -- that login waits.
   login_max_attempts integer not null default 3 check (login_max_attempts between 1 and 20),
-  login_lockout_minutes integer not null default 15 check (login_lockout_minutes between 1 and 1440)
+  login_lockout_minutes integer not null default 15 check (login_lockout_minutes between 1 and 1440),
+  -- Master Dashboard department cards: the share (%) of a department's products that are LOW that turns the card amber
+  -- (watch), orange (warn) and red (critical). Below the first it's green.
+  health_watch_pct integer not null default 50 check (health_watch_pct between 1 and 100),
+  health_warn_pct integer not null default 70 check (health_warn_pct between 1 and 100),
+  health_critical_pct integer not null default 90 check (health_critical_pct between 1 and 100),
+  constraint settings_health_order_check check (health_watch_pct < health_warn_pct and health_warn_pct < health_critical_pct)
 );
 alter table settings enable row level security;
 insert into settings default values;

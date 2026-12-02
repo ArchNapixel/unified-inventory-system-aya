@@ -191,6 +191,9 @@ export type Settings = {
   // Sign-in lockout (server only; shown on the Settings page).
   login_max_attempts: number
   login_lockout_minutes: number
+  health_watch_pct: number // % of a department's products that are LOW: the card turns amber at this,
+  health_warn_pct: number // orange at this,
+  health_critical_pct: number // and red at this
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.

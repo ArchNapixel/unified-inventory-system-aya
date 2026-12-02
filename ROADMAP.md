@@ -41,6 +41,8 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Per-item reorder levels** (admins set them in Edit item): each item can have its own low-stock level; blank uses the Settings level. A product (brand + type) uses the lowest level among its items, and department pages and the dashboard tag it LOW when its largest unit (the first unit it has in stock, bulk units first) is at or below that level. `supabase/migrate-item-low-stock.sql` adds it to an existing database.
 - **Reports** (admins only): a release report of what each department received from central, filtered by department and date range (and searched by item, brand, type or code). "By product" adds up each product's units per department with its delivery count and last delivery; "By delivery" lists the releases. Reversed releases are left out, there's no row limit, and no money is shown. Export CSV downloads whatever view and filters are showing (formula-safe, quantities as plain numbers). `GET /api/reports/releases`; no migration needed.
 
+- **Dashboard department cards**: a sort control (Highest value, A–Z, Fastest selling, Most low stock; remembered in the browser) and a colour on each card by the share of the department's products that are LOW: green below the amber limit, then amber, orange and red (50%, 70% and 90% by default; Settings → Dashboard, which must rise). Each card also says "N% low", and a legend shows the bands. "Fastest selling" ranks by sales in the chosen period (Today, 7 or 30 days). `supabase/migrate-dashboard-health.sql` adds the settings to an existing database.
+
 ## Later
 
 - Change your own password while signed in (admins can already set anyone's password on the Accounts page).

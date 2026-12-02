@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, money, plural, type Item, useChanges } from './api'
+import { api, money, plural, settings, type Item, useChanges } from './api'
+import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
 import { secondaryButton } from './Modal'
 import { inStock, isReady } from './units'
@@ -33,12 +34,41 @@ const startOf = (days: number) => {
 }
 const count = (n: number) => n.toLocaleString('en-US')
 
+// How the department cards are ordered; the choice is remembered in this browser. Ties keep the server's name order.
+// "Fastest selling" ranks by sales in the chosen period for now.
+const sorts = {
+  value: { label: 'Highest value', cmp: (a: DepartmentSummary, b: DepartmentSummary) => b.stock_value - a.stock_value },
+  az: { label: 'A–Z', cmp: (a: DepartmentSummary, b: DepartmentSummary) => a.name.localeCompare(b.name) },
+  sales: { label: 'Fastest selling', cmp: (a: DepartmentSummary, b: DepartmentSummary) => b.sales_value - a.sales_value || b.sales - a.sales || b.stock_value - a.stock_value },
+  low: { label: 'Most low stock', cmp: (a: DepartmentSummary, b: DepartmentSummary) => (lowShare(b.low, b.products) ?? -1) - (lowShare(a.low, a.products) ?? -1) || b.stock_value - a.stock_value },
+}
+type SortKey = keyof typeof sorts
+const savedSort = (): SortKey => {
+  const key = localStorage.getItem('dashboard-sort')
+  return key && key in sorts ? (key as SortKey) : 'value'
+}
+
+// Card colour by how much of a department's stock is LOW (limits in Settings). Colour is never the only signal: the card says "N% low".
+const healthStyle: Record<Health, { edge: string; badge: string; swatch: string }> = {
+  good: { edge: 'border-l-green-600', badge: 'border-green-700 bg-green-50 text-green-800', swatch: 'bg-green-600' },
+  watch: { edge: 'border-l-amber-400', badge: 'border-amber-600 bg-amber-50 text-amber-800', swatch: 'bg-amber-400' },
+  warn: { edge: 'border-l-orange-500', badge: 'border-orange-700 bg-orange-50 text-orange-800', swatch: 'bg-orange-500' },
+  critical: { edge: 'border-l-red-600', badge: 'border-red-700 bg-red-50 text-red-700', swatch: 'bg-red-600' },
+  none: { edge: 'border-l-slate-300', badge: 'border-slate-400 bg-slate-50 text-slate-600', swatch: 'bg-slate-300' },
+}
+
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [days, setDays] = useState(periods[0].days)
+  const [sort, setSort] = useState<SortKey>(savedSort)
   const [error, setError] = useState('')
+
+  function chooseSort(key: SortKey) {
+    setSort(key)
+    localStorage.setItem('dashboard-sort', key)
+  }
 
   const changes = useChanges()
   useEffect(() => {
@@ -114,6 +144,34 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {departments && departments.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <div role="group" aria-label="Order departments by" className="inline-flex rounded-sm border border-slate-400 bg-white text-sm">
+            {(Object.keys(sorts) as SortKey[]).map((key) => (
+              <button
+                key={key}
+                onClick={() => chooseSort(key)}
+                aria-pressed={key === sort}
+                className="px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-pressed:bg-navy-900 aria-pressed:text-white"
+              >
+                {sorts[key].label}
+              </button>
+            ))}
+          </div>
+          {/* Legend: the bands come from Settings. */}
+          <ul aria-label="Card colours: share of products that are low" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+            {([
+              ['good', `under ${count(settings.health_watch_pct)}%`],
+              ['watch', `${count(settings.health_watch_pct)}–${count(settings.health_warn_pct - 1)}%`],
+              ['warn', `${count(settings.health_warn_pct)}–${count(settings.health_critical_pct - 1)}%`],
+              ['critical', `${count(settings.health_critical_pct)}%+`],
+            ] as [Health, string][]).map(([h, text]) => (
+              <li key={h} className="flex items-center gap-1.5"><span aria-hidden className={`size-3 rounded-sm ${healthStyle[h].swatch}`} />{text} low</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {!departments ? <p className="text-sm text-slate-500">Loading departments…</p>
         : !departments.length ? (
           <div className="rounded-lg border border-dashed border-slate-400 bg-white px-5 py-8 text-center">
@@ -123,13 +181,19 @@ export default function Dashboard() {
           </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {departments.map((d) => (
+            {[...departments].sort(sorts[sort].cmp).map((d) => {
+              const health = healthOf(d.low, d.products, settings)
+              const share = lowShare(d.low, d.products)
+              return (
               <li key={d.id}>
-                <a href={`#/departments/${d.id}`} className="block h-full rounded-lg border border-navy-100 bg-white px-5 py-4 hover:border-blue-700 hover:bg-navy-50/60 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+                <a href={`#/departments/${d.id}`} className={`block h-full rounded-lg border border-l-4 border-navy-100 ${healthStyle[health].edge} bg-white px-5 py-4 hover:border-y-blue-700 hover:border-r-blue-700 hover:bg-navy-50/60 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none`}>
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-display text-lg font-bold">{d.name}</h3>
                     {d.code && <span className="text-sm text-slate-500">{d.code}</span>}
                   </div>
+                  <span className={`mt-1 inline-block rounded-sm border px-2 py-0.5 text-xs font-bold ${healthStyle[health].badge}`}>
+                    {share === null ? 'No stock yet' : `${count(share)}% low`}
+                  </span>
                   <p className="mt-1 font-display text-2xl font-bold tabular-nums">{money(d.stock_value)}</p>
                   <p className="text-sm text-slate-500">stock on hand</p>
                   <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
@@ -155,7 +219,8 @@ export default function Dashboard() {
                   </dl>
                 </a>
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
     </section>

@@ -59,10 +59,14 @@ type Settings = {
   max_search_length: number
   login_max_attempts: number
   login_lockout_minutes: number
+  health_watch_pct: number
+  health_warn_pct: number
+  health_critical_pct: number
 }
 const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
-  + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes'
+  + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes, '
+  + 'health_watch_pct, health_warn_pct, health_critical_pct'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -959,6 +963,9 @@ const settingRanges = {
   max_search_length: ['Search length', 10, 500],
   login_max_attempts: ['Sign-in tries before a wait', 1, 20],
   login_lockout_minutes: ['Minutes to wait after too many tries', 1, 1_440],
+  health_watch_pct: ['Amber at', 1, 100],
+  health_warn_pct: ['Orange at', 1, 100],
+  health_critical_pct: ['Red at', 1, 100],
 } as const
 
 // Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.
@@ -970,6 +977,9 @@ function settingsFields(body: Record<string, unknown>, current: Settings) {
     if (value === null || !Number.isInteger(value) || value < min || value > max) return `${label} must be a whole number from ${n(min)} to ${n(max)}.`
     fields[key as keyof typeof settingRanges] = value
   }
+  // The three dashboard colour limits must rise: amber < orange < red (checked on the values as they'll be saved).
+  const [watch, warn, critical] = (['health_watch_pct', 'health_warn_pct', 'health_critical_pct'] as const).map((k) => fields[k] ?? current[k])
+  if (!(watch < warn && warn < critical)) return 'The dashboard colour limits must rise: amber, then orange, then red.'
   const unitLength = fields.max_unit_length ?? current.max_unit_length
   const unitList = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(text).filter((u): u is string => !!u))] : [])
   const listError = (label: string, list: string[]) => list.length > maxListItems
