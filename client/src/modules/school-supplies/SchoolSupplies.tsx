@@ -4,7 +4,7 @@ import { Price } from '../../ItemTable'
 import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../../Reversal'
 import { qty } from '../../units'
-import { distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
+import { BookmarkTabs, distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
 import Catalog from './Catalog'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 
@@ -236,6 +236,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
   const [tab, setTab] = useState<'stock' | 'catalog' | 'history'>('stock')
+  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -259,7 +260,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   const name = department?.name ?? '…'
 
   return (
-    <section>
+    <section className="relative min-[1440px]:rounded-lg min-[1440px]:border-2 min-[1440px]:border-navy-900 min-[1440px]:p-5">
       <div className="mb-3">
         {!staff && <a href="#/departments" className="text-sm font-semibold text-blue-700 hover:underline">← Departments</a>}
         <h1 className="mt-1 font-display text-2xl font-bold">
@@ -283,8 +284,12 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         <div className={card}>{stat('Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…')}</div>
       </div>
 
-      <div className="mb-3">
-        <Tabs tabs={[['stock', 'Stock'], ['catalog', 'Catalog'], ['history', 'History']]} active={tab} onChange={setTab} />
+      {/* Wide screens: bookmarks in the right margin. Narrower: the usual tab row. */}
+      <div className="hidden min-[1440px]:block">
+        <BookmarkTabs tabs={pageTabs} active={tab} onChange={setTab} />
+      </div>
+      <div className="mb-3 min-[1440px]:hidden">
+        <Tabs tabs={pageTabs} active={tab} onChange={setTab} />
       </div>
 
       <Toast message={done} onClose={() => setDone('')} />
