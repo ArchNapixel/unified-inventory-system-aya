@@ -112,6 +112,9 @@ create table departments (
   name text not null,
   code text unique,
   active boolean not null default true,
+  -- Opt-in features this business needs (e.g. 'expiry'); a department without one never sees it. The keys the code
+  -- knows are listed in server/src/validate.ts and client/src/api.ts; add a key to all three places together.
+  considerations text[] not null default '{}' check (considerations <@ array['expiry']),
   created_by uuid references profiles(id),
   created_at timestamptz not null default now()
 );

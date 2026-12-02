@@ -50,11 +50,19 @@ export type Movement = {
   reversal?: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
+// What a department can opt into, shown in Add/Edit department. Keep in step with schema.sql and server/src/validate.ts.
+export const considerations = [
+  { key: 'expiry', label: 'Expiry dates', help: 'Track expiry dates and flag stock that is expiring soon. For grocery, pharmacy and other perishables.' },
+] as const
+export type Consideration = typeof considerations[number]['key']
+export const hasConsideration = (d: { considerations: string[] } | null | undefined, key: Consideration) => !!d?.considerations.includes(key)
+
 export type Department = {
   id: string
   name: string
   code: string | null
   active: boolean
+  considerations: Consideration[]
   created_at: string
   added_by: { username: string } | null
   releases: { count: number }[]

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Department, useChanges } from './api'
+import { api, considerations, post, settings, type Department, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
@@ -165,7 +165,8 @@ function DepartmentForm({ department, onSaved, onCancel }: FormProps) {
     e.preventDefault()
     setBusy(true)
     setError('')
-    const body = Object.fromEntries(new FormData(e.currentTarget))
+    const form = new FormData(e.currentTarget)
+    const body = { name: form.get('name'), code: form.get('code'), considerations: form.getAll('considerations') }
     try {
       const d = department
         ? await api<Department>(`/departments/${department.id}`, { method: 'PATCH', body: JSON.stringify(body) })
@@ -189,6 +190,17 @@ function DepartmentForm({ department, onSaved, onCancel }: FormProps) {
           <input name="code" maxLength={settings.max_department_code_length} defaultValue={department?.code ?? ''} placeholder="MNT" className={`${field} font-mono placeholder:text-slate-400`} />
         </label>
       </div>
+
+      <fieldset className="mb-6">
+        <legend className="text-sm font-semibold">Considerations <span className="font-normal text-slate-400">(optional)</span></legend>
+        <p className="text-sm text-slate-500">Features this business needs. Anything left off stays hidden for it.</p>
+        {considerations.map((c) => (
+          <label key={c.key} className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" name="considerations" value={c.key} defaultChecked={department?.considerations.includes(c.key)} className="mt-0.5 size-4" />
+            <span><span className="font-semibold">{c.label}</span><br /><span className="text-slate-500">{c.help}</span></span>
+          </label>
+        ))}
+      </fieldset>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 

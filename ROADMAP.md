@@ -43,6 +43,8 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 - **Dashboard department cards**: a sort control (Highest value, A–Z, Fastest selling, Most low stock; remembered in the browser) and a colour on each card by the share of the department's products that are LOW: green below the amber limit, then amber, orange and red (50%, 70% and 90% by default; Settings → Dashboard, which must rise). Each card also says "N% low", and a legend shows the bands. "Fastest selling" ranks by sales in the chosen period (Today, 7 or 30 days). `supabase/migrate-dashboard-health.sql` adds the settings to an existing database.
 
+- **Department considerations** (phase 1): Add/Edit department has a Considerations list of opt-in features for that business (only "Expiry dates" so far; it does nothing yet). Stored in `departments.considerations`, validated on the server, and read on the client with `hasConsideration()`, so a department without one never sees its fields or tags. Next: expiry tracking itself (an item mark, batches with expiry dates, warn-only tags). `supabase/migrate-department-considerations.sql` adds it to an existing database.
+
 ## Later
 
 - Change your own password while signed in (admins can already set anyone's password on the Accounts page).

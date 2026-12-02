@@ -1,7 +1,7 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
 import { departmentMayUse, encoderMayUse } from './access.ts'
-import { amountError, isoDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
+import { amountError, considerationKeys, isoDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -763,7 +763,7 @@ app.get('/api/departments/:id/history', async (req, res) => {
 
 // Validates name/code/active from the body; returns only the fields that were sent.
 async function departmentFields(body: Record<string, unknown>) {
-  const fields: { name?: string; code?: string | null; active?: boolean } = {}
+  const fields: { name?: string; code?: string | null; active?: boolean; considerations?: string[] } = {}
   if ('name' in body) {
     const name = text(body.name)
     if (!name) return 'Enter a department name.'
@@ -771,6 +771,11 @@ async function departmentFields(body: Record<string, unknown>) {
   }
   if ('code' in body) fields.code = text(body.code)
   if ('active' in body) fields.active = body.active === true
+  if ('considerations' in body) {
+    const list = body.considerations
+    if (!Array.isArray(list) || !list.every((k) => considerationKeys.includes(k))) return 'Choose considerations from the list.'
+    fields.considerations = [...new Set<string>(list)]
+  }
   const limits = await getSettings()
   return tooLong(['the name', fields.name, limits.max_department_name_length], ['the code', fields.code, limits.max_department_code_length]) ?? fields
 }
