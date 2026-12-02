@@ -37,6 +37,8 @@ What's built, what's next, and the open decisions. Update this as phases land.
 - **Department sales and use** (department staff and admins): Sell and Use buttons on every row of a department page take stock out as a `sale` or `use` ledger entry (`record_sale`). A sale saves the unit's price at that moment on its line, so later price changes don't rewrite it, and History shows its amount; staff can't change the price, and an unpriced unit can't be sold. Use is for supplies the business uses up itself (no money). Admins undo either with Reverse. `supabase/migrate-sales.sql` adds it to an existing database.
 - **Edit items** (admins only): name, product code, and per unit its price, what it contains and whether it allows decimals. An Add unit row adds a unit (such as the pc a box holds) with its price, and the same save can set "1 box = 50 pc" to it. Stock can't be edited; it changes only through deliveries, releases and reversals.
 
+- **Stock-count adjustments** (admins only): an Adjust count button in an item's history (Item Record) records a physical count of one unit at central: enter the count found and a required reason, and the difference from the stock on record is saved as an `adjust` ledger entry (`adjust_stock`), shown as "Count adjustment · reason" in history and as Adjusted in the audit log. A wrong adjustment is undone with Reverse, like any entry. Department counts aren't covered yet. `supabase/migrate-stock-adjustments.sql` adds it to an existing database.
+
 ## Next (optional, in priority order)
 
 From a business-owner review of the app. These are optional jobs, not commitments: pick them up in any order, but this is the order that unblocks day-to-day use soonest.
@@ -45,11 +47,7 @@ From a business-owner review of the app. These are optional jobs, not commitment
 
 - Each item has its own low-stock level; the LOW tag uses it instead of the one low stock level in Settings. A product (brand + type) uses the lowest level among its items, and is LOW when its largest unit is at or below it.
 
-### 2. Stock-count adjustments
-
-- Admin-only adjustment movement with a required reason, so differences found in a physical count are on record.
-
-### 3. Department reports and CSV export
+### 2. Department reports and CSV export
 
 - Per-department release reports (what each department received, by date range).
 - Export to CSV.

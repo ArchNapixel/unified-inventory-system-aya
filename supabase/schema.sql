@@ -257,7 +257,8 @@ create table stock_entries (
   id uuid primary key default gen_random_uuid(),
   -- open: a department opens packs (−1 box, +50 pc), see open_pack below.
   -- sale / use: a department sells stock or uses it up itself, see record_sale below.
-  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use')),
+  -- adjust: a physical count at central differed from the record, see adjust_stock below; note is the reason.
+  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust')),
   department_id uuid references departments(id) on delete restrict,  -- the department a release (or its reversal) went to
   supplier text,  -- deliveries only
   note text,      -- on a reversal: the reason
@@ -629,6 +630,30 @@ begin
   if v_left > 0 then
     raise exception 'Not enough stock: only % here.', fmt_qty(p_quantity - v_left);
   end if;
+  return v_entry;
+end $$;
+
+-- A physical count at the central inventory: sets one unit's stock to p_counted, recording the difference as an
+-- 'adjust' entry (+ or −) with a required p_reason. Admins undo it with reverse_entry. Returns the entry id.
+create function adjust_stock(p_unit_id uuid, p_counted numeric, p_reason text, p_user uuid)
+returns uuid language plpgsql as $$
+declare
+  unit item_units;
+  v_current numeric;
+  v_entry uuid;
+begin
+  if coalesce(trim(p_reason), '') = '' then raise exception 'Enter the reason for the adjustment.'; end if;
+  if p_counted is null or p_counted < 0 then raise exception 'Enter the count found (0 or more).'; end if;
+  select * into unit from item_units where id = p_unit_id;
+  if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
+  select quantity into v_current from stock_balances where department_id is null and unit_id = p_unit_id for update;
+  v_current := coalesce(v_current, 0);
+  if p_counted = v_current then
+    raise exception 'The count matches the % % on record. Nothing to adjust.', fmt_qty(v_current), unit.name;
+  end if;
+  insert into stock_entries (kind, note, created_by) values ('adjust', trim(p_reason), p_user) returning id into v_entry;
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
+    values (v_entry, unit.item_id, unit.id, null, p_counted - v_current);
   return v_entry;
 end $$;
 

@@ -13,7 +13,7 @@ export const canReverse = (m: Reversible) => !m.reverses && !m.reversal
 
 // "release of 20 ream Long bond paper to Bookstore"
 export const describe = (m: Movement) =>
-  `${m.direction === 'out' ? 'release' : 'delivery'} of ${qty(m.quantity)} ${m.unit?.name ?? ''} ${m.item?.name ?? 'item'}${m.department ? ` to ${m.department.name}` : ''}`
+  `${m.kind === 'adjust' ? 'count adjustment' : m.direction === 'out' ? 'release' : 'delivery'} of ${qty(m.quantity)} ${m.unit?.name ?? ''} ${m.item?.name ?? 'item'}${m.department ? ` to ${m.department.name}` : ''}`
 
 const tag = 'ml-2 rounded-sm border px-1.5 py-0.5 text-xs font-bold'
 
@@ -36,13 +36,16 @@ type Props = { movement: Movement | null; onClose: () => void; onReversed: (orig
 
 // Admin-only confirmation for a central delivery or release. Gives back the original (now tagged as reversed) and the reversal.
 export function ReverseDialog({ movement, onClose, onReversed }: Props) {
-  const isRelease = movement?.direction === 'out'
+  const isAdjust = movement?.kind === 'adjust'
+  const isRelease = !isAdjust && movement?.direction === 'out'
   return (
     <ReverseEntryDialog
-      entry={movement && { id: movement.id, created_at: movement.created_at, noun: isRelease ? 'release' : 'delivery', summary: describe(movement) }}
-      description={isRelease
-        ? 'The stock returns to the central inventory and leaves the department. Both entries stay in the history.'
-        : 'The stock comes out of the central inventory. Both entries stay in the history.'}
+      entry={movement && { id: movement.id, created_at: movement.created_at, noun: isAdjust ? 'adjustment' : isRelease ? 'release' : 'delivery', summary: describe(movement) }}
+      description={isAdjust
+        ? 'The stock goes back to what it was before the count. Both entries stay in the history.'
+        : isRelease
+          ? 'The stock returns to the central inventory and leaves the department. Both entries stay in the history.'
+          : 'The stock comes out of the central inventory. Both entries stay in the history.'}
       onClose={onClose}
       onReversed={(reversal) => onReversed({ ...movement!, reversal: reversalOf(reversal) }, reversal)}
     />

@@ -32,7 +32,7 @@ export type Item = {
 // of what it undoes. One item and one unit per entry.
 export type Movement = {
   id: string
-  kind: 'receive' | 'release' | 'reverse'
+  kind: 'receive' | 'release' | 'reverse' | 'adjust' // adjust: a physical count; its note is the reason
   item_id: string
   unit_id: string
   direction: 'in' | 'out'

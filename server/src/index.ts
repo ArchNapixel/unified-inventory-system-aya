@@ -489,6 +489,25 @@ app.post('/api/movements/:id/reverse', async (req, res) => {
   send(res, await movement(data))
 })
 
+// Admins record a physical count at the central inventory: `counted` is what was found for one unit, `reason` is required.
+// adjust_stock saves the difference from the stock on record as an entry (undone with a reversal). Returns the movement.
+app.post('/api/items/:id/adjust', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can adjust stock counts.' })
+  const { unit_id, counted, reason } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose the unit that was counted.' })
+  const limits = await getSettings()
+  const found = num(counted)
+  const bad = amountError(found, limits.max_quantity, { what: 'the count found', zero: true }) ?? tooLong(['the reason', text(reason), limits.max_note_length])
+  if (bad) return res.status(400).json({ error: bad })
+  // The unit must belong to the item in the URL.
+  const unit = await db.from('item_units').select('id').eq('id', unit_id).eq('item_id', req.params.id).maybeSingle()
+  if (unit.error) return send(res, unit)
+  if (!unit.data) return res.status(400).json({ error: 'That unit no longer exists. Refresh the page and try again.' })
+  const { data, error } = await db.rpc('adjust_stock', { p_unit_id: unit_id, p_counted: found, p_reason: text(reason), p_user: res.locals.userId }).setHeader(...actor(res))
+  if (error) return send(res, { data, error })
+  send(res, await movement(data))
+})
+
 // Deliveries only; reversals show as a tag on the delivery they undo.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/supply-in', async (_req, res) => {
@@ -793,7 +812,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
-  else if (action === 'open' || action === 'sale' || action === 'use') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
+  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'adjust') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
