@@ -2,6 +2,10 @@
 
 Stack: Supabase (Postgres) · Express (`server/`) · React + Vite + TypeScript (`client/`) · Tailwind CSS. Schema lives in `supabase/schema.sql`.
 
+## Goal
+
+Build the system to be fully prepared for scalability. The client will keep adding departments (businesses) after release, and each one must fit without new code wherever possible. Needs that only some businesses have, such as expiry dates for grocery and pharmacy, are opt-in **considerations** turned on per department (in Add/Edit department), never global behaviour. A department without a consideration must not see it anywhere: no extra fields, columns, tags or steps.
+
 ## Rules
 
 - **Get approval before changing code.** Before editing, creating or deleting any file, explain the planned change and wait for my explicit go-ahead. Reading files and answering questions need no approval.
