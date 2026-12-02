@@ -200,16 +200,14 @@ export default function Dashboard() {
                         {d.low > 0 && <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800">{count(d.low)} low</span>}
                       </dd>
                     </div>
-                    {d.considerations.includes('sales') && (<>
-                      <div>
-                        <dt className="text-slate-500">Sales {period}</dt>
-                        <dd className="font-semibold tabular-nums">{money(d.sales_value)} <span className="font-normal text-slate-500">({count(d.sales)})</span></dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Used {period}</dt>
-                        <dd className="font-semibold tabular-nums">{count(d.uses)}</dd>
-                      </div>
-                    </>)}
+                    <div>
+                      <dt className="text-slate-500">Sales {period}</dt>
+                      <dd className="font-semibold tabular-nums">{money(d.sales_value)} <span className="font-normal text-slate-500">({count(d.sales)})</span></dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500">Used {period}</dt>
+                      <dd className="font-semibold tabular-nums">{count(d.uses)}</dd>
+                    </div>
                     <div>
                       <dt className="text-slate-500">Last delivery</dt>
                       <dd className="font-semibold tabular-nums">{d.last_delivery ? new Date(d.last_delivery).toLocaleDateString('en-CA') : 'None yet'}</dd>

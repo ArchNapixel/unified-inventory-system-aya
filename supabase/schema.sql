@@ -124,11 +124,10 @@ create table departments (
   -- Opt-in features this business needs; a department without one never sees it. The keys the code knows are listed
   -- in client/src/api.ts (Consideration); add a key to both places together. Set per module by migration.
   --   expiry      expiry dates on stock (items.has_expiry, stock_lines.expires_on)
-  --   sales       Sell and Use buttons (record_sale and record_sale_fifo refuse without it)
   --   lots        lot numbers on stock (stock_lines.lot_no)
   --   restricted  restricted items (items.restricted) need a reference when sold or used
   --   serials     items tracked by serial number (items.has_serials, unit_serials): serials are picked on release and sale
-  considerations text[] not null default '{}' check (considerations <@ array['expiry', 'sales', 'lots', 'restricted', 'serials']),
+  considerations text[] not null default '{}' check (considerations <@ array['expiry', 'lots', 'restricted', 'serials']),
   created_by uuid references profiles(id),
   created_at timestamptz not null default now()
 );
@@ -1167,9 +1166,6 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
-  if not department_has(p_department_id, 'sales') then
-    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
-  end if;
   perform check_not_serial(unit.item_id);
   if department_has(p_department_id, 'restricted') and (select restricted from items where id = unit.item_id) and coalesce(trim(p_note), '') = '' then
     raise exception 'Enter a reference (such as a prescription number): % is a restricted item.', (select name from items where id = unit.item_id);
@@ -1207,9 +1203,6 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
-  if not department_has(p_department_id, 'sales') then
-    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
-  end if;
   insert into stock_entries (kind, department_id, note, created_by)
     values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
   for i in 1..coalesce(array_length(p_unit_ids, 1), 0) loop
@@ -1239,8 +1232,8 @@ begin
 end $$;
 
 -- A department sells (p_kind 'sale') or uses ('use') the chosen serial numbers of serial items: one entry, a line per unit
--- (like record_sale), the serials marked sold. Same rules as record_sale: the department needs "Sales and use", a sale
--- needs a price, a restricted item needs a reference (p_note). Returns the entry id.
+-- (like record_sale), the serials marked sold. Same rules as record_sale: a sale needs a
+-- price, a restricted item needs a reference (p_note). Returns the entry id.
 create function record_sale_serials(p_department_id uuid, p_serial_ids uuid[], p_kind text, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
@@ -1255,9 +1248,6 @@ begin
   if p_serial_ids is null or cardinality(p_serial_ids) = 0 then raise exception 'Choose at least one serial number.'; end if;
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
-  end if;
-  if not department_has(p_department_id, 'sales') then
-    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
   end if;
   if (select count(*) from unit_serials where id = any(p_serial_ids)) <> (select count(distinct x) from unnest(p_serial_ids) x) then
     raise exception 'A serial number you chose no longer exists. Refresh the page and try again.';

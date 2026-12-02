@@ -176,7 +176,6 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   const expiryField: FilterField<typeof f>[] = track
     ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon']] }]
     : []
-  const sells = hasConsideration(department, 'sales')
   const lotsOn = hasConsideration(department, 'lots')
   const restricts = hasConsideration(department, 'restricted')
   const serialsOn = hasConsideration(department, 'serials')
@@ -372,15 +371,13 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
                   })()}
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <div className="-my-1 flex justify-end gap-1">
-                      {sells && (<>
-                        <button
-                          onClick={() => setSelling({ product: p, kind: 'sale' })}
-                          disabled={!p.rows.some((r) => r.unit.price !== null && r.quantity > 0)}
-                          title={p.rows.some((r) => r.unit.price !== null && r.quantity > 0) ? undefined : 'Nothing here has a price yet'}
-                          className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
-                        >Sell</button>
-                        <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
-                      </>)}
+                      <button
+                        onClick={() => setSelling({ product: p, kind: 'sale' })}
+                        disabled={!p.rows.some((r) => r.unit.price !== null && r.quantity > 0)}
+                        title={p.rows.some((r) => r.unit.price !== null && r.quantity > 0) ? undefined : 'Nothing here has a price yet'}
+                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
+                      >Sell</button>
+                      <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
                       <button
                         onClick={() => setOpening(p)}
                         disabled={!openable}
@@ -421,7 +418,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ...(sells ? [['sale', 'Sold'], ['use', 'Used']] as [string, string][] : []), ['open', 'Opened'], ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['open', 'Opened'], ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />

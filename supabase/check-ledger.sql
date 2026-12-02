@@ -15,7 +15,7 @@ declare
   central numeric;
   at_dept numeric;
 begin
-  insert into departments (name, considerations) values ('__ledger check', array['sales', 'lots', 'restricted']) returning id into dept;
+  insert into departments (name, considerations) values ('__ledger check', array['lots', 'restricted']) returning id into dept;
 
   -- Receiving creates the item and its unit, and adds the stock at the central inventory.
   received := receive_stock(null, '__ledger check pen', '__LC-1', '__Check', 'Ledger Pen', 'box', false, null, null, null, 20, 'Supplier', null, null);
@@ -298,20 +298,11 @@ begin
     assert not (select has_expiry from items where id = tin2), 'unmarking one item reaches the group';
   end;
 
-  -- Sales and use need the department's consideration; lot numbers split batches; restricted items need a reference.
+  -- Lot numbers split batches; restricted items need a reference.
   declare
-    plain uuid;
     jar uuid;
     jar_box uuid;
   begin
-    insert into departments (name) values ('__ledger check plain') returning id into plain;
-    begin
-      perform record_sale(plain, box, 1, 'use', null, null);
-      raise exception 'using stock without the sales consideration should fail';
-    exception when raise_exception then
-      if sqlerrm not like '%doesn''t record sales or use%' then raise; end if;
-    end;
-
     received := receive_stock(null, '__ledger check jar', '__LC-JAR', '__Check', 'Ledger Jar', 'box', false, null, null, null, 2, null, null, null, null, null, ' a1 ');
     select item_id, unit_id into jar, jar_box from stock_lines where entry_id = received;
     perform receive_stock(jar, null, null, null, null, 'box', false, null, null, null, 3, null, null, null, null, null, 'B2');
@@ -346,7 +337,7 @@ begin
     sold uuid;
     rel uuid;
   begin
-    insert into departments (name, considerations) values ('__ledger check serial', array['sales', 'serials']) returning id into sdept;
+    insert into departments (name, considerations) values ('__ledger check serial', array['serials']) returning id into sdept;
     begin
       perform receive_stock(null, '__ledger check phone', '__LC-PH', '__Check', 'Ledger Phone', 'pc', false, null, null, null, 2, null, null, null, null, null, null, true, array['sn-1']);
       raise exception 'fewer serial numbers than units should fail';
