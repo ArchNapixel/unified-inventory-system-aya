@@ -51,7 +51,7 @@ export default function Reports() {
   const shown = movements?.filter((m) => matches(f.q, m.item?.name, m.item?.product_code, m.item?.brand, m.item?.type))
   const totals = shown && totalsOf(shown)
   const rows = view === 'product' ? totals : shown
-  const page = usePage(rows, { ...f, view })
+  const page = usePage(rows as (Total | Movement)[] | null | undefined, { ...f, view })
   const departmentName = departments.find((d) => d.id === f.department)?.name
   const cell = 'px-3 py-2'
 
@@ -62,7 +62,7 @@ export default function Reports() {
       ? [['Department', 'Brand', 'Type', 'Unit', 'Quantity received', 'Deliveries', 'Last delivery'],
         ...totals.map((t) => [t.department, t.brand, t.type, t.unit, t.quantity, t.deliveries, day(t.last)])]
       : [['Date', 'Time', 'Product code', 'Item', 'Brand', 'Type', 'Quantity', 'Unit', 'Department', 'Recorded by'],
-        ...shown.map((m) => [day(m.created_at), new Date(m.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), m.item?.product_code, m.item?.name, m.item?.brand, m.item?.type, m.quantity, m.unit?.name, m.department?.name, m.recorded_by?.username]))
+        ...shown.map((m) => [day(m.created_at), new Date(m.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), m.item?.product_code, m.item?.name, m.item?.brand, m.item?.type, m.quantity, m.unit?.name, m.department?.name, m.recorded_by?.username])])
   }
 
   const card = 'rounded-lg border border-navy-100 bg-white px-4 py-2 text-left'
