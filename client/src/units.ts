@@ -38,6 +38,13 @@ export function missingSetup(item: ItemLike) {
 }
 export const isReady = (item: ItemLike) => missingSetup(item).length === 0
 
+// How much to send a place that has `have` of a product with reorder level `level`: enough to get back above the
+// level (level − have + 1), never more than `available`. null when it isn't at or under its level.
+export function restockQty(have: number, level: number, available: number) {
+  const need = Math.ceil(level - have + 1)
+  return have > level || need <= 0 || available <= 0 ? null : Math.min(need, available)
+}
+
 // "2 case · 4 box", or "0 box" when there's no stock.
 export function stockText(item: ItemLike) {
   const units = ordered(item.units)

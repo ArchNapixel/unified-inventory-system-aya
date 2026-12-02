@@ -1,5 +1,5 @@
 // Self-check for units.ts. Run: node client/src/units.check.ts
-import { adjust, missingSetup, ordered, stockText, type UnitLike } from './units.ts'
+import { adjust, missingSetup, ordered, restockQty, stockText, type UnitLike } from './units.ts'
 
 const unit = (id: string, stock: number, contains: number | null = null, inner: string | null = null, created_at = '2026-01-01'): UnitLike =>
   ({ id, name: id, contains, contains_unit_id: inner, price: 1, stock, created_at })
@@ -30,6 +30,15 @@ check('linked and priced chain is ready', missingSetup(pen), [])
 check('one priced unit is ready', missingSetup({ units: [unit('box', 5)] }), [])
 check('unpriced and unlinked units are named', missingSetup({ units: [unit('box', 5), { ...unit('pc', 0, null, null, '2026-02-01'), price: null }] }),
   ['the price of pc', 'what 1 box holds'])
+
+// Suggested restock: back above the reorder level, capped by what's available.
+check('low: back above the level', restockQty(3, 10, 100), 8)
+check('at the level counts as low', restockQty(10, 10, 100), 1)
+check('above the level: nothing', restockQty(11, 10, 100), null)
+check('empty', restockQty(0, 10, 100), 11)
+check('capped by stock', restockQty(0, 10, 4), 4)
+check('nothing available', restockQty(0, 10, 0), null)
+check('decimal level rounds up', restockQty(2.5, 5, 100), 4)
 
 if (failed) throw new Error(`${failed} unit checks failed`)
 console.log('All unit checks pass.')

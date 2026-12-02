@@ -11,7 +11,7 @@ export const draftKey = () => `release-list-v2:${savedSession()?.username ?? ''}
 export const loadDraft = (): Draft => ({ ...empty, ...JSON.parse(localStorage.getItem(draftKey()) ?? 'null') })
 
 // Starts the list from a department's request: its department, products and quantities (Release stock then checks
-// them against central's stock). Replaces whatever list was there.
+// them against central's stock; lines central can't send wait aside). Replaces whatever list was there.
 export function fillFrom(r: StockRequest) {
   const draft: Draft = {
     department_id: r.department_id,

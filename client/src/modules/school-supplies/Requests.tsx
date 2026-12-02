@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, post, productKey, requestSummary, settings, type StockRequest, useChanges } from '../../api'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from '../../Filters'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton } from '../../Modal'
-import { qty } from '../../units'
+import { qty, restockQty } from '../../units'
 import { levelOf, type Product, statusOf } from './SchoolSupplies'
 import { unitTag } from './sellList'
 
@@ -113,7 +113,7 @@ function RequestForm({ departmentId, products, onDone, onCancel }: { departmentI
   const byKey = new Map(choices.map((c) => [c.key, c]))
   const [picked, setPicked] = useState<Record<string, string>>(() => Object.fromEntries(products
     .filter((p) => statusOf(p) === 'low')
-    .map((p) => [productKey(p.brand, p.type, p.rows[0].unit.name), String(Math.max(1, Math.ceil(levelOf(p) - p.rows[0].quantity + 1)))])))
+    .map((p) => [productKey(p.brand, p.type, p.rows[0].unit.name), String(restockQty(p.rows[0].quantity, levelOf(p), Infinity) ?? 1)])))
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

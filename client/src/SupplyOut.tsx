@@ -120,7 +120,8 @@ function OpenRequests({ onDone }: { onDone: (message: string) => void }) {
   function fill(r: StockRequest, sure = false) {
     const draft = loadDraft()
     if (!sure && draft.lines.length && draft.request_id !== r.id) return setReplacing(r)
-    if (sure || draft.request_id !== r.id) fillFrom(r)
+    // Filling the same request again reloads it if its list was emptied.
+    if (sure || draft.request_id !== r.id || !draft.lines.length) fillFrom(r)
     setReplacing(null)
     location.hash = '#/supply-out/release'
   }
