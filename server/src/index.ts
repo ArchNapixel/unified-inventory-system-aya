@@ -867,6 +867,56 @@ app.delete('/api/departments/:id', async (req, res) => {
   send(res, result)
 })
 
+// Brand and type lists. Everyone who may open Add item reads the active names; admins read all of them and change them.
+// Names live as text on items (the group triggers match on it), so rename and merge are database functions that
+// update the items in the same transaction (see schema.sql).
+const lists = { brands: 'brand', types: 'type' } as const
+for (const [list, one] of Object.entries(lists)) {
+  const base = `/api/${list}`
+  const admin = (res: express.Response) => res.locals.role === 'admin' || !res.status(403).json({ error: `Only admins can change ${list}.` })
+
+  app.get(base, async (_req, res) => {
+    const result = await db.rpc(`list_${list}`)
+    send(res, result.error || res.locals.role === 'admin' ? result : { data: result.data.filter((x: { active: boolean }) => x.active), error: null })
+  })
+
+  // Rename (name) and/or switch on or off (active).
+  app.patch(`${base}/:id`, async (req, res) => {
+    if (!admin(res)) return
+    const name = 'name' in (req.body ?? {}) ? text(req.body.name) : undefined
+    if (name === null) return res.status(400).json({ error: `Enter a ${one} name.` })
+    const long = tooLong([`the ${one}`, name, (await getSettings()).max_name_length])
+    if (long) return res.status(400).json({ error: long })
+    if (name !== undefined) {
+      const { error } = await db.rpc(`rename_${one}`, { p_id: req.params.id, p_name: name }).setHeader(...actor(res))
+      if (error) return send(res, { data: null, error })
+    }
+    if (typeof req.body?.active === 'boolean') {
+      const { error } = await db.from(list).update({ active: req.body.active }).eq('id', req.params.id).setHeader(...actor(res))
+      if (error) return send(res, { data: null, error })
+    }
+    res.json({ id: req.params.id })
+  })
+
+  // What merging would change in prices and pack contents, per unit. Changes nothing.
+  app.get(`${base}/:id/merge-preview`, async (req, res) => {
+    if (!admin(res)) return
+    send(res, await db.rpc(`merge_preview_${one}`, { p_source: req.params.id, p_target: req.query.into }))
+  })
+
+  app.post(`${base}/:id/merge`, async (req, res) => {
+    if (!admin(res)) return
+    const { error } = await db.rpc(`merge_${one}`, { p_source: req.params.id, p_target: req.body?.into }).setHeader(...actor(res))
+    send(res, { data: error ? null : { id: req.params.id }, error })
+  })
+
+  app.delete(`${base}/:id`, async (req, res) => {
+    if (!admin(res)) return
+    const { error } = await db.rpc(`delete_${one}`, { p_id: req.params.id }).setHeader(...actor(res))
+    send(res, { data: error ? null : { id: req.params.id }, error })
+  })
+}
+
 app.use('/api/audit-log', (_req, res, next) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can view the audit log.' })
   next()
@@ -875,7 +925,7 @@ app.use('/api/audit-log', (_req, res, next) => {
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
 // table (one audited table), action (insert/update/delete, or in/out/reverse/open/sale/use for stock entries; insert excludes them,
 // as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
-const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'department_prices', 'settings']
+const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'department_prices', 'settings', 'brands', 'types']
 const stockTables = ['stock_entries', 'stock_movements']
 const entryKinds = { in: 'receive', out: 'release' } as const
 

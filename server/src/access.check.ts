@@ -28,6 +28,7 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['POST', '/api/supply-out', false], // read-only
   ['PATCH', '/api/settings', false],
   ['POST', '/api/movements/x/reverse', false],
+  ['GET', '/api/brands', false],
   ['GET', '/api/something-new', false], // routes added later stay closed
 ]
 
@@ -46,6 +47,11 @@ const encoderCases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/supply-in', true],
   ['GET', '/api/considerations-in-use', true], // Add item shows a consideration's fields only while a department uses it
   ['POST', '/api/supply-in', true],
+  ['GET', '/api/brands', true], // pickers in Add item
+  ['GET', '/api/types', true],
+  ['PATCH', '/api/brands/x', false], // renaming, merging and deleting are admin only
+  ['POST', '/api/types/x/merge', false],
+  ['DELETE', '/api/brands/x', false],
   ['GET', '/api/movements', false],
   ['GET', '/api/items/x/movements', false], // Item Record
   ['GET', '/api/supply-out', false],

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Item, type Movement, useChanges, useConsiderationsInUse } from './api'
+import { api, post, settings, type Item, type Movement, useChanges, useConsiderationsInUse, useNames } from './api'
 import { useItemName } from './ItemTable'
 import Suggest from './Suggest'
 import { guessUnit, mostSimilar } from './unitGuess'
@@ -130,8 +130,8 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const nameBox = useItemName('', items?.map((i) => i.name) ?? [])
   // Brand and type: suggested from the most similar saved item when the name box is left, picked from saved values,
   // and spell-checked against them. They decide which items departments see as one product.
-  const brands = [...new Set((items ?? []).flatMap((i) => (i.brand ? [i.brand] : [])))].sort()
-  const types = [...new Set((items ?? []).flatMap((i) => (i.type ? [i.type] : [])))].sort()
+  const brands = useNames('brands')
+  const types = useNames('types')
   const brandBox = useItemName('', brands)
   const typeBox = useItemName('', types)
   // Expiry dates: asked only when the item is marked as having one, or (to mark it) while some department tracks them.

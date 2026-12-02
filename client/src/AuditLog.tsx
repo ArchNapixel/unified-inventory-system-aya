@@ -12,6 +12,8 @@ const tableFields: Record<string, Record<string, string>> = {
   department_prices: { department_id: 'Department', unit_id: 'Unit', price: 'Price' },
   stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier', note: 'Note' }, // before the stock ledger
   departments: { name: 'Name', code: 'Code', active: 'Active' },
+  brands: { name: 'Name', active: 'Active', merged_from: 'Merged from' },
+  types: { name: 'Name', active: 'Active', merged_from: 'Merged from' },
   settings: {
     low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', decimal_units: 'Units that allow decimals', recent_deliveries: 'Recent deliveries',
     history_limit: 'Rows in history lists', page_size: 'Rows per page', min_password_length: 'Minimum password length', currency: 'Currency',
@@ -125,7 +127,7 @@ export default function AuditLog() {
           {
             key: 'table',
             label: 'Type',
-            options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['department_prices', 'Department prices'], ['settings', 'Settings']],
+            options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['department_prices', 'Department prices'], ['settings', 'Settings'], ['brands', 'Brands'], ['types', 'Types']],
           },
           { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['sale', 'Sold'], ['use', 'Used'], ['adjust', 'Adjusted'], ['reverse', 'Reversal']] },
           { key: 'user', label: 'User', options: users },

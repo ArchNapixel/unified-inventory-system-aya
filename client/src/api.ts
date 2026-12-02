@@ -184,6 +184,26 @@ export function useChanges() {
 
 export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
+// The managed brand and type lists (Brands & Types page). `items` counts the items using the name.
+export type ListEntry = { id: string; name: string; active: boolean; created_at: string; created_by: string | null; items: number }
+// One unit of one item a merge would change: its price and pack contents now (price, contains, inner_unit) and after (new_*).
+// `type` on a brand merge, `brand` on a type merge: the other half of the item's group.
+export type MergeRow = {
+  item_id: string; item_name: string; product_code: string | null; brand?: string; type?: string; unit: string
+  price: number | null; new_price: number | null
+  contains: number | null; new_contains: number | null; inner_unit: string | null; new_inner_unit: string | null
+}
+
+// The active names of a list, for the Brand and Type pickers (Add item, Edit item). Reloads after any save.
+export function useNames(list: 'brands' | 'types') {
+  const [names, setNames] = useState<string[]>([])
+  const changes = useChanges()
+  useEffect(() => {
+    api<ListEntry[]>(`/${list}`).then((r) => setNames(r.filter((x) => x.active).map((x) => x.name)), () => {})
+  }, [list, changes])
+  return names
+}
+
 export const plural = (n: number) => `${n.toLocaleString('en-US')} item${n === 1 ? '' : 's'}`
 
 export type Settings = {

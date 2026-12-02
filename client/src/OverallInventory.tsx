@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges, useConsiderationsInUse } from './api'
+import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges, useConsiderationsInUse, useNames } from './api'
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
 import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
@@ -214,8 +214,8 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
 // `others`: the other items, for the spelling fix and suggestions (its own old values aren't used, so fixing a typo sticks).
 function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: Item; priceUnitId?: string; others: Item[]; onSaved: (item: Item) => void; onCancel: () => void }) {
   const nameBox = useItemName(item.name, others.map((i) => i.name))
-  const brands = [...new Set(others.flatMap((i) => (i.brand ? [i.brand] : [])))].sort()
-  const types = [...new Set(others.flatMap((i) => (i.type ? [i.type] : [])))].sort()
+  const brands = useNames('brands')
+  const types = useNames('types')
   const brandBox = useItemName(item.brand ?? '', brands)
   const typeBox = useItemName(item.type ?? '', types)
   const lower = (s: string | null) => (s ?? '').trim().toLowerCase()

@@ -13,9 +13,10 @@ export function departmentMayUse(method: string, path: string, departmentId: str
 }
 
 // What encoders may call: the Supply In page only (its list, the items its Add item form looks up, and recording a
-// delivery). Every other route is refused, including routes added later.
+// delivery) and the brand and type lists its pickers offer. Every other route is refused, including routes added later.
 export function encoderMayUse(method: string, path: string) {
   if (method === 'POST') return path === '/api/supply-in'
   if (method !== 'GET') return false
   return path === '/api/settings' || path === '/api/items' || path === '/api/supply-in' || path === '/api/considerations-in-use'
+    || path === '/api/brands' || path === '/api/types' // pickers in Add item: active names only (index.ts)
 }

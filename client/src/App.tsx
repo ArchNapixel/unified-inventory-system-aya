@@ -11,6 +11,7 @@ import Accounts from './Accounts'
 import Settings from './Settings'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
+import BrandsTypes from './BrandsTypes'
 import Reports from './Reports'
 import DepartmentInventory from './DepartmentInventory'
 
@@ -27,6 +28,7 @@ const pages = [
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
   { href: '#/departments', label: 'Departments', icon: departmentIcon },
+  { href: '#/brands-types', label: 'Brands & Types', icon: 'M20 12l-8 8-9-9V3h8l9 9zM7.5 7.5h.01' },
   { href: '#/reports', label: 'Reports', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
   { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75' },
@@ -245,6 +247,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/item-record' ? <ItemRecord isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
             : route === '#/reports' && session.role === 'admin' ? <Reports />
+            : route === '#/brands-types' && isAdmin ? <BrandsTypes />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
             : route === '#/supply-out' ? <SupplyOut isAdmin={isAdmin} />
