@@ -22,9 +22,6 @@ function friendly({ message, code, details }: DbError) {
   const duplicate = code === '23505' && details?.match(/\(product_code\)=\((.*)\)/)
   if (duplicate) return `Product code ${duplicate[1]} is already used by another item.`
   if (code === '23505' && details?.includes('(username)')) return 'That username is already taken.'
-  if (code === '23505' && details?.includes('(lower(name))')) return 'A department with that name already exists.'
-  const deptCode = code === '23505' && details?.match(/^Key \(code\)=\((.*)\)/)
-  if (deptCode) return `Department code ${deptCode[1]} is already used.`
   if (stillUsed(code) && /referenced from table "stock_(lines|balances)"/.test(details ?? '')) return 'This item has stock history and can’t be deleted.'
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
@@ -690,10 +687,8 @@ app.get('/api/serials', async (_req, res) => {
   send(res, await serialsAt(null))
 })
 
-// `!created_by`: departments and profiles are also linked the other way (a department's staff).
-// `releases` counts releases only (every query adds `releasesOnly`), not openings, sales or use. A department with any
-// entry has a release, so a count of 0 still means it can be deleted.
-const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
+// `releases` counts releases only (every query adds `releasesOnly`), not openings, sales or use.
+const departmentColumns = '*, releases:stock_entries(count)'
 const releasesOnly = ['releases.kind', 'release'] as const
 
 // Departments are fixed modules (client/src/modules): read-only here. Encoders pick from the list.
@@ -865,7 +860,7 @@ app.use('/api/audit-log', (_req, res, next) => {
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
 // table (one audited table), action (insert/update/delete, or in/out/reverse/open/sale/use for stock entries; insert excludes them,
 // as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
-const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'department_prices', 'settings', 'brands', 'types']
+const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'settings', 'brands', 'types']
 const stockTables = ['stock_entries', 'stock_movements']
 const entryKinds = { in: 'receive', out: 'release' } as const
 

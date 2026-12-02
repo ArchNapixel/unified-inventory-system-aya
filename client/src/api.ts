@@ -71,7 +71,6 @@ export type Department = {
   active: boolean
   considerations: Consideration[]
   created_at: string
-  added_by: { username: string } | null
   releases: { count: number }[]
 }
 

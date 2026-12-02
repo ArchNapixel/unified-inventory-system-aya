@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api, type Department, useChanges } from './api'
-import { distinct, FilterBar, inDateRange, matches, Pager, useFilters, usePage } from './Filters'
+import { FilterBar, matches, Pager, useFilters, usePage } from './Filters'
 
 const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
 
 // Departments are fixed, coded modules (client/src/modules): this page only lists them.
 export default function Departments() {
   const [departments, setDepartments] = useState<Department[] | null>(null)
-  const filter = useFilters({ q: '', user: '', from: '', to: '' })
+  const filter = useFilters({ q: '' })
   const { filters: f, clear } = filter
   const [error, setError] = useState('')
 
@@ -17,9 +17,7 @@ export default function Departments() {
   }, [changes])
 
   const shown = departments?.filter((d) =>
-    matches(f.q, d.name, d.code)
-    && (!f.user || d.added_by?.username === f.user)
-    && inDateRange(d.created_at, f.from, f.to))
+    matches(f.q, d.name, d.code))
   const page = usePage(shown, f)
   const cell = 'px-3 py-2'
   const action = 'font-semibold text-blue-700 hover:underline'
@@ -35,10 +33,7 @@ export default function Departments() {
       <FilterBar
         filter={filter}
         search={{ key: 'q', label: 'Search departments', placeholder: 'Name or code' }}
-        fields={[
-          { key: 'user', label: 'Added by', options: distinct(departments?.map((d) => d.added_by?.username) ?? []) },
-          { from: 'from', to: 'to', label: 'Added' },
-        ]}
+        fields={[]}
       />
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
@@ -50,8 +45,6 @@ export default function Departments() {
               <th className={`${cell} font-bold`}>Name</th>
               <th className={`${cell} font-bold`}>Code</th>
               <th className={`${cell} text-right font-bold`}>Releases</th>
-              <th className={`${cell} font-bold`}>Added by</th>
-              <th className={`${cell} font-bold`}>Date added</th>
             </tr>
           </thead>
           <tbody>
@@ -60,21 +53,19 @@ export default function Departments() {
                 <td className={`${cell} font-bold`}><a href={`#/departments/${d.id}`} className="hover:underline">{d.name}</a></td>
                 <td className={`${cell} font-mono text-[13px]`}>{d.code ?? '—'}</td>
                 <td className={`${cell} text-right tabular-nums`}>{releaseCount(d).toLocaleString('en-US')}</td>
-                <td className={cell}>{d.added_by?.username ?? '—'}</td>
-                <td className={`${cell} whitespace-nowrap tabular-nums`}>{new Date(d.created_at).toLocaleDateString('en-CA')}</td>
               </tr>
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={3} className="px-4 py-6 text-center text-slate-500">
                   {departments?.length
-                    ? <>No departments match these filters. <button onClick={clear} className={action}>Clear filters</button></>
+                    ? <>No departments match this search. <button onClick={clear} className={action}>Clear search</button></>
                     : 'No departments.'}
                 </td>
               </tr>
             )}
             {!departments && !error && (
-              <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={3} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>

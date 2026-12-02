@@ -4,7 +4,7 @@ import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
 import { inStock, isReady } from './units'
 
-// One summary per active department from GET /api/dashboard; every department gets the same card, so added ones just appear.
+// One summary per active department (module) from GET /api/dashboard; every module gets the same card.
 type DepartmentSummary = {
   id: string
   name: string

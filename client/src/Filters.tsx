@@ -79,7 +79,7 @@ export function FilterBar<T extends Filters>({ filter, search, fields, extra }: 
           <span className="sr-only">{search.label}</span>
           <input type="search" maxLength={settings.max_search_length} value={f[search.key]} onChange={set(search.key)} placeholder={search.placeholder} className={`${input.replace('mt-1.5 ', '')} placeholder:text-slate-400`} />
         </label>
-        <button
+        {fields.length > 0 && <button
           ref={button}
           onClick={() => setOpen(!open)}
           aria-expanded={open}
@@ -89,7 +89,7 @@ export function FilterBar<T extends Filters>({ filter, search, fields, extra }: 
           <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" strokeLinejoin="round" /></svg>
           Filters
           {chips.length > 0 && <span className="rounded-full bg-navy-900 px-1.5 text-xs leading-5 text-white tabular-nums">{chips.length}<span className="sr-only"> active</span></span>}
-        </button>
+        </button>}
         {extra}
       </div>
 

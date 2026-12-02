@@ -133,7 +133,7 @@ type FormProps = { account: Account | null; departments: Department[]; isMe: boo
 
 function AccountForm({ account, departments, isMe, onSaved, onCancel }: FormProps) {
   const [role, setRole] = useState<Role>(account?.role ?? 'encoder')
-  // Active departments, plus the account's current one even if it has since been deactivated.
+  // Active departments, plus the account's current one in case its row was set inactive by migration.
   const choices = departments.filter((d) => d.active || d.id === account?.department_id)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

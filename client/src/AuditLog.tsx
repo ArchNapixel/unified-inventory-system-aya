@@ -9,7 +9,6 @@ const tableFields: Record<string, Record<string, string>> = {
   items: { name: 'Name', product_code: 'Product code', quantity: 'Quantity', unit: 'Unit', price: 'Price' },
   item_units: { name: 'Unit', price: 'Price', contains: 'Contains', contains_unit_id: 'of', decimals: 'Decimals' },
   stock_entries: { supplier: 'Supplier', note: 'Note' },
-  department_prices: { department_id: 'Department', unit_id: 'Unit', price: 'Price' },
   stock_movements: { quantity: 'Quantity', department_id: 'Department', supplier: 'Supplier', note: 'Note' }, // before the stock ledger
   departments: { name: 'Name', code: 'Code', active: 'Active' },
   brands: { name: 'Name', active: 'Active', merged_from: 'Merged from' },
@@ -80,7 +79,6 @@ export default function AuditLog() {
   const [itemNames, setItemNames] = useState<Record<string, Item>>({})
   const [departmentNames, setDepartmentNames] = useState<Names>({})
   const [unitNames, setUnitNames] = useState<Names>({})
-  const [unitItems, setUnitItems] = useState<Record<string, Item>>({})
   const [users, setUsers] = useState<string[]>([])
   const filter = useFilters({ q: '', table: '', action: '', user: '', from: '', to: '' })
   const { filters, active: filtered } = filter
@@ -93,7 +91,6 @@ export default function AuditLog() {
     api<Item[]>('/items').then((list) => {
       setItemNames(Object.fromEntries(list.map((i) => [i.id, i])))
       setUnitNames(Object.fromEntries(list.flatMap((i) => i.units.map((u) => [u.id, u]))))
-      setUnitItems(Object.fromEntries(list.flatMap((i) => i.units.map((u) => [u.id, i]))))
     }, () => {})
     api<Department[]>('/departments').then((list) => setDepartmentNames(Object.fromEntries(list.map((d) => [d.id, d]))), () => {})
   }, [refresh])
@@ -127,7 +124,7 @@ export default function AuditLog() {
           {
             key: 'table',
             label: 'Type',
-            options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['department_prices', 'Department prices'], ['settings', 'Settings'], ['brands', 'Brands'], ['types', 'Types']],
+            options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['settings', 'Settings'], ['brands', 'Brands'], ['types', 'Types']],
           },
           { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['sale', 'Sold'], ['use', 'Used'], ['adjust', 'Adjusted'], ['reverse', 'Reversal']] },
           { key: 'user', label: 'User', options: users },
@@ -148,9 +145,8 @@ export default function AuditLog() {
             {page.rows?.map((e) => {
               const row = e.after ?? e.before
               // Item entries carry the item itself; units and old movements point at it by item_id; stock entries via
-              // their lines; department prices via their unit.
+              // their lines.
               const item = e.table_name === 'stock_entries' ? e.lines?.[0]?.item
-                : e.table_name === 'department_prices' ? unitItems[String(row?.unit_id)]
                 : e.table_name === 'stock_movements' || e.table_name === 'item_units' ? itemNames[String(row?.item_id)] : row
               const b = badge(e)
               const at = new Date(e.at)
