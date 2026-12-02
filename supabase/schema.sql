@@ -879,6 +879,47 @@ begin
   return v_entry;
 end $$;
 
+-- Supply In's list: several items in one go, one receive entry per line, all saved together or none (a line that fails
+-- rolls back the rest, and its message says which line). p_lines: [{ item_id, name, product_code, brand, type, unit, decimals,
+-- contains, inner_unit, inner_decimals, quantity, has_expiry, expires_on, lot_no, has_serials, serials }] as receive_stock
+-- takes them. A line with no item_id whose product code is already saved (even by an earlier line of this list) adds
+-- to that item. Returns the entry ids.
+create function receive_many(p_lines jsonb, p_supplier text, p_note text, p_user uuid)
+returns uuid[] language plpgsql as $$
+declare
+  v_line jsonb;
+  v_n integer := 0;
+  v_item uuid;
+  v_ids uuid[] := '{}';
+  v_state text;
+  v_msg text;
+  v_detail text;
+begin
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) = 0 then
+    raise exception 'Add at least one item to receive.';
+  end if;
+  for v_line in select value from jsonb_array_elements(p_lines) loop
+    v_n := v_n + 1;
+    begin
+      v_item := (v_line ->> 'item_id')::uuid;
+      if v_item is null then
+        select id into v_item from items where upper(product_code) = upper(v_line ->> 'product_code');
+      end if;
+      v_ids := v_ids || receive_stock(
+        v_item, v_line ->> 'name', v_line ->> 'product_code', v_line ->> 'brand', v_line ->> 'type', v_line ->> 'unit',
+        coalesce((v_line ->> 'decimals')::boolean, false), (v_line ->> 'contains')::numeric, v_line ->> 'inner_unit',
+        coalesce((v_line ->> 'inner_decimals')::boolean, false), (v_line ->> 'quantity')::numeric, p_supplier, p_note, p_user,
+        coalesce((v_line ->> 'has_expiry')::boolean, false), (v_line ->> 'expires_on')::date, v_line ->> 'lot_no',
+        coalesce((v_line ->> 'has_serials')::boolean, false), array(select jsonb_array_elements_text(v_line -> 'serials')));
+    exception when others then
+      -- Same error code and detail, with the line number in front, so the server still words it as before.
+      get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text, v_detail = pg_exception_detail;
+      raise exception using errcode = v_state, message = format('Line %s: %s', v_n, v_msg), detail = v_detail;
+    end;
+  end loop;
+  return v_ids;
+end $$;
+
 -- What an item still needs before central can release it, as "the price of pc, what 1 box holds"; null = ready.
 -- Every unit needs a price, and every unit but one needs what it holds, so the units form one chain (case → box → pc).
 -- The one exempt is the newest unit without contents: usually the smaller unit the admin added last.
@@ -924,9 +965,40 @@ begin
   return v_entry;
 end $$;
 
--- Release stock's list: several items to one department at once, one release entry per line, all saved together or
--- none (a line that fails, e.g. not enough stock, rolls back the rest). p_lines: [{ "unit_id": …, "quantity": … }], or
--- for a serial item { "serial_ids": [...] } (release_serials). Returns the entry ids.
+-- Central → a department for one product: p_unit_ids are the same unit (box) of every item of one brand + type, and
+-- p_quantity is drawn from the oldest item first (release_stock's own checks apply to each). One release entry per
+-- item drawn from. Returns the entry ids.
+create function release_product(p_department_id uuid, p_unit_ids uuid[], p_quantity numeric, p_note text, p_user uuid)
+returns uuid[] language plpgsql as $$
+declare
+  v_left numeric := p_quantity;
+  v_have numeric;
+  v_take numeric;
+  v_ids uuid[] := '{}';
+  u record;
+begin
+  if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
+  for u in
+    select iu.id from item_units iu join items i on i.id = iu.item_id
+    where iu.id = any(p_unit_ids) order by i.created_at, i.product_code, iu.created_at
+  loop
+    exit when v_left <= 0;
+    select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id is null and unit_id = u.id;
+    v_take := least(v_have, v_left);
+    continue when v_take <= 0;
+    v_ids := v_ids || release_stock(u.id, v_take, p_department_id, p_note, p_user);
+    v_left := v_left - v_take;
+  end loop;
+  if v_left > 0 then
+    raise exception 'Not enough stock: only % here.', fmt_qty(p_quantity - v_left);
+  end if;
+  return v_ids;
+end $$;
+
+-- Release stock's list: several lines to one department at once, all saved together or none (a line that fails, e.g.
+-- not enough stock, rolls back the rest). p_lines: [{ "unit_ids": […], "quantity": … }] for a product (release_product),
+-- [{ "unit_id": …, "quantity": … }] for one unit, or { "serial_ids": [...] } for a serial item (release_serials).
+-- Returns the entry ids.
 create function release_many(p_department_id uuid, p_lines jsonb, p_note text, p_user uuid)
 returns uuid[] language plpgsql as $$
 declare
@@ -940,6 +1012,8 @@ begin
   for v_line in select value from jsonb_array_elements(p_lines) loop
     if v_line ? 'serial_ids' then
       v_serials := v_serials || array(select jsonb_array_elements_text(v_line -> 'serial_ids'))::uuid[];
+    elsif v_line ? 'unit_ids' then
+      v_ids := v_ids || release_product(p_department_id, array(select jsonb_array_elements_text(v_line -> 'unit_ids'))::uuid[], (v_line ->> 'quantity')::numeric, p_note, p_user);
     else
       v_ids := v_ids || release_stock((v_line ->> 'unit_id')::uuid, (v_line ->> 'quantity')::numeric, p_department_id, p_note, p_user);
     end if;
@@ -1303,7 +1377,8 @@ create table settings (
   singleton boolean not null default true unique check (singleton),
   low_stock_level integer not null default 10 check (low_stock_level >= 0),
   units text[] not null default array['pcs', 'box', 'ream', 'pack', 'bottle', 'set', 'kg', 'L'],
-  default_unit text not null default 'pcs' check (default_unit <> ''),
+  default_unit text not null default 'box' check (default_unit <> ''),
+  default_inner_unit text not null default 'pcs' check (default_inner_unit <> ''),  -- the smaller unit offered in Add items' pack contents
   -- New units with these names allow quantities like 2.5 (matched ignoring case).
   decimal_units text[] not null default array['kg', 'g', 'L', 'mL', 'm', 'cm', 'ft', 'gal'],
   recent_deliveries integer not null default 20 check (recent_deliveries between 1 and 500),

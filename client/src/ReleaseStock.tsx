@@ -1,43 +1,75 @@
 import { useEffect, useState } from 'react'
-import { api, hasConsideration, post, savedSession, settings, type Department, type Item, type Unit, useChanges } from './api'
+import { api, hasConsideration, post, savedSession, settings, type Department, type Item, useChanges } from './api'
 import SerialPicker, { type SerialRow } from './SerialPicker'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
-import { inStock, missingSetup, ordered, qty, stockText } from './units'
+import { inStock, missingSetup, qty } from './units'
 
-// One unit of one item on the list. `quantity` is what's typed, so a half-typed number isn't lost.
-// A serial item's line carries the serial numbers chosen (`serial_ids`); its quantity is their count.
-type Line = { item_id: string; unit_id: string; quantity: string; serial_ids?: string[] }
+// What central can release: one row per product and unit ("Faber-Castell Dust-Free Eraser · box"), the stock of every
+// item (product code) of that brand + type added up. A serial item stays a row of its own, since its serial numbers
+// belong to one item.
+type Row = {
+  key: string; groupKey: string; name: string; unit: string; brand: string; type: string
+  codes: string[] // the product codes in it, oldest first (the order the stock is drawn in)
+  unit_ids: string[] // the units that can be released (items that aren't ready are left out)
+  stock: number; decimals: boolean; tracked: boolean
+  skipped: number // items of it that aren't ready to release (missing a price or what a pack holds)
+}
+
+// A line on the list: its row, the quantity as typed (so a half-typed number isn't lost), and for a serial item the
+// serial numbers chosen (its quantity is their count).
+type Line = { key: string; quantity: string; serial_ids?: string[] }
 type Draft = { department_id: string; note: string; lines: Line[] }
 const empty: Draft = { department_id: '', note: '', lines: [] }
 
-// The list is kept in this browser per user, so a reload or a closed tab doesn't lose hundreds of picked lines.
+// The list is kept in this browser per user, so a reload or a closed tab doesn't lose a long list.
 // Quantities are checked against stock again here and by the server when sent.
-const draftKey = () => `release-list:${savedSession()?.username ?? ''}`
+const draftKey = () => `release-list-v2:${savedSession()?.username ?? ''}`
 const loadDraft = (): Draft => ({ ...empty, ...JSON.parse(localStorage.getItem(draftKey()) ?? 'null') })
 
-// Why a line can't be sent yet, or null when it's fine.
-function lineProblem(unit: Unit | undefined, typed: string) {
-  if (!unit || unit.stock <= 0) return 'No longer in stock. Remove it.'
+function buildRows(items: Item[]): Row[] {
+  const rows = new Map<string, Row>()
+  for (const i of items.filter(inStock).sort((a, b) => a.created_at.localeCompare(b.created_at) || (a.product_code ?? '').localeCompare(b.product_code ?? ''))) {
+    const notReady = missingSetup(i).length > 0
+    for (const u of i.units.filter((x) => x.stock > 0)) {
+      const groupKey = `${i.brand}|${i.type}|${u.name}`.toLowerCase()
+      const key = i.has_serials ? u.id : groupKey
+      const row = rows.get(key) ?? { key, groupKey, name: i.has_serials ? i.name : `${i.brand} ${i.type}`, unit: u.name, brand: i.brand, type: i.type, codes: [], unit_ids: [], stock: 0, decimals: u.decimals, tracked: i.has_serials, skipped: 0 }
+      rows.set(key, row)
+      row.codes.push(i.product_code ?? i.name)
+      if (notReady) row.skipped++
+      else { row.unit_ids.push(u.id); row.stock += u.stock }
+    }
+  }
+  return [...rows.values()]
+}
+
+// Why a line can't be sent yet, or null when it's fine (or just not filled in yet: that only keeps Release disabled).
+function lineProblem(row: Row | undefined, typed: string) {
+  if (!row || row.stock <= 0) return 'No longer in stock. Remove it.'
+  if (typed.trim() === '') return null
   const n = Number(typed)
-  if (typed.trim() === '' || !Number.isFinite(n) || n <= 0) return 'Enter a quantity above 0.'
-  if (!unit.decimals && n !== Math.trunc(n)) return `${unit.name} can’t be split. Enter a whole number.`
-  if (n > unit.stock) return `Only ${qty(unit.stock)} ${unit.name} in stock.`
+  if (!Number.isFinite(n) || n <= 0) return 'Enter a quantity above 0.'
+  if (!row.decimals && n !== Math.trunc(n)) return `${row.unit} can’t be split. Enter a whole number.`
+  if (n > row.stock) return `Only ${qty(row.stock)} ${row.unit} in stock.`
   if (n > settings.max_quantity) return `Release up to ${qty(settings.max_quantity)} at a time (Settings).`
   if (Number(n.toFixed(3)) !== n) return 'Use at most 3 decimal places.'
   return null
 }
 
 // "215 box · 40 ream": the list's total per unit name.
-function totals(lines: { unit?: Unit; quantity: string }[]) {
+function totals(lines: { row?: Row; quantity: string }[]) {
   const sums = new Map<string, number>()
-  for (const l of lines) if (l.unit) sums.set(l.unit.name, (sums.get(l.unit.name) ?? 0) + (Number(l.quantity) || 0))
+  for (const l of lines) if (l.row) sums.set(l.row.unit, (sums.get(l.row.unit) ?? 0) + (Number(l.quantity) || 0))
   return [...sums].map(([name, n]) => `${qty(n)} ${name}`).join(' · ')
 }
 
-// Central → a department, many items at once: pick items on the left (each comes in with all its stock), adjust
-// quantities on the right, then send the whole list in one go. Everything saves together or nothing does.
-// Shown in Overall Inventory's Release stock popup; closing it keeps the list (saved in the browser).
+type DepartmentStock = { key: string; quantity: number; low_level: number | null }
+
+// Central → a department, many products at once. Choose the department first: each product then shows what it already
+// has and its reorder level, so the quantity can be chosen. Pick products on the left, type the quantity of each on the
+// right (stock is drawn from the oldest product code first), then send the whole list in one go: everything saves
+// together or nothing does. Shown in a popup on Overall Inventory and Supply Out; closing it keeps the list (saved in the browser).
 export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [departments, setDepartments] = useState<Department[] | null>(null)
@@ -47,7 +79,8 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
   const [serials, setSerials] = useState<SerialRow[] | null>(null) // central's in-stock serial numbers
-  const [picking, setPicking] = useState<string | null>(null) // the unit whose serial numbers are being chosen
+  const [picking, setPicking] = useState<string | null>(null) // the row whose serial numbers are being chosen
+  const [there, setThere] = useState<Map<string, DepartmentStock> | null>(null) // what the chosen department has now
   const filter = useFilters({ q: '', brand: '', type: '', ready: '' })
   const f = filter.filters
 
@@ -58,66 +91,63 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
     api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
   }, [changes])
   useEffect(() => { localStorage.setItem(draftKey(), JSON.stringify(draft)) }, [draft])
+  useEffect(() => {
+    setThere(null)
+    if (!draft.department_id) return
+    let current = true
+    api<DepartmentStock[]>(`/departments/${draft.department_id}/stock`).then((rows) => current && setThere(new Map(rows.map((r) => [r.key, r]))), () => current && setThere(new Map()))
+    return () => { current = false }
+  }, [draft.department_id, changes])
 
-  const byItem = new Map(items?.map((i) => [i.id, i]))
-  // Lines whose item was deleted meanwhile are dropped; the rest carry their unit as it is now.
-  const lines = draft.lines.filter((l) => !items || byItem.has(l.item_id)).map((l) => {
-    const item = byItem.get(l.item_id)
-    const unit = item?.units.find((u) => u.id === l.unit_id)
-    const here = new Set((serials ?? []).filter((x) => x.unit_id === l.unit_id).map((x) => x.id))
-    const problem = !items ? null
-      : item?.has_serials ? (!l.serial_ids?.length ? 'Choose at least one serial number.'
-        : serials && l.serial_ids.some((id) => !here.has(id)) ? 'Some serial numbers are no longer in stock. Choose again.' : null)
-      : lineProblem(unit, l.quantity)
-    return { ...l, item, unit, problem, tracked: !!item?.has_serials }
-  })
-  const picked = new Set(draft.lines.map((l) => l.unit_id))
+  const rows = items ? buildRows(items) : []
+  const byKey = new Map(rows.map((r) => [r.key, r]))
   const department = departments?.find((d) => d.id === draft.department_id)
 
-  const stocked = items?.filter(inStock) ?? []
-  const shown = stocked.filter((i) =>
-    matches(f.q, i.product_code, i.name)
-    && (!f.brand || i.brand === f.brand)
-    && (!f.type || i.type === f.type)
-    && (!f.ready || (f.ready === 'ready') === !missingSetup(i).length))
-  const fullyAdded = (i: Item) => i.units.every((u) => u.stock <= 0 || picked.has(u.id))
-  const addable = (i: Item) => !missingSetup(i).length && !fullyAdded(i)
+  // Lines whose product has gone from central keep showing, with a note to remove them.
+  const lines = draft.lines.map((l) => {
+    const row = byKey.get(l.key)
+    const chosen = l.serial_ids ?? []
+    const here = new Set((serials ?? []).filter((x) => row?.unit_ids.includes(x.unit_id)).map((x) => x.id))
+    const blank = row?.tracked ? chosen.length === 0 : l.quantity.trim() === ''
+    const problem = !items ? null
+      : row?.tracked ? (row.stock <= 0 ? 'No longer in stock. Remove it.' : serials && chosen.some((id) => !here.has(id)) ? 'Some serial numbers are no longer in stock. Choose again.' : null)
+      : lineProblem(row, l.quantity)
+    return { ...l, row, problem, blank }
+  })
+  const picked = new Set(draft.lines.map((l) => l.key))
+  const stocked = rows.filter((r) => r.stock > 0)
+  const shown = rows.filter((r) =>
+    matches(f.q, r.name, r.brand, r.type, ...r.codes)
+    && (!f.brand || r.brand === f.brand)
+    && (!f.type || r.type === f.type)
+    && (!f.ready || (f.ready === 'ready') === (r.stock > 0)))
 
   const update = (change: Partial<Draft>) => setDraft((d) => ({ ...d, ...change }))
-  // Adds every unit of the items that has stock, at its full stock (up to the largest quantity per entry in Settings);
-  // units already on the list stay as they are.
-  function add(list: Item[]) {
+  function add(row: Row) {
     setDone('')
-    setDraft((d) => {
-      const have = new Set(d.lines.map((l) => l.unit_id))
-      const extra = list.filter((i) => !missingSetup(i).length && (!i.has_serials || serials)).flatMap((i) =>
-        ordered(i.units).filter((u) => u.stock > 0 && !have.has(u.id)).map((u) => {
-          if (!i.has_serials) return { item_id: i.id, unit_id: u.id, quantity: String(Math.min(u.stock, settings.max_quantity)) }
-          const ids = serials!.filter((x) => x.unit_id === u.id).map((x) => x.id) // every serial, to lower by choosing
-          return { item_id: i.id, unit_id: u.id, quantity: String(ids.length), serial_ids: ids }
-        }))
-      return { ...d, lines: [...d.lines, ...extra] }
-    })
+    setDraft((d) => ({ ...d, lines: [...d.lines, { key: row.key, quantity: '', ...(row.tracked ? { serial_ids: [] } : {}) }] }))
+    // Straight to its quantity box.
+    setTimeout(() => document.querySelector<HTMLInputElement>(`[data-qty="${CSS.escape(row.key)}"]`)?.focus())
   }
-  const setQuantity = (unitId: string, quantity: string) => update({ lines: draft.lines.map((l) => (l.unit_id === unitId ? { ...l, quantity } : l)) })
-  const remove = (unitId: string) => update({ lines: draft.lines.filter((l) => l.unit_id !== unitId) })
+  const setQuantity = (key: string, quantity: string) => update({ lines: draft.lines.map((l) => (l.key === key ? { ...l, quantity } : l)) })
+  const remove = (key: string) => update({ lines: draft.lines.filter((l) => l.key !== key) })
+  const setChosen = (key: string, ids: string[]) => update({ lines: draft.lines.map((l) => (l.key === key ? { ...l, serial_ids: ids, quantity: String(ids.length) } : l)) })
 
   // Serial items can go only to a department that tracks serial numbers (the database refuses otherwise).
-  const serialGap = !!department && lines.some((l) => l.tracked) && !hasConsideration(department, 'serials')
-  const setSerials_ = (unitId: string, ids: string[]) => update({ lines: draft.lines.map((l) => (l.unit_id === unitId ? { ...l, serial_ids: ids, quantity: String(ids.length) } : l)) })
-  const ready = lines.length > 0 && !!department && !serialGap && lines.every((l) => !l.problem)
-  const summary = totals(lines)
+  const serialGap = !!department && lines.some((l) => l.row?.tracked) && !hasConsideration(department, 'serials')
+  const ready = lines.length > 0 && !!department && !serialGap && lines.every((l) => !l.problem && !l.blank)
+  const summary = totals(lines.map((l) => ({ row: l.row, quantity: l.row?.tracked ? String(l.serial_ids?.length ?? 0) : l.quantity })))
 
   async function send() {
     setBusy(true)
     setError('')
     try {
-      const { count } = await post<{ count: number }>('/supply-out', {
+      await post('/supply-out', {
         department_id: draft.department_id,
         note: draft.note,
-        lines: lines.map((l) => (l.tracked ? { serial_ids: l.serial_ids } : { unit_id: l.unit_id, quantity: Number(l.quantity) })),
+        lines: lines.map((l) => (l.row!.tracked ? { serial_ids: l.serial_ids } : { unit_ids: l.row!.unit_ids, quantity: Number(l.quantity) })),
       })
-      setDone(`Released ${count.toLocaleString('en-US')} line${count === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
+      setDone(`Released ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
       setDraft({ ...empty, department_id: draft.department_id })
     } catch (err) {
       setError((err as Error).message)
@@ -129,55 +159,60 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const cell = 'px-3 py-2'
   // Sized so the popup fits a 1366×768 screen; each panel scrolls on its own.
   const panel = 'flex h-[calc(100vh-22rem)] min-h-64 flex-col rounded-lg border border-navy-900 bg-white'
+  const codesText = (r: Row) => r.codes.slice(0, 3).join(', ') + (r.codes.length > 3 ? ` +${(r.codes.length - 3).toLocaleString('en-US')}` : '')
+  // What the chosen department has of a row, and its reorder level (the item's own, else Settings').
+  function atDepartment(r: Row) {
+    if (!department || !there) return null
+    const have = there.get(r.groupKey)
+    const level = have?.low_level ?? settings.low_stock_level
+    const low = (have?.quantity ?? 0) <= level
+    return <span className={`block ${low ? 'text-amber-800' : 'text-slate-500'}`}>{department.name}: {have ? `${qty(have.quantity)} ${r.unit}` : 'none yet'} · reorder at {qty(level)}</span>
+  }
 
   return (
     <>
-      <p className="-mt-5 mb-4 text-sm"><a href="#/supply-out" className="font-semibold text-blue-700 hover:underline">See past releases on Supply Out</a></p>
       <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {/* Items at central */}
+        {/* Products at central */}
         <div className="min-w-0">
           <FilterBar
             filter={filter}
-            search={{ key: 'q', label: 'Search items', placeholder: 'Product code or name' }}
+            search={{ key: 'q', label: 'Search products', placeholder: 'Brand, type, name or product code' }}
             fields={[
-              { key: 'brand', label: 'Brand', options: distinct(stocked.map((i) => i.brand)) },
-              { key: 'type', label: 'Type', options: distinct(stocked.map((i) => i.type)) },
+              { key: 'brand', label: 'Brand', options: distinct(stocked.map((r) => r.brand)) },
+              { key: 'type', label: 'Type', options: distinct(stocked.map((r) => r.type)) },
               { key: 'ready', label: 'Ready', options: [['ready', 'Ready to release'], ['not', 'Not ready']] },
             ]}
           />
           <div className={panel}>
-            <div className="flex items-center justify-between gap-3 border-b border-navy-100 px-3 py-2 text-sm">
-              <span className="text-slate-500">Showing {shown.length.toLocaleString('en-US')} of {stocked.length.toLocaleString('en-US')} items in stock</span>
-              <button onClick={() => add(shown)} disabled={!shown.some(addable)} className="font-semibold text-blue-700 hover:underline disabled:text-slate-400 disabled:no-underline">
-                Add all shown ({shown.filter(addable).length.toLocaleString('en-US')})
-              </button>
+            <div className="border-b border-navy-100 px-3 py-2 text-sm text-slate-500">
+              Showing {shown.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')} products in stock
+              {!department && <span className="ml-2 font-semibold text-amber-800">Choose a department first</span>}
             </div>
             <ul className="flex-1 overflow-y-auto text-sm">
-              {shown.map((i) => {
-                const missing = missingSetup(i)
-                return (
-                  <li key={i.id} className="flex items-center gap-3 border-t border-navy-100 px-3 py-2 first:border-t-0">
-                    <div className="min-w-0 flex-1">
-                      <span className="mr-2 font-mono text-[13px] text-slate-500">{i.product_code ?? '—'}</span>
-                      <span className="font-bold">{i.name}</span>
-                      <span className="block text-slate-500">{stockText(i)}</span>
-                    </div>
-                    {missing.length
-                      ? <span title={`Set ${missing.join(', ')} first`} className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Not ready</span>
-                      : fullyAdded(i)
-                        ? <span className="px-3 text-sm font-semibold whitespace-nowrap text-green-700">Added ✓</span>
-                        : <button onClick={() => add([i])} className="rounded-sm border border-blue-700 px-3 py-1.5 text-sm font-bold whitespace-nowrap text-blue-700 hover:bg-blue-50">+ Add</button>}
-                  </li>
-                )
-              })}
-              {items && !shown.length && <li className="px-4 py-6 text-center text-slate-500">{stocked.length ? 'No items match these filters.' : 'Nothing is in stock at central.'}</li>}
+              {shown.map((r) => (
+                <li key={r.key} className="flex items-center gap-3 border-t border-navy-100 px-3 py-2 first:border-t-0">
+                  <div className="min-w-0 flex-1">
+                    <span className="font-bold">{r.name}</span>
+                    <span className="ml-2 text-slate-500">{r.unit}</span>
+                    <span className="block text-slate-500"><span className="font-mono text-[13px]">{codesText(r)}</span> · {r.stock > 0 ? `${qty(r.stock)} ${r.unit} in stock` : 'none ready'}</span>
+                    {r.skipped > 0 && <span className="block text-amber-800">{r.skipped.toLocaleString('en-US')} item{r.skipped === 1 ? '' : 's'} not ready, left out</span>}
+                    {atDepartment(r)}
+                  </div>
+                  {r.stock <= 0
+                    ? <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Not ready</span>
+                    : picked.has(r.key)
+                      ? <span className="px-3 text-sm font-semibold whitespace-nowrap text-green-700">Added ✓</span>
+                      : <button onClick={() => add(r)} disabled={!department || (r.tracked && !serials)} className="rounded-sm border border-blue-700 px-3 py-1.5 text-sm font-bold whitespace-nowrap text-blue-700 hover:bg-blue-50 disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent">+ Add</button>}
+                </li>
+              ))}
+              {items && !shown.length && <li className="px-4 py-6 text-center text-slate-500">{stocked.length ? 'No products match these filters.' : 'Nothing is in stock at central.'}</li>}
               {!items && !error && <li className="px-4 py-6 text-center text-slate-500">Loading…</li>}
             </ul>
           </div>
-          {isAdmin && stocked.some((i) => missingSetup(i).length) && (
+          {isAdmin && rows.some((r) => r.stock <= 0 || r.skipped > 0) && (
             <p className="mt-2 text-sm text-slate-500">Not ready items need every unit’s price and what each pack holds. <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Set them in Overall Inventory</a>.</p>
           )}
         </div>
@@ -200,36 +235,36 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
               <table className="w-full text-left text-sm">
                 <tbody>
                   {lines.map((l) => (
-                    <tr key={l.unit_id} className="border-t border-navy-100 align-top first:border-t-0">
+                    <tr key={l.key} className="border-t border-navy-100 align-top first:border-t-0">
                       <td className={cell}>
-                        <span className="mr-2 font-mono text-[13px] text-slate-500">{l.item?.product_code ?? '—'}</span>
-                        <span className="font-bold">{l.item?.name ?? '…'}</span>
+                        <span className="font-bold">{l.row?.name ?? '…'}</span>
+                        <span className="ml-2 text-slate-500">{l.row?.unit}</span>
                         {l.problem && <span role="alert" className="block text-xs text-red-600">{l.problem}</span>}
                       </td>
                       <td className={`${cell} whitespace-nowrap`}>
-                        {l.tracked ? (
-                          <button onClick={() => setPicking(l.unit_id)} className="rounded-sm border border-blue-700 px-3 py-1 font-bold text-blue-700 hover:bg-blue-50">
-                            {qty(l.serial_ids?.length ?? 0)} of {qty((serials ?? []).filter((x) => x.unit_id === l.unit_id).length)} serials · Choose
+                        {l.row?.tracked ? (
+                          <button onClick={() => setPicking(l.key)} className="rounded-sm border border-blue-700 px-3 py-1 font-bold text-blue-700 hover:bg-blue-50">
+                            {qty(l.serial_ids?.length ?? 0)} of {qty((serials ?? []).filter((x) => l.row!.unit_ids.includes(x.unit_id)).length)} serials · Choose
                           </button>
                         ) : (
-                        <label className="flex items-center gap-2">
-                          <span className="sr-only">Quantity of {l.item?.name} in {l.unit?.name}</span>
-                          <input
-                            type="number" value={l.quantity} onChange={(e) => setQuantity(l.unit_id, e.target.value)}
-                            min={l.unit?.decimals ? 0.001 : 1} max={Math.min(l.unit?.stock ?? Infinity, settings.max_quantity)} onKeyDown={numberKeys} step={l.unit?.decimals ? 'any' : 1} inputMode={l.unit?.decimals ? 'decimal' : 'numeric'}
-                            aria-invalid={!!l.problem}
-                            className="w-20 rounded-sm border border-slate-400 px-2 py-1 text-right tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200 aria-invalid:border-red-600"
-                          />
-                          <span className="text-slate-500">/ {l.unit ? `${qty(l.unit.stock)} ${l.unit.name}` : '—'}</span>
-                        </label>
+                          <label className="flex items-center gap-2">
+                            <span className="sr-only">Quantity of {l.row?.name} in {l.row?.unit}</span>
+                            <input
+                              type="number" data-qty={l.key} value={l.quantity} onChange={(e) => setQuantity(l.key, e.target.value)} placeholder="Qty"
+                              min={l.row?.decimals ? 0.001 : 1} max={Math.min(l.row?.stock ?? Infinity, settings.max_quantity)} onKeyDown={numberKeys} step={l.row?.decimals ? 'any' : 1} inputMode={l.row?.decimals ? 'decimal' : 'numeric'}
+                              aria-invalid={!!l.problem}
+                              className="w-20 rounded-sm border border-slate-400 px-2 py-1 text-right tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200 aria-invalid:border-red-600"
+                            />
+                            <button type="button" onClick={() => setQuantity(l.key, String(Math.min(l.row?.stock ?? 0, settings.max_quantity)))} disabled={!l.row || l.row.stock <= 0} title="Release all of it" className="text-slate-500 hover:text-blue-700 hover:underline disabled:no-underline">/ {l.row ? qty(l.row.stock) : '—'}</button>
+                          </label>
                         )}
                       </td>
                       <td className={`${cell} text-right`}>
-                        <button onClick={() => remove(l.unit_id)} aria-label={`Remove ${l.item?.name ?? 'line'} ${l.unit?.name ?? ''}`} className="rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 hover:text-red-700">×</button>
+                        <button onClick={() => remove(l.key)} aria-label={`Remove ${l.row?.name ?? 'line'} ${l.row?.unit ?? ''}`} className="rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 hover:text-red-700">×</button>
                       </td>
                     </tr>
                   ))}
-                  {!lines.length && <tr><td className="px-4 py-6 text-center text-slate-500">Nothing on the list yet. Click + Add on an item: it comes in with all of its stock, and you can lower the quantity here.</td></tr>}
+                  {!lines.length && <tr><td className="px-4 py-6 text-center text-slate-500">Nothing on the list yet. Choose a department, then click + Add on a product and type how many to release.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -242,6 +277,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                 {department ? `Release ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} to ${department.name}` : 'Choose a department to release to'}
               </button>
               {lines.some((l) => l.problem) && <p className="mt-2 text-sm text-red-600">Fix the lines marked in red first.</p>}
+              {!lines.some((l) => l.problem) && lines.some((l) => l.blank) && <p className="mt-2 text-sm text-slate-500">Enter a quantity (or choose serial numbers) on every line.</p>}
               {serialGap && <p role="alert" className="mt-2 text-sm text-red-600">{department!.name} doesn’t track serial numbers. Turn on “Serial numbers” for it in Edit department, or remove the serial items from the list.</p>}
             </div>
           </div>
@@ -255,12 +291,12 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
           <button onClick={send} disabled={busy} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
         </div>
       </Modal>
-      <Modal open={!!picking} onClose={() => setPicking(null)} title="Choose serial numbers" description={`${lines.find((l) => l.unit_id === picking)?.item?.name ?? ''}: only the ones you tick are released.`}>
+      <Modal open={!!picking} onClose={() => setPicking(null)} title="Choose serial numbers" description={`${byKey.get(picking ?? '')?.name ?? ''}: only the ones you tick are released.`}>
         {picking && (
           <SerialPicker
-            available={(serials ?? []).filter((x) => x.unit_id === picking)}
-            selected={draft.lines.find((l) => l.unit_id === picking)?.serial_ids ?? []}
-            onChange={(ids) => setSerials_(picking, ids)}
+            available={(serials ?? []).filter((x) => byKey.get(picking)?.unit_ids.includes(x.unit_id))}
+            selected={draft.lines.find((l) => l.key === picking)?.serial_ids ?? []}
+            onChange={(ids) => setChosen(picking, ids)}
           />
         )}
         <div className="mt-4"><button onClick={() => setPicking(null)} className={primaryButton}>Done</button></div>

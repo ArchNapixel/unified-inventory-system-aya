@@ -27,6 +27,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       { name: 'low_stock_level', label: 'Low stock level', hint: `The default reorder level: a department product gets a LOW tag when its largest unit is at or below this count, unless its item has its own level (Edit item). ${range(0, 1_000_000)}`, input: numberInput('low_stock_level', 0, 1_000_000) },
       { name: 'units', label: 'Unit suggestions', hint: 'Offered in the Add item and Edit item forms, separated by commas. Any other unit can still be typed.', input: textInput('units') },
       { name: 'default_unit', label: 'Default unit for new items', input: textInput('default_unit') },
+      { name: 'default_inner_unit', label: 'Default smaller unit', hint: 'Filled in under Pack contents in Add items ("1 box holds 20 pcs").', input: textInput('default_inner_unit') },
       {
         name: 'decimal_units',
         label: 'Units that allow decimals',

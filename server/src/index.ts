@@ -1,7 +1,7 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
 import { departmentMayUse, encoderMayUse } from './access.ts'
-import { amountError, considerationKeys, isoDate, plainDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
+import { amountError, cleanReceiveLine, considerationKeys, isoDate, plainDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -39,6 +39,7 @@ type Settings = {
   low_stock_level: number
   units: string[]
   default_unit: string
+  default_inner_unit: string
   decimal_units: string[]
   recent_deliveries: number
   history_limit: number
@@ -64,7 +65,7 @@ type Settings = {
   health_critical_pct: number
   expiry_warn_days: number
 }
-const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
+const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes, '
   + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days'
@@ -523,52 +524,28 @@ app.get('/api/supply-in', async (_req, res) => {
   send(res, await movements(await entries().eq('kind', 'receive').order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// Stock arriving at the central inventory, in the bulk unit it came in (box, case, sack). `item_id` restocks an
-// existing item, otherwise `name`, `brand`, `type` and `product_code` create one. A unit the item doesn't have yet is added;
-// it allows decimals when its name is in Settings' decimal units. `contains` + `inner_unit` say what 1 of the unit
-// holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
-// Returns { item, movement }.
+// A delivery arriving at the central inventory: `lines` of one item each, in the bulk unit it came in (box, case, sack),
+// with one `supplier` and `note` for the whole delivery. A line's `item_id` restocks an existing item, otherwise `name`,
+// `brand`, `type` and `product_code` create one (cleanReceiveLine). A unit the item doesn't have yet is added; it allows
+// decimals when its name is in Settings' decimal units. `contains` + `inner_unit` say what 1 of the unit holds
+// ("1 box holds 20 pcs"). Prices are never set here: admins set them in Edit item. All lines save together or none
+// (receive_many); an error names its line. Returns { count }.
+const maxReceiveLines = 500 // technical cap on one request's size, not a business rule
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note, has_expiry, expires_on, lot_no, has_serials, serials } = req.body ?? {}
-  const itemId = text(item_id)
-  if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
-  if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
-  if (!itemId && !text(product_code)) return res.status(400).json({ error: 'Enter the product code.' })
-  const unitName = text(unit)
-  if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
+  const { lines, supplier, note } = req.body ?? {}
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to receive.' })
+  if (lines.length > maxReceiveLines) return res.status(400).json({ error: `Receive up to ${n(maxReceiveLines)} lines at a time. Save this delivery and enter the rest after.` })
   const limits = await getSettings()
-  const innerName = text(inner_unit)
-  const lotNo = text(lot_no)
-  // Serial numbers, one per line (or an array): blanks dropped; the database checks the count and duplicates.
-  const serialList = (Array.isArray(serials) ? serials : typeof serials === 'string' ? serials.split('\n') : []).map(text).filter((x): x is string => !!x)
-  const longSerial = tooLong(...serialList.map((x) => ['a serial number', x, limits.max_code_length] as [string, string, number]))
-  if (longSerial) return res.status(400).json({ error: longSerial })
-  const long = tooLong(['the name', text(name), limits.max_name_length], ['the brand', text(brand), limits.max_name_length], ['the lot number', lotNo, limits.max_code_length],
-    ['the type', text(type), limits.max_name_length], ['the product code', text(product_code), limits.max_code_length],
-    ['the unit', unitName, limits.max_unit_length], ['the smaller unit', innerName, limits.max_unit_length],
-    ['the supplier', text(supplier), limits.max_supplier_length], ['the note', text(note), limits.max_note_length])
+  const long = tooLong(['the supplier', text(supplier), limits.max_supplier_length], ['the note', text(note), limits.max_note_length])
   if (long) return res.status(400).json({ error: long })
-  const qty = num(quantity)
-  const badQty = amountError(qty, limits.max_quantity, { what: 'a quantity' })
-  if (badQty) return res.status(400).json({ error: badQty })
-  const holds = innerName ? num(contains) : null
-  const badHolds = innerName && amountError(holds, limits.max_contents, { what: `how many ${innerName} are in 1 ${unitName}` })
-  if (badHolds) return res.status(400).json({ error: badHolds })
-  const expiresOn = text(expires_on)
-  if (expiresOn && !plainDate(expiresOn)) return res.status(400).json({ error: 'Enter a valid expiry date.' })
-  const decimalUnits = limits.decimal_units.map((u) => u.toLowerCase())
-  const { data: entryId, error } = await db.rpc('receive_stock', {
-    p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_brand: text(brand), p_type: text(type), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
-    p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
-    p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
-    p_has_expiry: has_expiry === true, p_expires_on: expiresOn, p_lot_no: lotNo, p_has_serials: has_serials === true, p_serials: serialList,
-  }).setHeader(...actor(res))
-  if (error) return send(res, { data: null, error })
-  const m = await movement(entryId)
-  if (m.error) return send(res, m)
-  const i = await item(m.data!.item_id)
-  if (i.error) return send(res, i)
-  res.json({ item: i.data, movement: m.data })
+  const clean: Record<string, unknown>[] = []
+  for (const [i, raw] of lines.entries()) {
+    const result = cleanReceiveLine(raw, limits)
+    if ('error' in result) return res.status(400).json({ error: `Line ${n(i + 1)}: ${result.error}` })
+    clean.push(result.line)
+  }
+  const { data, error } = await db.rpc('receive_many', { p_lines: clean, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId }).setHeader(...actor(res))
+  send(res, { data: error ? null : { count: (data as string[]).length }, error })
 })
 
 // Releases only; reversals show as a tag on the release they undo.
@@ -605,8 +582,10 @@ app.get('/api/reports/releases', async (req, res) => {
   send(res, result.error ? result : { data: result.data!.filter((m) => !m.reversal), error: null })
 })
 
-// Central inventory → a department: Release stock's list, `lines` of { unit_id, quantity }. All save together or none
-// (release_many); release_stock checks each line's item, price and stock and the department. Returns { count }.
+// Central inventory → a department: Release stock's list. A line is { unit_ids, quantity } for a product (the same unit of
+// every item of one brand + type, drawn oldest item first), { unit_id, quantity } for one unit, or { serial_ids } for a serial
+// item. All save together or none (release_many); release_stock checks each item's price and stock and the department.
+// Returns { count } of the release entries made (a product line can make several).
 const maxReleaseLines = 1000 // technical cap on one request's size, not a business rule
 app.post('/api/supply-out', async (req, res) => {
   const { lines, department_id, note } = req.body ?? {}
@@ -620,11 +599,16 @@ app.post('/api/supply-out', async (req, res) => {
   const isSerial = (l: { serial_ids?: unknown } | null) => Array.isArray(l?.serial_ids)
   const serialIds = lines.filter(isSerial).flatMap((l) => (l.serial_ids as unknown[]).map(text))
   if (serialIds.some((id) => !id)) return res.status(400).json({ error: 'A serial number on the list no longer exists. Refresh the page and try again.' })
-  const clean = lines.filter((l) => !isSerial(l)).map((l) => ({ unit_id: text(l?.unit_id), quantity: num(l?.quantity) }))
-  if (clean.some((l) => !l.unit_id)) return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
+  const isProduct = (l: { unit_ids?: unknown } | null) => Array.isArray(l?.unit_ids)
+  const single = lines.filter((l) => !isSerial(l) && !isProduct(l)).map((l) => ({ unit_id: text(l?.unit_id), quantity: num(l?.quantity) }))
+  const products = lines.filter(isProduct).map((l) => ({ unit_ids: (l.unit_ids as unknown[]).map(text), quantity: num(l.quantity) }))
+  const gone = 'An item on the list no longer exists. Refresh the page and try again.'
+  if (single.some((l) => !l.unit_id) || products.some((l) => !l.unit_ids.length || l.unit_ids.length > maxReleaseLines || l.unit_ids.some((id) => !id))) return res.status(400).json({ error: gone })
+  const clean = [...single, ...products]
   const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean)
   if (bad) return res.status(400).json({ error: `On every line: ${bad}` })
-  if (new Set(clean.map((l) => l.unit_id)).size < clean.length) return res.status(400).json({ error: 'An item’s unit is on the list twice. Refresh the page and try again.' })
+  const unitIds = [...single.map((l) => l.unit_id), ...products.flatMap((l) => l.unit_ids)]
+  if (new Set(unitIds).size < unitIds.length) return res.status(400).json({ error: 'An item’s unit is on the list twice. Refresh the page and try again.' })
   const { data, error } = await db.rpc('release_many', {
     p_department_id: department_id, p_lines: [...clean, ...(serialIds.length ? [{ serial_ids: serialIds }] : [])], p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
@@ -1137,6 +1121,13 @@ function settingsFields(body: Record<string, unknown>, current: Settings) {
     const bad = tooLong(['the default unit', unit, unitLength])
     if (bad) return bad
     fields.default_unit = unit
+  }
+  if ('default_inner_unit' in body) {
+    const unit = text(body.default_inner_unit)
+    if (!unit) return 'Enter the default smaller unit.'
+    const bad = tooLong(['the default smaller unit', unit, unitLength])
+    if (bad) return bad
+    fields.default_inner_unit = unit
   }
   if ('currency' in body) {
     const currency = text(body.currency)?.toUpperCase()

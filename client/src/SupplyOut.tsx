@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import { api, type Movement, useChanges } from './api'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import { Toast } from './Modal'
+import Modal, { Toast } from './Modal'
+import { ActionLink } from './ItemTable'
+import ReleaseStock from './ReleaseStock'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
 import { qty } from './units'
 
-// Every release from central, to view. Stock is released from Overall Inventory's Release stock popup; admins can reverse a release here.
-export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
+// Every release from central, and where stock is released to a department (the Release stock popup, also on Overall
+// Inventory). `open`: the address asks for the popup. Admins can reverse a release here.
+export default function SupplyOut({ isAdmin, open }: { isAdmin: boolean; open: boolean }) {
   const [movements, setMovements] = useState<Movement[] | null>(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -38,6 +41,7 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Supply Out</h1>
+        <ActionLink href="#/supply-out/release" icon="M5 12h14">Release stock</ActionLink>
       </div>
 
       <FilterBar
@@ -81,7 +85,7 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : <>No stock released yet. Release stock to a department from <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Overall Inventory</a>.</>}</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">{movements?.length ? <NoMatches onClear={clear} /> : 'No stock released yet. Choose Release stock to send some to a department.'}</td></tr>
             )}
             {!movements && !error && (
               <tr><td colSpan={columns} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
@@ -92,6 +96,9 @@ export default function SupplyOut({ isAdmin }: { isAdmin: boolean }) {
       {movements && <Pager pager={page} total={movements.length} noun={['release', 'releases']} />}
 
       <ReverseDialog movement={reversing} onClose={() => setReversing(null)} onReversed={onReversed} />
+      <Modal open={open} onClose={() => { location.hash = '#/supply-out' }} wide title="Release stock" description="Choose the department, add the products, type how many of each, then release them all.">
+        <ReleaseStock isAdmin={isAdmin} />
+      </Modal>
     </section>
   )
 }

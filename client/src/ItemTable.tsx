@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react'
 import { money, type Item } from './api'
 import { rowButton } from './Modal'
 import { missingSetup, ordered, qty } from './units'
-import { correct, titleCase, type Change } from './spelling'
 
 export function ActionLink({ href, icon, children }: { href: string; icon: string; children: ReactNode }) {
   return (
@@ -41,33 +40,10 @@ export function Stock({ item }: { item: Item }) {
   )
 }
 
-// A name, brand or type box (Add item, Edit item): on leaving it, typos are fixed against `names`, the values already
-// saved (spelling.ts), and the text is title-cased. `note` says what changed, with Undo to put back exactly what was
-// typed. onBlur returns the final text; `set` fills the box (a suggested brand or type).
-export function useItemName(initial: string, names: string[]) {
+// A name, brand or type box (Add item, Edit item): its text, and `set` to fill it (a suggested brand or type).
+export function useItemName(initial: string) {
   const [name, setName] = useState(initial)
-  const [fix, setFix] = useState<{ typed: string; changes: Change[] } | null>(null)
-  const [kept, setKept] = useState<string | null>(null) // what Undo restored: not corrected again
-  const onBlur = () => {
-    if (name === kept || !name.trim()) return name
-    const { text, changes } = correct(name, names)
-    const final = titleCase(text)
-    setName(final)
-    setFix(changes.length ? { typed: name, changes } : null)
-    return final
-  }
-  const undo = () => {
-    setName(fix!.typed)
-    setKept(fix!.typed)
-    setFix(null)
-  }
-  const note = fix && (
-    <span className="mt-1 block text-xs font-normal text-slate-500" role="status">
-      Corrected: {fix.changes.map((c) => `${c.from} → ${titleCase(c.to)}`).join(', ')} ·{' '}
-      <button type="button" onClick={undo} className="font-semibold text-blue-700 hover:underline">Undo</button>
-    </span>
-  )
-  return { name, set: setName, onChange: (e: { target: { value: string } }) => { setName(e.target.value); setFix(null) }, onBlur, note }
+  return { name, set: setName, onChange: (e: { target: { value: string } }) => setName(e.target.value) }
 }
 
 // Under an item's name while a pack's contents are missing (missing prices show as Needs price tags instead).

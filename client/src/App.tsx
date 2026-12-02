@@ -250,7 +250,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/brands-types' && isAdmin ? <BrandsTypes />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
-            : route === '#/supply-out' ? <SupplyOut isAdmin={isAdmin} />
+            : route === '#/supply-out' || route === '#/supply-out/release' ? <SupplyOut isAdmin={isAdmin} open={route === '#/supply-out/release'} />
             : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
             : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
             : route.startsWith('#/inventory') ? <OverallInventory isAdmin={isAdmin} open={route === '#/inventory/add' ? 'add' : route === '#/inventory/release' ? 'release' : null} />

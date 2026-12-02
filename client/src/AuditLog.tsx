@@ -15,7 +15,7 @@ const tableFields: Record<string, Record<string, string>> = {
   brands: { name: 'Name', active: 'Active', merged_from: 'Merged from' },
   types: { name: 'Name', active: 'Active', merged_from: 'Merged from' },
   settings: {
-    low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', decimal_units: 'Units that allow decimals', recent_deliveries: 'Recent deliveries',
+    low_stock_level: 'Low stock level', units: 'Unit suggestions', default_unit: 'Default unit', default_inner_unit: 'Default smaller unit', decimal_units: 'Units that allow decimals', recent_deliveries: 'Recent deliveries',
     history_limit: 'Rows in history lists', page_size: 'Rows per page', min_password_length: 'Minimum password length', currency: 'Currency',
     expiry_warn_days: 'Days before expiry to warn', health_watch_pct: 'Amber card at (%)', health_warn_pct: 'Orange card at (%)', health_critical_pct: 'Red card at (%)',
   },

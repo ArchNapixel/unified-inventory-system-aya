@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges, useConsiderationsInUse, useNames } from './api'
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
-import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
+import { inStock, isReady, needsPrice, ordered, qty } from './units'
 import Modal, { ConfirmDelete, field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { ReversalTag } from './Reversal'
-import { AddItemForm, type Received } from './SupplyIn'
+import { ReceiveDelivery } from './SupplyIn'
 import ReleaseStock from './ReleaseStock'
 import Suggest from './Suggest'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
@@ -31,14 +31,9 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
   }, [changes])
 
-  function onReceived({ item, movement }: Received, isNew: boolean) {
-    setItems((list) => [item, ...(list ?? []).filter((i) => i.id !== item.id)])
-    setMovements((list) => [movement, ...(list ?? [])])
-    const received = `${qty(movement.quantity)} ${movement.unit?.name ?? ''}`
-    const unpriced = movement.unit?.price === null ? ` ${movement.unit.name} needs a price before it can be released.` : ''
-    setDone(isNew
-      ? `Added “${item.name}” with ${received} in stock.${unpriced}`
-      : `Added ${received} of ${item.name}. Now ${stockText(item)} in stock.${unpriced}`)
+  // The save reloads the lists (see useChanges); the "not ready to release" notice above the table covers new unpriced items.
+  function onReceived(message: string) {
+    setDone(message)
     closeForm()
   }
 
@@ -197,10 +192,10 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
       <Modal open={!!editing} onClose={() => setEditing(null)} wide title="Edit item">
         {editing && <EditItemForm item={editing} priceUnitId={priceUnitId} others={items?.filter((i) => i.id !== editing.id) ?? []} onSaved={saved} onCancel={() => setEditing(null)} />}
       </Modal>
-      <Modal open={open === 'add'} onClose={closeForm} title="Add item">
-        <AddItemForm items={items} onReceived={onReceived} onCancel={closeForm} />
+      <Modal open={open === 'add'} onClose={closeForm} wide title="Add items" description="Add each item that arrived, then save the whole delivery at once.">
+        <ReceiveDelivery items={items} onReceived={onReceived} onCancel={closeForm} />
       </Modal>
-      <Modal open={open === 'release'} onClose={closeForm} wide title="Release stock" description="Add items to the list, check the quantities, then release them all to one department.">
+      <Modal open={open === 'release'} onClose={closeForm} wide title="Release stock" description="Choose the department, add the products, type how many of each, then release them all.">
         <ReleaseStock isAdmin={isAdmin} />
       </Modal>
       <ConfirmDelete name={deleting?.name} noun="item" also="with its stock history and any of it still at departments" onConfirm={() => remove(deleting!)} onClose={() => setDeleting(null)} />
@@ -211,21 +206,20 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
 // Admins edit the item's name, code, brand and type, and per unit: price, contents ("1 box = 50 pc") and decimals.
 // Stock is never edited here; it changes only through deliveries, releases and reversals. Prices and contents are
 // shared by every item with the same brand + type (the database copies a change to all of them).
-// `others`: the other items, for the spelling fix and suggestions (its own old values aren't used, so fixing a typo sticks).
+// `others`: the other items, for telling when a brand + type change joins an existing group.
 function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: Item; priceUnitId?: string; others: Item[]; onSaved: (item: Item) => void; onCancel: () => void }) {
-  const nameBox = useItemName(item.name, others.map((i) => i.name))
+  const nameBox = useItemName(item.name)
   const brands = useNames('brands')
   const types = useNames('types')
-  const brandBox = useItemName(item.brand ?? '', brands)
-  const typeBox = useItemName(item.type ?? '', types)
+  const brandBox = useItemName(item.brand ?? '')
+  const typeBox = useItemName(item.type ?? '')
   const lower = (s: string | null) => (s ?? '').trim().toLowerCase()
   const moved = lower(brandBox.name) !== lower(item.brand) || lower(typeBox.name) !== lower(item.type)
   const joins = moved && others.find((i) => lower(i.brand) === lower(brandBox.name) && lower(i.type) === lower(typeBox.name))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // The expiry mark is offered while some department tracks expiry dates, and always on an item that has it.
+  // Restricted and serial marks are offered while some department tracks them, and always on an item that has them.
   const inUse = useConsiderationsInUse()
-  const showExpiry = item.has_expiry || inUse.includes('expiry')
   const showRestricted = item.restricted || inUse.includes('restricted')
   const showSerials = item.has_serials || inUse.includes('serials')
   const [newName, setNewName] = useState('') // Add unit row: once named, the Contains lists offer it
@@ -279,7 +273,6 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       brand: form.get('brand'),
       type: form.get('type'),
       low_stock_level: form.get('low_stock_level'), // blank = use Settings' level
-      ...(showExpiry ? { has_expiry: form.get('has_expiry') === 'on' } : {}),
       ...(showRestricted ? { restricted: form.get('restricted') === 'on' } : {}),
       ...(showSerials ? { has_serials: form.get('has_serials') === 'on' } : {}),
       units: units.map((u) => ({
@@ -303,8 +296,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       <div className="mb-5 grid gap-4 sm:grid-cols-[1fr_16rem]">
         <label className="block text-sm font-semibold">
           Name
-          <input name="name" required maxLength={settings.max_name_length} value={nameBox.name} onChange={nameBox.onChange} onBlur={nameBox.onBlur} autoFocus={!priceUnitId} className={field} />
-          {nameBox.note}
+          <input name="name" required maxLength={settings.max_name_length} value={nameBox.name} onChange={nameBox.onChange} autoFocus={!priceUnitId} className={field} />
         </label>
         <label className="block text-sm font-semibold">
           Product code
@@ -312,25 +304,17 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         </label>
         <label className="block text-sm font-semibold">
           Brand
-          <Suggest name="brand" required maxLength={settings.max_name_length} options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} onBlur={brandBox.onBlur} placeholder="e.g. Faber-Castell" className={field} />
-          {brandBox.note}
+          <Suggest name="brand" required maxLength={settings.max_name_length} options={brands} value={brandBox.name} onChange={(v) => brandBox.onChange({ target: { value: v } })} placeholder="e.g. Faber-Castell" className={field} />
         </label>
         <label className="block text-sm font-semibold">
           Type
-          <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
-          {typeBox.note}
+          <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} placeholder="e.g. Dust-Free Eraser" className={field} />
         </label>
         <label className="block text-sm font-semibold">
           Reorder level
           <input name="low_stock_level" type="number" inputMode="numeric" min={0} max={1_000_000} step={1} defaultValue={item.low_stock_level ?? ''} placeholder={`Default: ${settings.low_stock_level.toLocaleString('en-US')}`} className={field} />
           <span className="mt-1 block text-xs font-normal text-slate-500">Departments see LOW when the largest unit is at or below this. Blank uses the default from Settings.</span>
         </label>
-        {showExpiry && (
-          <label className="flex items-start gap-2 text-sm sm:col-span-2">
-            <input name="has_expiry" type="checkbox" defaultChecked={item.has_expiry} className="mt-0.5 size-4" />
-            <span><span className="font-semibold">Has an expiry date</span><br /><span className="text-slate-500">Deliveries of it ask for an expiry date. Applies to every item of this brand and type.</span></span>
-          </label>
-        )}
         {showSerials && (
           <label className="flex items-start gap-2 text-sm sm:col-span-2">
             <input name="has_serials" type="checkbox" defaultChecked={item.has_serials} className="mt-0.5 size-4" />

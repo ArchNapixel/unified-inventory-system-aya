@@ -210,6 +210,7 @@ export type Settings = {
   low_stock_level: number
   units: string[]
   default_unit: string
+  default_inner_unit: string
   decimal_units: string[]
   recent_deliveries: number
   history_limit: number

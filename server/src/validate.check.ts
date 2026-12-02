@@ -1,6 +1,6 @@
 // Self-check for validate.ts: the stress-test inputs from the input audit. Run: node src/validate.check.ts (in server/)
 import assert from 'node:assert/strict'
-import { amountError, isoDate, num, plainDate, text, tooLong, usernameError } from './validate.ts'
+import { amountError, cleanReceiveLine, isoDate, num, plainDate, text, tooLong, usernameError } from './validate.ts'
 
 // text: blanks become null; hidden characters go; what people type stays as plain text.
 for (const blank of ['', '   ', '\t\t', '\n\n', '​', null, undefined, 5, ['a'], { a: 1 }]) assert.equal(text(blank), null, String(blank))
@@ -52,5 +52,28 @@ for (const bad of ['2026-02-30T00:00:00.000Z', '0000-00-00', '2026-02-30', 'abc'
 // plainDate: a real calendar date as <input type="date"> sends it.
 assert.equal(plainDate('2027-03-31'), true)
 for (const bad of ['2027-02-30', '2027-13-01', '27-03-31', '2027-3-1', '', 'tomorrow', '2027-03-31T00:00:00Z']) assert.equal(plainDate(bad), false, bad)
+
+
+// cleanReceiveLine: one delivery line, shaped for receive_many.
+const lim = { max_name_length: 100, max_code_length: 50, max_unit_length: 20, max_quantity: 1000, max_contents: 1000, decimal_units: ['kg'] }
+const ok = { name: 'Eraser', product_code: 'E1', brand: 'Faber-Castell', type: 'Dust-Free Eraser', unit: 'box', quantity: '5' }
+const bad = (over: object, message: string) => assert.deepEqual(cleanReceiveLine({ ...ok, ...over }, lim), { error: message }, message)
+const good = cleanReceiveLine({ ...ok, unit: 'KG', inner_unit: 'pc', contains: '20', serials: 'a1\n\n b2 ' }, lim) as { line: Record<string, unknown> }
+assert.equal(good.line.quantity, 5)
+assert.equal(good.line.decimals, true) // KG is in Settings' decimal units
+assert.equal(good.line.inner_decimals, false)
+assert.equal(good.line.contains, 20)
+assert.deepEqual(good.line.serials, ['a1', 'b2'])
+assert.equal(cleanReceiveLine({ item_id: 'x', unit: 'box', quantity: 1 }, lim).hasOwnProperty('line'), true) // a known item needs no name, brand or type
+bad({ name: '  ' }, 'Enter the item name.')
+bad({ type: '' }, 'Enter the brand and type.')
+bad({ product_code: null }, 'Enter the product code.')
+bad({ unit: '' }, 'Enter the unit.')
+bad({ quantity: '0' }, 'Enter a quantity above 0.')
+bad({ quantity: '1001' }, 'Enter a quantity up to 1,000.')
+bad({ inner_unit: 'pc' }, 'Enter how many pc are in 1 box above 0.')
+bad({ expires_on: '2027-02-30' }, 'Enter a valid expiry date.')
+bad({ product_code: 'x'.repeat(51) }, 'Keep the product code to 50 characters or fewer.')
+assert.deepEqual(cleanReceiveLine(null, lim), { error: 'Enter the item name.' })
 
 console.log('validate.ts: all checks passed')

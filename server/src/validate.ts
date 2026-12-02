@@ -54,3 +54,36 @@ export function isoDate(v: unknown) {
   const d = new Date(v)
   return !Number.isNaN(d.getTime()) && d.toISOString() === v ? v : null
 }
+
+type ReceiveLimits = { max_name_length: number; max_code_length: number; max_unit_length: number; max_quantity: number; max_contents: number; decimal_units: string[] }
+
+// One line of a delivery (Supply In), checked and shaped for receive_many. `item_id` restocks an item; otherwise the
+// name, brand, type and product code create one. Returns { line } or { error } worded for the person who typed it.
+export function cleanReceiveLine(raw: unknown, limits: ReceiveLimits): { line: Record<string, unknown> } | { error: string } {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const itemId = text(r.item_id), name = text(r.name), code = text(r.product_code), brand = text(r.brand), type = text(r.type)
+  if (!itemId && !name) return { error: 'Enter the item name.' }
+  if (!itemId && !(brand && type)) return { error: 'Enter the brand and type.' }
+  if (!itemId && !code) return { error: 'Enter the product code.' }
+  const unit = text(r.unit)
+  if (!unit) return { error: 'Enter the unit.' }
+  const inner = text(r.inner_unit), lot = text(r.lot_no), expires = text(r.expires_on)
+  // Serial numbers, one per line (or an array): blanks dropped; the database checks the count and duplicates.
+  const serials = (Array.isArray(r.serials) ? r.serials : typeof r.serials === 'string' ? r.serials.split('\n') : []).map(text).filter((x): x is string => !!x)
+  const long = tooLong(['the name', name, limits.max_name_length], ['the brand', brand, limits.max_name_length], ['the type', type, limits.max_name_length],
+    ['the product code', code, limits.max_code_length], ['the lot number', lot, limits.max_code_length], ['the unit', unit, limits.max_unit_length],
+    ['the smaller unit', inner, limits.max_unit_length], ...serials.map((x) => ['a serial number', x, limits.max_code_length] as [string, string, number]))
+  if (long) return { error: long }
+  const quantity = num(r.quantity)
+  const badQty = amountError(quantity, limits.max_quantity, { what: 'a quantity' })
+  if (badQty) return { error: badQty }
+  const holds = inner ? num(r.contains) : null
+  const badHolds = inner && amountError(holds, limits.max_contents, { what: `how many ${inner} are in 1 ${unit}` })
+  if (badHolds) return { error: badHolds }
+  if (expires && !plainDate(expires)) return { error: 'Enter a valid expiry date.' }
+  const decimal = (u: string) => limits.decimal_units.some((d) => d.toLowerCase() === u.toLowerCase())
+  return { line: {
+    item_id: itemId, name, product_code: code, brand, type, unit, decimals: decimal(unit), contains: holds, inner_unit: inner, inner_decimals: !!inner && decimal(inner),
+    quantity, has_expiry: r.has_expiry === true, expires_on: expires, lot_no: lot, has_serials: r.has_serials === true, serials,
+  } }
+}
