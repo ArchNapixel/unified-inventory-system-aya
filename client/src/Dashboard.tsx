@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { api, money, plural, settings, type Item, useChanges } from './api'
 import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
-import { secondaryButton } from './Modal'
 import { inStock, isReady } from './units'
 
 // One summary per active department from GET /api/dashboard; every department gets the same card, so added ones just appear.
@@ -98,10 +97,6 @@ export default function Dashboard() {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Master Dashboard</h1>
         <div className="flex flex-wrap gap-3">
-          <a href="#/departments/new" className={`inline-flex items-center gap-2 bg-white ${secondaryButton}`}>
-            <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2"><path d="M12 5v14M5 12h14" strokeLinecap="round" /></svg>
-            Add department
-          </a>
           <AddItemButton />
         </div>
       </div>
@@ -178,9 +173,7 @@ export default function Dashboard() {
       {!departments ? <p className="text-sm text-slate-500">Loading departments…</p>
         : !departments.length ? (
           <div className="rounded-lg border border-dashed border-slate-400 bg-white px-5 py-8 text-center">
-            <p className="font-semibold">No active departments yet</p>
-            <p className="mt-1 text-sm text-slate-500">Add one to release stock to it and see its summary here.</p>
-            <a href="#/departments/new" className={`mt-4 inline-block bg-white ${secondaryButton}`}>Add department</a>
+            <p className="font-semibold">No active departments</p>
           </div>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

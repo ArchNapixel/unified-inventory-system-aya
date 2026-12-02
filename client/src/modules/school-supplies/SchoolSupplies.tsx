@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, hasConsideration, money, post, settings, type Department, useChanges } from './api'
-import { Price } from './ItemTable'
-import SerialPicker, { type SerialRow } from './SerialPicker'
-import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
-import { qty } from './units'
-import { distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
-import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
+import { api, hasConsideration, money, post, settings, type Department, useChanges } from '../../api'
+import { Price } from '../../ItemTable'
+import SerialPicker, { type SerialRow } from '../../SerialPicker'
+import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../../Reversal'
+import { qty } from '../../units'
+import { distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
+import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
 // stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
@@ -155,7 +155,7 @@ const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `$
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries.
-export default function DepartmentInventory({ id, staff = false }: { id: string; staff?: boolean }) {
+export default function SchoolSupplies({ id, staff = false }: { id: string; staff?: boolean }) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)

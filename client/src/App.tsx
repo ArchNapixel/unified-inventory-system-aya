@@ -11,9 +11,9 @@ import Accounts from './Accounts'
 import Settings from './Settings'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
+import ModulePage from './modules'
 import BrandsTypes from './BrandsTypes'
 import Reports from './Reports'
-import DepartmentInventory from './DepartmentInventory'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -165,7 +165,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   // Encoders see only Supply In, whatever the address says.
   const route = isAdmin ? hashRoute : '#/supply-in'
   const departments = useActiveDepartments(isAdmin)
-  const inDepartment = route.startsWith('#/departments/') && route !== '#/departments/new'
+  const inDepartment = route.startsWith('#/departments/')
   // null = follow the route (open while viewing a department); the toggle overrides it.
   const [deptOpen, setDeptOpen] = useState<boolean | null>(null)
   const expanded = deptOpen ?? inDepartment
@@ -188,7 +188,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
               <a
                 href={p.href}
                 // Departments highlights only on its own page; a department's page highlights its sub-link instead.
-                aria-current={route === p.href || (isDepartments ? route === '#/departments/new' : route.startsWith(`${p.href}/`)) ? 'page' : undefined}
+                aria-current={route === p.href || (!isDepartments && route.startsWith(`${p.href}/`)) ? 'page' : undefined}
                 className={`${linkClass} ${isDepartments ? 'flex-1 md:pr-2' : ''}`}
               >
                 <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -241,7 +241,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           {settingsState === 'loading' ? <p className="text-sm text-slate-500">Loading…</p>
             : settingsState !== 'ready' ? <p role="alert" className="text-sm text-red-600">Settings couldn’t be loaded: {settingsState}. Refresh the page to try again.</p>
             : staff ? (own
-              ? <DepartmentInventory id={own.id} staff />
+              ? <ModulePage id={own.id} staff />
               : <p role="alert" className="text-sm text-red-600">Your account isn’t linked to a department. Ask an admin to set it on the Accounts page, then sign in again.</p>)
             : route === '#/supply-in' ? <SupplyIn isAdmin={isAdmin} />
             : route === '#/item-record' ? <ItemRecord isAdmin={isAdmin} />
@@ -251,8 +251,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
             : route === '#/supply-out' || route === '#/supply-out/release' ? <SupplyOut isAdmin={isAdmin} open={route === '#/supply-out/release'} />
-            : (route === '#/departments' || route === '#/departments/new') && isAdmin ? <Departments adding={route === '#/departments/new'} />
-            : inDepartment && isAdmin ? <DepartmentInventory key={route} id={route.slice('#/departments/'.length)} />
+            : route === '#/departments' && isAdmin ? <Departments />
+            : inDepartment && isAdmin ? <ModulePage key={route} id={route.slice('#/departments/'.length)} />
             : route.startsWith('#/inventory') ? <OverallInventory isAdmin={isAdmin} open={route === '#/inventory/add' ? 'add' : route === '#/inventory/release' ? 'release' : null} />
             : isAdmin ? <Dashboard />
             : <OverallInventory isAdmin={false} open={null} />}

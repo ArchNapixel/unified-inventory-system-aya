@@ -137,6 +137,9 @@ alter table departments enable row level security;
 create trigger departments_audit after insert or update or delete on departments
   for each row execute function log_change();
 
+-- Departments are fixed, coded modules (client/src/modules), not added in the app: seed one row per module here.
+insert into departments (name, code, considerations) values ('School Supplies', 'school-supplies', '{}');
+
 -- Department staff belong to exactly one department; admins and encoders to none.
 -- (Added here because profiles is created before departments.)
 alter table profiles

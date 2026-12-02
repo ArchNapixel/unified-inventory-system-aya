@@ -1,7 +1,7 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
 import { departmentMayUse, encoderMayUse } from './access.ts'
-import { amountError, cleanReceiveLine, considerationKeys, isoDate, plainDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
+import { amountError, cleanReceiveLine, isoDate, plainDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -698,12 +698,7 @@ app.get('/api/serials', async (_req, res) => {
 const departmentColumns = '*, added_by:profiles!created_by(username), releases:stock_entries(count)'
 const releasesOnly = ['releases.kind', 'release'] as const
 
-// Everyone can list departments (encoders pick from them); only admins change them.
-app.use('/api/departments', (req, res, next) => {
-  if (req.method !== 'GET' && res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can manage departments.' })
-  next()
-})
-
+// Departments are fixed modules (client/src/modules): read-only here. Encoders pick from the list.
 // Department staff get only their own department.
 app.get('/api/departments', async (_req, res) => {
   let query = db.from('departments').select(departmentColumns).eq(...releasesOnly)
@@ -812,43 +807,6 @@ app.get('/api/departments/:id/history', async (req, res) => {
   const byId = await reversalsById()
   if (byId.error) return send(res, byId)
   res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data.get(e.id) ?? null })))
-})
-
-// Validates name/code/active from the body; returns only the fields that were sent.
-async function departmentFields(body: Record<string, unknown>) {
-  const fields: { name?: string; code?: string | null; active?: boolean; considerations?: string[] } = {}
-  if ('name' in body) {
-    const name = text(body.name)
-    if (!name) return 'Enter a department name.'
-    fields.name = name
-  }
-  if ('code' in body) fields.code = text(body.code)
-  if ('active' in body) fields.active = body.active === true
-  if ('considerations' in body) {
-    const list = body.considerations
-    if (!Array.isArray(list) || !list.every((k) => considerationKeys.includes(k))) return 'Choose considerations from the list.'
-    fields.considerations = [...new Set<string>(list)]
-  }
-  const limits = await getSettings()
-  return tooLong(['the name', fields.name, limits.max_department_name_length], ['the code', fields.code, limits.max_department_code_length]) ?? fields
-}
-
-app.post('/api/departments', async (req, res) => {
-  const fields = await departmentFields({ name: '', ...req.body })
-  if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  send(res, await db.from('departments').insert({ ...fields, created_by: res.locals.userId }).setHeader(...actor(res)).select(departmentColumns).eq(...releasesOnly).single())
-})
-
-app.patch('/api/departments/:id', async (req, res) => {
-  const fields = await departmentFields(req.body ?? {})
-  if (typeof fields === 'string') return res.status(400).json({ error: fields })
-  send(res, await db.from('departments').update(fields).setHeader(...actor(res)).eq('id', req.params.id).select(departmentColumns).eq(...releasesOnly).single())
-})
-
-app.delete('/api/departments/:id', async (req, res) => {
-  const result = await db.from('departments').delete().setHeader(...actor(res)).eq('id', req.params.id).select().single()
-  if (stillUsed(result.error?.code)) return res.status(400).json({ error: 'This department has stock history or staff accounts, so it can’t be deleted. Deactivate it instead.' })
-  send(res, result)
 })
 
 // Brand and type lists. Everyone who may open Add item reads the active names; admins read all of them and change them.
