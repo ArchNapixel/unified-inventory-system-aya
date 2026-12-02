@@ -564,6 +564,30 @@ app.get('/api/supply-out', async (req, res) => {
   send(res, await movements(await query.order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
+// Release report (admins): every release in the range, one department or all, with reversed releases left out. Unlike
+// Supply Out it has no `history_limit`, so totals are complete: the rows are read in pages of 1,000 (the most the
+// database returns at once). `from` / `to` are ISO timestamps, `to` exclusive, as on the audit log.
+app.get('/api/reports/releases', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see reports.' })
+  const { department, from, to } = req.query
+  if ((from && !isoDate(from)) || (to && !isoDate(to))) return res.status(400).json({ error: 'Enter a valid date.' })
+  if (typeof from === 'string' && typeof to === 'string' && from && to && to < from) return res.status(400).json({ error: 'The end date can’t be before the start date.' })
+  const pageSize = 1000
+  const rows: Entry[] = []
+  for (let start = 0; ; start += pageSize) {
+    let query = entries().eq('kind', 'release')
+    if (typeof department === 'string' && department) query = query.eq('department_id', department)
+    if (typeof from === 'string' && from) query = query.gte('created_at', from)
+    if (typeof to === 'string' && to) query = query.lt('created_at', to)
+    const page = await query.order('created_at', { ascending: false }).order('id').range(start, start + pageSize - 1)
+    if (page.error) return send(res, page)
+    rows.push(...(page.data as unknown as Entry[]))
+    if (page.data.length < pageSize) break
+  }
+  const result = await movements({ data: rows, error: null })
+  send(res, result.error ? result : { data: result.data!.filter((m) => !m.reversal), error: null })
+})
+
 // Central inventory → a department: Release stock's list, `lines` of { unit_id, quantity }. All save together or none
 // (release_many); release_stock checks each line's item, price and stock and the department. Returns { count }.
 const maxReleaseLines = 1000 // technical cap on one request's size, not a business rule

@@ -11,6 +11,7 @@ import Accounts from './Accounts'
 import Settings from './Settings'
 import SupplyOut from './SupplyOut'
 import Departments from './Departments'
+import Reports from './Reports'
 import DepartmentInventory from './DepartmentInventory'
 
 // A password-reset email link lands here with Supabase's token (or an error) in the URL hash.
@@ -26,6 +27,7 @@ const pages = [
   { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
   { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
   { href: '#/departments', label: 'Departments', icon: departmentIcon },
+  { href: '#/reports', label: 'Reports', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
   { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75' },
   { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
@@ -242,6 +244,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             : route === '#/supply-in' ? <SupplyIn isAdmin={isAdmin} />
             : route === '#/item-record' ? <ItemRecord isAdmin={isAdmin} />
             : route === '#/audit-log' && session.role === 'admin' ? <AuditLog />
+            : route === '#/reports' && session.role === 'admin' ? <Reports />
             : route === '#/accounts' && isAdmin ? <Accounts me={session.username} />
             : route === '#/settings' && isAdmin ? <Settings />
             : route === '#/supply-out' ? <SupplyOut isAdmin={isAdmin} />
