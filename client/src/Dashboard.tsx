@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api, money, plural, settings, type Item, type StockRequest, useChanges } from './api'
+import { api, money, plural, post, productName, requestSummary, settings, type Item, type StockRequest, useChanges } from './api'
 import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
-import { inStock, isReady } from './units'
+import { inStock, isReady, qty } from './units'
 
 // One summary per active department (module) from GET /api/dashboard; every module gets the same card.
 type DepartmentSummary = {
@@ -20,21 +20,38 @@ type DepartmentSummary = {
   expiring: number // ('expiry' only) products with a batch expiring within Settings' days (expired ones included)
   expired: number
 }
-type Overview = { central_value: number; departments: DepartmentSummary[] }
+// An item with stock still at central (central passes stock on, so this is stock not yet released) and when it last came in.
+type Waiting = { id: string; name: string; brand: string; type: string; product_code: string; value: number; units: { unit: string; quantity: number }[]; received: string | null }
+// A LOW product at a department; days_left is its stock value ÷ what was sold and used per day over Settings' cover_days.
+type RunningLow = { department_id: string; department: string; brand: string; type: string; unit: string; quantity: number; value: number; days_left: number | null }
+type Overview = {
+  central_value: number
+  departments: DepartmentSummary[]
+  sales_by_day: { day: string; value: number }[] // from the previous period's start, days in this browser's time zone
+  central_waiting: Waiting[]
+  running_low: RunningLow[]
+}
 
 // Sales and uses count from local midnight this many days back (1 = today).
 const periods = [
-  { days: 1, label: 'Today' },
-  { days: 7, label: 'Last 7 days' },
-  { days: 30, label: 'Last 30 days' },
+  { days: 1, label: 'Today', before: 'yesterday' },
+  { days: 7, label: 'Last 7 days', before: 'the 7 days before' },
+  { days: 30, label: 'Last 30 days', before: 'the 30 days before' },
 ]
-const startOf = (days: number) => {
+const midnight = (daysBack: number) => {
   const d = new Date()
   d.setHours(0, 0, 0, 0)
-  d.setDate(d.getDate() - (days - 1))
-  return d.toISOString()
+  d.setDate(d.getDate() - daysBack)
+  return d
 }
+const startOf = (days: number) => midnight(days - 1).toISOString()
+const dayKey = (d: Date) => d.toLocaleDateString('en-CA') // YYYY-MM-DD, local, as sales_by_day gives it
 const count = (n: number) => n.toLocaleString('en-US')
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const daysAgo = (iso: string) => {
+  const n = Math.round((midnight(0).getTime() - new Date(new Date(iso).setHours(0, 0, 0, 0)).getTime()) / 86_400_000)
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${count(n)} days ago`
+}
 
 // How the department cards are ordered; the choice is remembered in this browser. Ties keep the server's name order.
 // "Fastest selling" ranks by sales in the chosen period for now.
@@ -59,11 +76,15 @@ const healthStyle: Record<Health, { edge: string; badge: string; swatch: string 
   none: { edge: 'border-l-slate-300', badge: 'border-slate-400 bg-slate-50 text-slate-600', swatch: 'bg-slate-300' },
 }
 
+const card = 'rounded-lg border border-navy-100 bg-white'
+const link = 'font-semibold text-blue-700 hover:underline'
+const toggle = 'px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
+
 // Admin-only overview; the full item list and stock movements live on Overall Inventory.
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [requests, setRequests] = useState<StockRequest[]>([]) // departments' open stock requests
+  const [requests, setRequests] = useState<StockRequest[]>([]) // departments' unread stock requests
   const [days, setDays] = useState(periods[0].days)
   const [sort, setSort] = useState<SortKey>(savedSort)
   const [error, setError] = useState('')
@@ -79,14 +100,16 @@ export default function Dashboard() {
     api<StockRequest[]>('/requests').then(setRequests, (e) => setError(e.message))
   }, [changes])
   useEffect(() => {
-    api<Overview>(`/dashboard?since=${encodeURIComponent(startOf(days))}`).then(setOverview, (e) => setError(e.message))
+    const q = new URLSearchParams({ since: startOf(days), prev: startOf(days * 2), tz: timeZone })
+    api<Overview>(`/dashboard?${q}`).then(setOverview, (e) => setError(e.message))
   }, [changes, days])
 
   // In-stock items still missing setup (a unit without a price, which can't be released, or a pack without its contents).
   const notReady = items?.filter((i) => inStock(i) && !isReady(i)).length ?? 0
   const departments = overview?.departments
   const sum = (key: 'stock_value' | 'sales_value') => departments?.reduce((t, d) => t + d[key], 0) ?? 0
-  const period = periods.find((p) => p.days === days)!.label.toLowerCase()
+  const chosen = periods.find((p) => p.days === days)!
+  const period = chosen.label.toLowerCase()
   const stats = [
     { label: 'Items', value: items && count(items.length) },
     { label: 'Needs setup', value: items && count(notReady) },
@@ -105,67 +128,40 @@ export default function Dashboard() {
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
-      {requests.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-700 bg-blue-50 px-5 py-3 text-sm text-blue-900">
-          <p><span className="font-bold">{requests.length.toLocaleString('en-US')} stock request{requests.length === 1 ? '' : 's'} waiting</span> from {[...new Set(requests.map((r) => r.department?.name ?? 'a department'))].join(', ')}.</p>
-          <a href="#/supply-out" className="font-semibold underline underline-offset-2">Fill them in Supply Out</a>
-        </div>
-      )}
-
-      {notReady > 0 && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
-          <p><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup.</span> A unit without a price can’t be released, and a pack without its contents can’t be opened or sold by the piece.</p>
-          <a href="#/inventory" className="font-semibold underline underline-offset-2">Go to Overall Inventory</a>
-        </div>
-      )}
+      <Notifications requests={requests} notReady={notReady} departments={departments ?? []} onError={setError} />
 
       <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-lg border border-navy-100 bg-white px-5 py-4">
+          <div key={s.label} className={`${card} px-5 py-4`}>
             <dt className="text-sm text-slate-500">{s.label}</dt>
             <dd className="mt-1 font-display text-3xl font-bold tabular-nums">{s.value ?? '…'}</dd>
           </div>
         ))}
       </dl>
 
-      <p className="mt-4 text-sm"><a href="#/inventory" className="font-semibold text-blue-700 hover:underline">See all items and stock movements</a></p>
+      <p className="mt-4 text-sm"><a href="#/inventory" className={link}>See all items and stock movements</a></p>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <WaitingAtCentral overview={overview} />
+        <RunningLowList overview={overview} />
+      </div>
 
       <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-bold">Departments</h2>
-          {departments && departments.length > 0 && (
-            <p className="text-sm text-slate-500">Sales {period}: <span className="font-semibold text-navy-900 tabular-nums">{money(sum('sales_value'))}</span> across all departments</p>
-          )}
-        </div>
+        <h2 className="font-display text-xl font-bold">Sales</h2>
         <div role="group" aria-label="Sales and use period" className="inline-flex rounded-sm border border-slate-400 bg-white text-sm">
           {periods.map((p) => (
-            <button
-              key={p.days}
-              onClick={() => setDays(p.days)}
-              aria-pressed={p.days === days}
-              className="px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-pressed:bg-blue-700 aria-pressed:text-white"
-            >
+            <button key={p.days} onClick={() => setDays(p.days)} aria-pressed={p.days === days} className={`${toggle} aria-pressed:bg-blue-700 aria-pressed:text-white`}>
               {p.label}
             </button>
           ))}
         </div>
       </div>
+      <SalesTrend overview={overview} days={days} before={chosen.before} />
 
-      {departments && departments.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          <div role="group" aria-label="Order departments by" className="inline-flex rounded-sm border border-slate-400 bg-white text-sm">
-            {(Object.keys(sorts) as SortKey[]).map((key) => (
-              <button
-                key={key}
-                onClick={() => chooseSort(key)}
-                aria-pressed={key === sort}
-                className="px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-pressed:bg-navy-900 aria-pressed:text-white"
-              >
-                {sorts[key].label}
-              </button>
-            ))}
-          </div>
-          {/* Legend: the bands come from Settings. */}
+      <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <h2 className="font-display text-xl font-bold">Departments</h2>
+        {departments && departments.length > 0 && (
+          /* Legend: the bands come from Settings. */
           <ul aria-label="Card colours: share of products that are low" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
             {([
               ['good', `under ${count(settings.health_watch_pct)}%`],
@@ -176,6 +172,16 @@ export default function Dashboard() {
               <li key={h} className="flex items-center gap-1.5"><span aria-hidden className={`size-3 rounded-sm ${healthStyle[h].swatch}`} />{text} low</li>
             ))}
           </ul>
+        )}
+      </div>
+
+      {departments && departments.length > 0 && (
+        <div role="group" aria-label="Order departments by" className="mb-3 inline-flex rounded-sm border border-slate-400 bg-white text-sm">
+          {(Object.keys(sorts) as SortKey[]).map((key) => (
+            <button key={key} onClick={() => chooseSort(key)} aria-pressed={key === sort} className={`${toggle} aria-pressed:bg-navy-900 aria-pressed:text-white`}>
+              {sorts[key].label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -238,5 +244,205 @@ export default function Dashboard() {
           </ul>
         )}
     </section>
+  )
+}
+
+// Everything that wants the owner's attention, in one place: departments' stock requests (read, then marked read),
+// items that need setup, and expiring stock at departments that track expiry. Hidden when there's nothing.
+function Notifications({ requests, notReady, departments, onError }: {
+  requests: StockRequest[]
+  notReady: number
+  departments: DepartmentSummary[]
+  onError: (message: string) => void
+}) {
+  const [busy, setBusy] = useState('')
+  const expiring = departments.filter((d) => d.considerations.includes('expiry') && d.expiring > 0)
+  const total = requests.length + (notReady > 0 ? 1 : 0) + expiring.length
+  if (!total) return null
+
+  async function markRead(r: StockRequest) {
+    setBusy(r.id)
+    try {
+      await post(`/requests/${r.id}/seen`, {})
+    } catch (err) {
+      onError((err as Error).message)
+    }
+    setBusy('')
+  }
+
+  const row = 'flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-navy-100 px-5 py-3 text-sm first:border-t-0'
+  return (
+    <section aria-labelledby="notifications" className={`${card} mb-6`}>
+      <h2 id="notifications" className="flex items-center gap-2 border-b border-navy-100 px-5 py-2.5 font-display text-lg font-bold">
+        Notifications
+        <span className="rounded-sm bg-navy-900 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{count(total)}</span>
+      </h2>
+      <ul>
+        {requests.map((r) => (
+          <li key={r.id} className={row}>
+            <div className="min-w-0 flex-1">
+              <p><span className="font-bold">{r.department?.name ?? 'A department'}</span> asked for {requestSummary(r)}</p>
+              {r.note && <p className="text-slate-600">“{r.note}”</p>}
+              <p className="text-slate-500 tabular-nums">{r.requested_by?.username ?? '—'} · {new Date(r.created_at).toLocaleString('en-CA', { dateStyle: 'short', timeStyle: 'short' })}</p>
+            </div>
+            <button onClick={() => void markRead(r)} disabled={busy === r.id} className="rounded-sm border border-slate-400 bg-white px-3 py-1.5 font-bold whitespace-nowrap hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60">
+              {busy === r.id ? 'Marking…' : 'Mark as read'}
+            </button>
+          </li>
+        ))}
+        {notReady > 0 && (
+          <li className={row}>
+            <p className="min-w-0 flex-1"><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup.</span> A unit without a price can’t be released, and a pack without its contents can’t be opened or sold by the piece.</p>
+            <a href="#/inventory" className={link}>Go to Overall Inventory</a>
+          </li>
+        )}
+        {expiring.map((d) => (
+          <li key={d.id} className={row}>
+            <p className="min-w-0 flex-1">
+              <span className="font-bold">{d.name}:</span> {count(d.expiring)} product{d.expiring === 1 ? '' : 's'} expire within {count(settings.expiry_warn_days)} days
+              {d.expired > 0 && <>, <span className="font-bold text-red-700">{count(d.expired)} already expired</span></>}.
+            </p>
+            <a href={`#/departments/${d.id}`} className={link}>Open {d.name}</a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+// Central only passes stock on, so stock still here is waiting to be released. Oldest first: what's been sitting longest.
+function WaitingAtCentral({ overview }: { overview: Overview | null }) {
+  const list = overview?.central_waiting
+  const shown = list?.slice(0, settings.page_size)
+  return (
+    <section aria-labelledby="waiting" className={`${card} flex flex-col`}>
+      <div className="flex items-baseline justify-between gap-3 border-b border-navy-100 px-5 py-2.5">
+        <h2 id="waiting" className="font-display text-lg font-bold">Waiting at central</h2>
+        {overview && <span className="font-semibold tabular-nums">{money(overview.central_value)}</span>}
+      </div>
+      {!list ? <p className="px-5 py-4 text-sm text-slate-500">Loading…</p>
+        : !list.length ? <p className="px-5 py-6 text-center text-sm text-slate-500">Nothing waiting. Everything received has gone out to the departments.</p>
+          : (
+            <ul className="flex-1 text-sm">
+              {shown!.map((w) => (
+                <li key={w.id} className="flex items-start justify-between gap-4 border-t border-navy-50 px-5 py-2 first:border-t-0">
+                  <div className="min-w-0">
+                    <p className="font-bold">{productName(w.brand, w.type)} <span className="font-normal text-slate-500">{w.product_code}</span></p>
+                    <p className="text-slate-600 tabular-nums">{w.units.map((u) => `${qty(u.quantity)} ${u.unit}`).join(' · ')}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-semibold tabular-nums">{money(w.value)}</p>
+                    <p className="text-slate-500">{w.received ? `in ${daysAgo(w.received)}` : 'no delivery on record'}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+      {list && list.length > 0 && (
+        <p className="border-t border-navy-100 px-5 py-2.5 text-sm">
+          {list.length > shown!.length && <span className="mr-3 text-slate-500">and {count(list.length - shown!.length)} more</span>}
+          <a href="#/supply-out/release" className={link}>Release stock</a>
+        </p>
+      )}
+    </section>
+  )
+}
+
+// LOW products across departments, the soonest to run out first (by what's been selling over Settings' cover_days).
+function RunningLowList({ overview }: { overview: Overview | null }) {
+  const list = overview?.running_low
+  const shown = list?.slice(0, settings.page_size)
+  return (
+    <section aria-labelledby="running-low" className={`${card} flex flex-col`}>
+      <div className="flex items-baseline justify-between gap-3 border-b border-navy-100 px-5 py-2.5">
+        <h2 id="running-low" className="font-display text-lg font-bold">Running low</h2>
+        {list && <span className="text-sm text-slate-500">{count(list.length)} product{list.length === 1 ? '' : 's'} at or under the reorder level</span>}
+      </div>
+      {!list ? <p className="px-5 py-4 text-sm text-slate-500">Loading…</p>
+        : !list.length ? <p className="px-5 py-6 text-center text-sm text-slate-500">No department is low on anything.</p>
+          : (
+            <ul className="flex-1 text-sm">
+              {shown!.map((r) => (
+                <li key={`${r.department_id}|${r.brand}|${r.type}`}>
+                  <a href={`#/departments/${r.department_id}`} className="flex items-start justify-between gap-4 border-t border-navy-50 px-5 py-2 hover:bg-navy-50/60 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+                    <div className="min-w-0">
+                      <p className="font-bold">{productName(r.brand, r.type)}</p>
+                      <p className="text-slate-600">{r.department}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-semibold tabular-nums">{qty(r.quantity)} {r.unit} left</p>
+                      <p className="text-slate-500">
+                        {r.days_left === null ? `none sold in ${count(settings.cover_days)} days`
+                          : r.days_left < 1 ? 'runs out today'
+                            : `about ${count(r.days_left)} day${r.days_left === 1 ? '' : 's'} left`}
+                      </p>
+                    </div>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+      {list && list.length > shown!.length && (
+        <p className="border-t border-navy-100 px-5 py-2.5 text-sm text-slate-500">and {count(list.length - shown!.length)} more</p>
+      )}
+    </section>
+  )
+}
+
+// Sales across all departments for the chosen period, against the period before; for 7 or 30 days, a bar per day.
+function SalesTrend({ overview, days, before }: { overview: Overview | null; days: number; before: string }) {
+  const [hover, setHover] = useState<number | null>(null)
+  if (!overview) return <div className={`${card} px-5 py-4 text-sm text-slate-500`}>Loading…</div>
+
+  const byDay = new Map(overview.sales_by_day.map((d) => [d.day, Number(d.value)]))
+  const start = dayKey(midnight(days - 1))
+  const previous = overview.sales_by_day.filter((d) => d.day < start).reduce((t, d) => t + Number(d.value), 0)
+  const bars = Array.from({ length: days }, (_, i) => {
+    const date = midnight(days - 1 - i)
+    return { date, value: byDay.get(dayKey(date)) ?? 0 }
+  })
+  const total = bars.reduce((t, b) => t + b.value, 0)
+  const max = Math.max(...bars.map((b) => b.value), 1)
+  const change = previous > 0 ? Math.round(((total - previous) / previous) * 100) : null
+  const label = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const focus = bars[hover ?? bars.length - 1]
+
+  return (
+    <div className={`${card} px-5 py-4`}>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <p className="font-display text-3xl font-bold tabular-nums">{money(total)}</p>
+        <p className="text-sm text-slate-600">
+          {change === null
+            ? (previous === 0 && total > 0 ? `No sales ${before}` : `Same as ${before}`)
+            : change === 0 ? `Same as ${before}`
+              : <><span className={`font-bold ${change > 0 ? 'text-green-700' : 'text-red-700'}`}>{change > 0 ? '▲' : '▼'} {count(Math.abs(change))}%</span> vs {before} ({money(previous)})</>}
+        </p>
+      </div>
+      {days > 1 && (
+        <>
+          <p className="mt-3 text-sm text-slate-500 tabular-nums" aria-live="polite">{label(focus.date)}: <span className="font-semibold text-navy-900">{money(focus.value)}</span></p>
+          {/* One series: one hue, thin bars with a 2px gap, rounded at the top. Hover or focus a bar to read it. */}
+          <div className="mt-2 flex h-32 items-end gap-0.5 border-b border-slate-300" onMouseLeave={() => setHover(null)} aria-hidden>
+            {bars.map((b, i) => (
+              <div key={i} onMouseEnter={() => setHover(i)} className="flex h-full flex-1 items-end">
+                <div
+                  className={`w-full rounded-t-sm ${i === hover ? 'bg-blue-900' : 'bg-blue-700'}`}
+                  style={{ height: b.value ? `${Math.max((b.value / max) * 100, 2)}%` : 0 }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="mt-1 flex justify-between text-xs text-slate-500" aria-hidden>
+            <span>{label(bars[0].date)}</span>
+            <span>{label(bars[bars.length - 1].date)}</span>
+          </div>
+          <table className="sr-only">
+            <caption>Sales per day</caption>
+            <thead><tr><th>Day</th><th>Sales</th></tr></thead>
+            <tbody>{bars.map((b, i) => <tr key={i}><td>{label(b.date)}</td><td>{money(b.value)}</td></tr>)}</tbody>
+          </table>
+        </>
+      )}
+    </div>
   )
 }

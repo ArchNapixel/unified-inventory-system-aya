@@ -8,14 +8,15 @@ import { unitTag } from './sellList'
 
 const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap'
 const statusTag: Record<StockRequest['status'], [string, string]> = {
-  open: ['Waiting', `${pill} border-blue-700 bg-blue-50 text-blue-800`],
-  done: ['Released', `${pill} border-green-700 bg-green-50 text-green-800`],
-  declined: ['Declined', `${pill} border-red-700 bg-red-50 text-red-700`],
+  open: ['Sent', `${pill} border-blue-700 bg-blue-50 text-blue-800`],
+  seen: ['Seen', `${pill} border-green-700 bg-green-50 text-green-800`],
+  done: ['Released', `${pill} border-green-700 bg-green-50 text-green-800`], // from before requests became notifications
+  declined: ['Declined', `${pill} border-red-700 bg-red-50 text-red-700`], // likewise
   cancelled: ['Cancelled', `${pill} border-slate-400 bg-slate-50 text-slate-600`],
 }
 
-// The department's requests to central: what it asked for and where each stands (waiting, released, declined with the
-// owner's reason, or cancelled). New request opens the form; `asking` lets the Stock tab's Request stock open it too.
+// The department's requests to central: what it asked for and whether the owner has seen it (a request is a notification
+// on the Master Dashboard, not an order). New request opens the form; `asking` lets the Stock tab's Request stock open it too.
 export default function Requests({ departmentId, products, asking, setAsking, onDone }: {
   departmentId: string
   products: Product[] | null // the department's stock, as the Stock tab groups it

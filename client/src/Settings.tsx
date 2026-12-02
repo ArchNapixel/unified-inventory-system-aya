@@ -74,6 +74,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       numberRow('health_watch_pct', 'Amber card at (% of products LOW)', 'A department’s card on the Master Dashboard turns amber when this share of its products is LOW. Below it the card is green.', 1, 100),
       numberRow('health_warn_pct', 'Orange card at (% of products LOW)', 'Orange from here. Must be higher than the amber limit.', 1, 100),
       numberRow('health_critical_pct', 'Red card at (% of products LOW)', 'Red from here. Must be higher than the orange limit.', 1, 100),
+      numberRow('cover_days', 'Days of sales for “days left”', 'Running low on the Master Dashboard estimates how many days a LOW product lasts from what was sold and used over this many days.', 7, 365),
     ],
   },
   {

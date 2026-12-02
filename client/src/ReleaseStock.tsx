@@ -61,7 +61,7 @@ const smallButton = 'rounded-sm border px-3 py-1.5 text-sm font-bold whitespace-
 // a gauge of what that department has against its reorder level, and + Add fills in enough to get it back above the
 // level (Add all low does it for every product it's low on). Products that still need a price wait in their own folded
 // section. On the right, each line has a stepper and says what the department will have after. Lines central can't
-// send (a request for something it has none of) wait aside and don't block the rest. The whole list saves together or
+// send (a product it has run out of since the line was added) wait aside and don't block the rest. The whole list saves together or
 // nothing does (stock is drawn from the oldest product code first). Shown in a popup on Overall Inventory and Supply
 // Out; the list is kept in the browser (releaseDraft.ts), and the server checks it all again.
 export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
@@ -167,9 +167,8 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
         department_id: draft.department_id,
         note: draft.note,
         lines: sending.map((l) => (l.row!.tracked ? { serial_ids: l.serial_ids } : { unit_ids: l.row!.unit_ids, quantity: Number(l.quantity) })),
-        request_id: draft.request_id,
       })
-      setDone(`Released ${sending.length.toLocaleString('en-US')} line${sending.length === 1 ? '' : 's'} (${summary}) to ${department!.name}${draft.request_id ? '. Their request is done' : ''}.`)
+      setDone(`Released ${sending.length.toLocaleString('en-US')} line${sending.length === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
       setDraft({ ...empty, department_id: draft.department_id })
     } catch (err) {
       setError((err as Error).message)
@@ -218,12 +217,6 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
             <option value="">{departments ? 'Choose a department' : 'Loading departments…'}</option>
             {departments?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
-        )}
-        {draft.request_id && (
-          <span className="flex flex-wrap items-center gap-x-3 rounded-sm border border-blue-700 bg-blue-50 px-3 py-1 text-sm text-blue-900">
-            Filling {department?.name ?? 'a department'}’s request: {sending.length.toLocaleString('en-US')} of {lines.length.toLocaleString('en-US')} can be sent
-            <button onClick={() => update({ request_id: undefined })} className="font-semibold underline underline-offset-2">Stop filling it</button>
-          </span>
         )}
       </div>
 

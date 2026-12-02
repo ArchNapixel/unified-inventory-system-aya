@@ -62,11 +62,12 @@ type Settings = {
   expiry_warn_days: number
   staff_undo_minutes: number
   max_backdate_days: number
+  cover_days: number
 }
 const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_search_length, login_max_attempts, login_lockout_minutes, '
-  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days'
+  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -615,13 +616,6 @@ app.post('/api/supply-out', async (req, res) => {
     p_department_id: department_id, p_lines: [...clean, ...(serialIds.length ? [{ serial_ids: serialIds }] : [])], p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   if (error) return send(res, { data: null, error })
-  // Filling a request (`request_id`): it's done once released to its department, in full or in part.
-  const requestId = text(req.body.request_id)
-  if (requestId) {
-    const closed = await db.from('stock_requests').update({ status: 'done', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
-      .eq('id', requestId).eq('department_id', department_id).eq('status', 'open')
-    if (closed.error) return res.status(500).json({ error: 'The stock was released, but the request couldn’t be marked done. Decline it from Supply Out with a note saying it was filled.' })
-  }
   send(res, { data: { count: (data as string[]).length }, error: null })
 })
 
@@ -745,8 +739,8 @@ app.post('/api/departments/:id/undo', async (req, res) => {
   send(res, { data: error ? null : { count: ids.length }, error })
 })
 
-// Stock requests: a department asks central for stock (staff and admins), the owner fills one as a Release stock list
-// (POST /api/supply-out with its request_id) or declines it. Requests never change stock.
+// Stock requests: a department tells central what it needs (staff and admins); the owner sees it as a notification on the
+// Master Dashboard and marks it read. Requests never change stock.
 const requestColumns = 'id, department_id, note, status, created_at, closed_at, closed_note, department:departments(name), '
   + 'requested_by:profiles!stock_requests_created_by_fkey(username), closed_by_user:profiles!stock_requests_closed_by_fkey(username), '
   + 'lines:stock_request_lines(id, brand, type, unit, quantity)'
@@ -804,14 +798,10 @@ app.get('/api/requests', async (_req, res) => {
   send(res, requestList(await db.from('stock_requests').select(requestColumns).eq('status', 'open').order('created_at')))
 })
 
-// Admins decline an open request, with a reason the department sees.
-app.post('/api/requests/:rid/decline', async (req, res) => {
-  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can decline stock requests.' })
-  const reason = text(req.body?.reason)
-  if (!reason) return res.status(400).json({ error: 'Enter the reason, so the department knows why.' })
-  const long = tooLong(['the reason', reason, (await getSettings()).max_note_length])
-  if (long) return res.status(400).json({ error: long })
-  const result = await db.from('stock_requests').update({ status: 'declined', closed_by: res.locals.userId, closed_at: new Date().toISOString(), closed_note: reason })
+// Admins mark an open request read (the department sees it as seen).
+app.post('/api/requests/:rid/seen', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can mark stock requests read.' })
+  const result = await db.from('stock_requests').update({ status: 'seen', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
     .eq('id', req.params.rid).eq('status', 'open').select('id')
   if (result.error) return send(res, result)
   if (!result.data.length) return res.status(400).json({ error: 'That request isn’t open any more. Refresh the page to see it.' })
@@ -1246,12 +1236,24 @@ app.patch('/api/accounts/:id', async (req, res) => {
 
 // Master Dashboard (admins only): central stock value and a summary per active department. `since` is the start of
 // the chosen period as an ISO timestamp; the client picks it so "Today" follows the admin's own clock.
+// An IANA time zone name such as Asia/Manila (Intl rejects unknown ones, so Postgres never sees a bad one).
+function validZone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz || tz.length > 64) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
 app.get('/api/dashboard', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see the Master Dashboard.' })
-  const { since } = req.query
-  if (!isoDate(since)) return res.status(400).json({ error: 'Choose a valid period.' })
-  const { low_stock_level, expiry_warn_days } = await getSettings()
-  send(res, await db.rpc('dashboard', { p_since: since, p_low: low_stock_level, p_expiry_days: expiry_warn_days }))
+  // since: the period's start; prev: the previous period's start; tz: the browser's time zone, for sales by day.
+  const { since, prev, tz } = req.query
+  if (!isoDate(since) || !isoDate(prev)) return res.status(400).json({ error: 'Choose a valid period.' })
+  if (!validZone(tz)) return res.status(400).json({ error: 'Your device’s time zone wasn’t recognised. Check its date and time settings.' })
+  const { low_stock_level, expiry_warn_days, cover_days } = await getSettings()
+  send(res, await db.rpc('dashboard', { p_since: since, p_prev: prev, p_tz: tz, p_low: low_stock_level, p_expiry_days: expiry_warn_days, p_cover_days: cover_days }))
 })
 
 // The considerations some active department has switched on: Add item and Edit item show a consideration's fields
@@ -1290,6 +1292,7 @@ const settingRanges = {
   expiry_warn_days: ['Days before expiry to warn', 1, 365],
   staff_undo_minutes: ['Minutes staff can undo their own entries', 0, 1_440],
   max_backdate_days: ['Days a sale can be dated back', 0, 31],
+  cover_days: ['Days of sales for days left', 7, 365],
 } as const
 
 // Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.

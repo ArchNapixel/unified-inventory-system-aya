@@ -202,15 +202,16 @@ export function useNames(list: 'brands' | 'types') {
   return { names, group: { of: (name: string) => category.get(name) ?? null, rest: 'Not in a catalog' } }
 }
 
-// A department asking central for stock: one line per product (brand + type + unit). Filled as a Release stock list.
+// A department telling central what stock it needs: one line per product (brand + type + unit). The owner sees it as a
+// notification on the Master Dashboard and marks it read ('seen'). 'done' and 'declined' are from before that.
 export type StockRequest = {
   id: string
   department_id: string
   note: string | null
-  status: 'open' | 'done' | 'declined' | 'cancelled'
+  status: 'open' | 'seen' | 'done' | 'declined' | 'cancelled'
   created_at: string
   closed_at: string | null
-  closed_note: string | null // why it was declined
+  closed_note: string | null // why an old request was declined
   department: { name: string } | null
   requested_by: { username: string } | null
   closed_by_user: { username: string } | null
@@ -261,6 +262,7 @@ export type Settings = {
   expiry_warn_days: number // departments that track expiry tag stock expiring within this many days
   staff_undo_minutes: number // department staff undo their own sales, uses, returns and openings for this long (0 = never)
   max_backdate_days: number // a department's sale, use or return can be dated this many days back (0 = today only)
+  cover_days: number // Master Dashboard: days of sales and uses that estimate how long a LOW product lasts
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.
