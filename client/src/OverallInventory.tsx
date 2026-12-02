@@ -243,8 +243,8 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       if (next !== u.price) out.push(`${u.name}: ${price(u.price)} → ${price(next)}`)
       if (form.has(`contains-${u.id}`)) {
         const n = String(form.get(`contains-${u.id}`)).trim()
-        const innerId = String(form.get(`inner-${u.id}`) ?? '') || null
         const nextN = n === '' ? null : Number(n)
+        const innerId = nextN === null ? null : String(form.get(`inner-${u.id}`) ?? '') || null // no count, no link
         if (nextN !== u.contains || innerId !== u.contains_unit_id)
           out.push(`${contents(u.name, u.contains, u.contains_unit_id)} → ${contents(u.name, nextN, innerId)}`)
       }
@@ -279,7 +279,8 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         id: u.id,
         price: form.get(`price-${u.id}`),
         contains: form.get(`contains-${u.id}`),
-        contains_unit_id: form.get(`inner-${u.id}`),
+        // A blank count links nothing, whatever the unit list shows (it starts on the next smaller unit).
+        contains_unit_id: String(form.get(`contains-${u.id}`) ?? '').trim() === '' ? '' : form.get(`inner-${u.id}`),
         decimals: form.get(`decimals-${u.id}`) === 'on',
       })),
       new_unit: adding ? { name: adding, price: form.get('price-new') } : null,
@@ -342,10 +343,13 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
             </tr>
           </thead>
           <tbody>
-            {units.map((u) => {
+            {units.map((u, i) => {
               const others = units.filter((o) => o.id !== u.id)
-              // The smallest unit (another unit holds it, it holds nothing) has nothing to set here.
-              const smallest = !u.contains_unit_id && units.some((o) => o.contains_unit_id === u.id)
+              // The smallest unit holds nothing, so it has nothing to set here: one another unit holds, or the last by
+              // size (pcs after box) while nothing is linked yet. A unit being added may be smaller still, so it then asks.
+              const smallest = !u.contains_unit_id && (units.some((o) => o.contains_unit_id === u.id) || i === units.length - 1)
+              // The unit list starts on the next smaller unit, so "1 box = 20" needs only the number.
+              const next = units[i + 1]
               return (
                 <tr key={u.id} className="border-t border-navy-100">
                   <td className="px-3 py-2 font-bold">{u.name}</td>
@@ -353,11 +357,11 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
                     <input name={`price-${u.id}`} aria-label={`Price per ${u.name}`} type="number" min={0} max={Math.max(settings.max_price, u.price ?? 0)} step="0.01" inputMode="decimal" onKeyDown={numberKeys} defaultValue={u.price ?? ''} placeholder="Needs price" autoFocus={u.id === priceUnitId} className={`${input} w-32`} />
                   </td>
                   <td className="px-3 py-2">
-                    {!smallest && (others.length || adding) ? (
+                    {(!smallest && others.length) || adding ? (
                       <div className="flex items-center gap-2 whitespace-nowrap">
                         <span>1 {u.name} =</span>
                         <input name={`contains-${u.id}`} aria-label={`How many in 1 ${u.name}`} type="number" min={0.001} max={Math.max(settings.max_contents, u.contains ?? 0)} step="any" inputMode="decimal" onKeyDown={numberKeys} defaultValue={u.contains ?? ''} className={`${input} w-24`} />
-                        <select name={`inner-${u.id}`} aria-label={`Unit inside 1 ${u.name}`} defaultValue={u.contains_unit_id ?? ''} className={`${input} w-28`}>
+                        <select name={`inner-${u.id}`} aria-label={`Unit inside 1 ${u.name}`} defaultValue={u.contains_unit_id ?? next?.id ?? ''} className={`${input} w-28`}>
                           <option value="">not set</option>
                           {others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                           {adding && <option value="new">{adding} (new)</option>}
