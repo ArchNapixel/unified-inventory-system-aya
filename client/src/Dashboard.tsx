@@ -118,7 +118,7 @@ export default function Dashboard() {
   ]
 
   return (
-    <section>
+    <section data-wide>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Master Dashboard</h1>
         <div className="flex flex-wrap gap-3">
@@ -128,9 +128,11 @@ export default function Dashboard() {
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
-      <Notifications requests={requests} notReady={notReady} departments={departments ?? []} onError={setError} />
-
-      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* From xl: the main column on the left and a side column (notifications, waiting, running low) on the right that
+          stays in view while scrolling. Narrower: the side column sits under the stat tiles. */}
+      <div className="grid gap-x-6 gap-y-6 xl:grid-cols-[minmax(0,1fr)_23.75rem] xl:grid-rows-[auto_1fr]">
+      <div className="min-w-0 xl:col-start-1">
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
         {stats.map((s) => (
           <div key={s.label} className={`${card} px-5 py-4`}>
             <dt className="text-sm text-slate-500">{s.label}</dt>
@@ -140,13 +142,16 @@ export default function Dashboard() {
       </dl>
 
       <p className="mt-4 text-sm"><a href="#/inventory" className={link}>See all items and stock movements</a></p>
-
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <WaitingAtCentral overview={overview} />
-        <RunningLowList overview={overview} />
       </div>
 
-      <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
+      <aside aria-label="Needs attention" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:max-h-[calc(100vh-2.5rem)] xl:self-start xl:overflow-y-auto">
+        <Notifications requests={requests} notReady={notReady} departments={departments ?? []} onError={setError} />
+        <WaitingAtCentral overview={overview} />
+        <RunningLowList overview={overview} />
+      </aside>
+
+      <div className="min-w-0 xl:col-start-1">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-xl font-bold">Sales</h2>
         <div role="group" aria-label="Sales and use period" className="inline-flex rounded-sm border border-slate-400 bg-white text-sm">
           {periods.map((p) => (
@@ -191,7 +196,7 @@ export default function Dashboard() {
             <p className="font-semibold">No active departments</p>
           </div>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <ul className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
             {[...departments].sort(sorts[sort].cmp).map((d) => {
               const health = healthOf(d.low, d.products, settings)
               const share = lowShare(d.low, d.products)
@@ -243,12 +248,15 @@ export default function Dashboard() {
             })}
           </ul>
         )}
+      </div>
+      </div>
     </section>
   )
 }
 
 // Everything that wants the owner's attention, in one place: departments' stock requests (read, then marked read),
-// items that need setup, and expiring stock at departments that track expiry. Hidden when there's nothing.
+// items that need setup, and expiring stock at departments that track expiry. Says "Nothing new" when there's nothing,
+// so the side column doesn't jump.
 function Notifications({ requests, notReady, departments, onError }: {
   requests: StockRequest[]
   notReady: number
@@ -258,7 +266,6 @@ function Notifications({ requests, notReady, departments, onError }: {
   const [busy, setBusy] = useState('')
   const expiring = departments.filter((d) => d.considerations.includes('expiry') && d.expiring > 0)
   const total = requests.length + (notReady > 0 ? 1 : 0) + expiring.length
-  if (!total) return null
 
   async function markRead(r: StockRequest) {
     setBusy(r.id)
@@ -272,11 +279,12 @@ function Notifications({ requests, notReady, departments, onError }: {
 
   const row = 'flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-navy-100 px-5 py-3 text-sm first:border-t-0'
   return (
-    <section aria-labelledby="notifications" className={`${card} mb-6`}>
+    <section aria-labelledby="notifications" className={card}>
       <h2 id="notifications" className="flex items-center gap-2 border-b border-navy-100 px-5 py-2.5 font-display text-lg font-bold">
         Notifications
-        <span className="rounded-sm bg-navy-900 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{count(total)}</span>
+        {total > 0 && <span className="rounded-sm bg-navy-900 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{count(total)}</span>}
       </h2>
+      {!total && <p className="px-5 py-4 text-sm text-slate-500">Nothing new.</p>}
       <ul>
         {requests.map((r) => (
           <li key={r.id} className={row}>
