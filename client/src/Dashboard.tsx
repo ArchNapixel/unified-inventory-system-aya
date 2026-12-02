@@ -450,11 +450,14 @@ function SalesTrend({ overview, days, before }: { overview: Overview | null; day
             {hourly && <span>{bars[12].name}</span>}
             <span>{bars[bars.length - 1].name}</span>
           </div>
-          <table className="sr-only">
-            <caption>Sales per {hourly ? 'hour' : 'day'}</caption>
-            <thead><tr><th>{hourly ? 'Hour' : 'Day'}</th><th>Sales</th></tr></thead>
-            <tbody>{bars.map((b, i) => <tr key={i}><td>{b.name}</td><td>{money(b.value)}</td></tr>)}</tbody>
-          </table>
+          {/* sr-only on a wrapper: a table won't shrink to 1px, so it would stretch the page below the layout. */}
+          <div className="sr-only">
+            <table>
+              <caption>Sales per {hourly ? 'hour' : 'day'}</caption>
+              <thead><tr><th>{hourly ? 'Hour' : 'Day'}</th><th>Sales</th></tr></thead>
+              <tbody>{bars.map((b, i) => <tr key={i}><td>{b.name}</td><td>{money(b.value)}</td></tr>)}</tbody>
+            </table>
+          </div>
       </>
     </div>
   )
