@@ -6,7 +6,6 @@ const n = (x: number) => x.toLocaleString('en-US')
 export const maxPassword = 72 // bcrypt, which Supabase Auth uses, ignores anything past 72 bytes
 export const maxLogin = 254 // longest email address
 export const maxListItems = 50 // unit lists in Settings
-export const considerationKeys = ['expiry', 'sales', 'lots', 'restricted', 'serials'] // department considerations the code supports; keep in step with schema.sql and client/src/api.ts
 
 // Text from a form or JSON body: invisible format characters (zero-width spaces, direction marks) removed, other
 // control characters (tabs, bells) turned into spaces except line breaks, then trimmed. Empty or not a string = null.

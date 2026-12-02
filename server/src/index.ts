@@ -55,8 +55,6 @@ type Settings = {
   max_unit_length: number
   max_supplier_length: number
   max_note_length: number
-  max_department_name_length: number
-  max_department_code_length: number
   max_search_length: number
   login_max_attempts: number
   login_lockout_minutes: number
@@ -67,7 +65,7 @@ type Settings = {
 }
 const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
-  + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes, '
+  + 'max_search_length, login_max_attempts, login_lockout_minutes, '
   + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
@@ -1031,8 +1029,6 @@ const settingRanges = {
   max_unit_length: ['Unit name length', 2, 50],
   max_supplier_length: ['Supplier length', 10, 500],
   max_note_length: ['Note and reason length', 50, 5_000],
-  max_department_name_length: ['Department name length', 10, 500],
-  max_department_code_length: ['Department code length', 2, 50],
   max_search_length: ['Search length', 10, 500],
   login_max_attempts: ['Sign-in tries before a wait', 1, 20],
   login_lockout_minutes: ['Minutes to wait after too many tries', 1, 1_440],

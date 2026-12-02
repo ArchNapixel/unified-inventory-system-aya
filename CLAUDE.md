@@ -4,7 +4,7 @@ Stack: Supabase (Postgres) · Express (`server/`) · React + Vite + TypeScript (
 
 ## Goal
 
-Build the system to be fully prepared for scalability. The client will keep adding departments (businesses) after release, and each one must fit without new code wherever possible. Needs that only some businesses have, such as expiry dates for grocery and pharmacy, are opt-in **considerations** turned on per department (in Add/Edit department), never global behaviour. A department without a consideration must not see it anywhere: no extra fields, columns, tags or steps.
+Each department is one of the client's businesses, built as its own coded **module**: a folder in `client/src/modules/<name>/`, a line in `client/src/modules/index.tsx`, and a `departments` row with the same `code` seeded by a migration. Departments are never added, edited or deleted in the app. Central (pricing, Supply In, Supply Out) stays shared by all modules. Needs that only some businesses have, such as expiry dates for grocery and pharmacy, are opt-in **considerations** set on a module's `departments` row, never global behaviour. A department without a consideration must not see it anywhere: no extra fields, columns, tags or steps.
 
 ## Rules
 

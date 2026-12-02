@@ -56,8 +56,6 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       lengthRow('max_unit_length', 'Unit name', 2, 50),
       lengthRow('max_supplier_length', 'Supplier', 10, 500),
       lengthRow('max_note_length', 'Notes and reasons', 50, 5_000),
-      lengthRow('max_department_name_length', 'Department name', 10, 500),
-      lengthRow('max_department_code_length', 'Department code', 2, 50),
       lengthRow('max_search_length', 'Search boxes', 10, 500),
     ],
   },

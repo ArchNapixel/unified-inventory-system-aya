@@ -122,7 +122,7 @@ create table departments (
   code text unique,
   active boolean not null default true,
   -- Opt-in features this business needs; a department without one never sees it. The keys the code knows are listed
-  -- in server/src/validate.ts and client/src/api.ts; add a key to all three places together.
+  -- in client/src/api.ts (Consideration); add a key to both places together. Set per module by migration.
   --   expiry      expiry dates on stock (items.has_expiry, stock_lines.expires_on)
   --   sales       Sell and Use buttons (record_sale and record_sale_fifo refuse without it)
   --   lots        lot numbers on stock (stock_lines.lot_no)
@@ -1402,8 +1402,6 @@ create table settings (
   max_unit_length integer not null default 20 check (max_unit_length between 2 and 50),
   max_supplier_length integer not null default 100 check (max_supplier_length between 10 and 500),
   max_note_length integer not null default 500 check (max_note_length between 50 and 5000),
-  max_department_name_length integer not null default 100 check (max_department_name_length between 10 and 500),
-  max_department_code_length integer not null default 10 check (max_department_code_length between 2 and 50),
   max_search_length integer not null default 100 check (max_search_length between 10 and 500),
   -- Sign-in lockout: this many failed sign-ins or reset-link requests for one login within the minutes below, and
   -- that login waits.

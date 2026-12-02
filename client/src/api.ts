@@ -53,15 +53,8 @@ export type Movement = {
   reversal?: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
-// What a department can opt into, shown in Add/Edit department. Keep in step with schema.sql and server/src/validate.ts.
-export const considerations = [
-  { key: 'expiry', label: 'Expiry dates', help: 'Track expiry dates and flag stock that is expiring soon. For grocery, pharmacy and other perishables.' },
-  { key: 'sales', label: 'Sales and use', help: 'Show Sell and Use on its stock, with the sale amounts in its history and dashboard card. For businesses that sell or consume stock themselves.' },
-  { key: 'lots', label: 'Lot numbers', help: 'Record a lot number on each delivery and show it on its stock. For recalls and food or medicine safety.' },
-  { key: 'serials', label: 'Serial numbers', help: 'Track individual units by serial number: each is recorded when it arrives and chosen by number when released, sold or used. For electronics and equipment.' },
-  { key: 'restricted', label: 'Restricted items', help: 'Items marked restricted (such as prescription-only medicine) need a reference whenever it sells or uses them.' },
-] as const
-export type Consideration = typeof considerations[number]['key']
+// What a department module can opt into (departments.considerations, set by migration). Keep in step with schema.sql.
+export type Consideration = 'expiry' | 'sales' | 'lots' | 'serials' | 'restricted'
 // The considerations some active department has switched on. Add item and Edit item offer a consideration's fields only
 // while it is in use somewhere.
 export function useConsiderationsInUse() {
@@ -228,8 +221,6 @@ export type Settings = {
   max_unit_length: number
   max_supplier_length: number
   max_note_length: number // notes and reversal reasons
-  max_department_name_length: number
-  max_department_code_length: number
   max_search_length: number
   // Sign-in lockout (server only; shown on the Settings page).
   login_max_attempts: number

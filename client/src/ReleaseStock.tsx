@@ -278,7 +278,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
               </button>
               {lines.some((l) => l.problem) && <p className="mt-2 text-sm text-red-600">Fix the lines marked in red first.</p>}
               {!lines.some((l) => l.problem) && lines.some((l) => l.blank) && <p className="mt-2 text-sm text-slate-500">Enter a quantity (or choose serial numbers) on every line.</p>}
-              {serialGap && <p role="alert" className="mt-2 text-sm text-red-600">{department!.name} doesn’t track serial numbers. Turn on “Serial numbers” for it in Edit department, or remove the serial items from the list.</p>}
+              {serialGap && <p role="alert" className="mt-2 text-sm text-red-600">{department!.name} doesn’t track serial numbers. Remove the serial items from the list.</p>}
             </div>
           </div>
         </div>

@@ -7,7 +7,7 @@ const releaseCount = (d: Department) => d.releases[0]?.count ?? 0
 // Departments are fixed, coded modules (client/src/modules): this page only lists them.
 export default function Departments() {
   const [departments, setDepartments] = useState<Department[] | null>(null)
-  const filter = useFilters({ q: '', status: '', user: '', from: '', to: '' })
+  const filter = useFilters({ q: '', user: '', from: '', to: '' })
   const { filters: f, clear } = filter
   const [error, setError] = useState('')
 
@@ -18,7 +18,6 @@ export default function Departments() {
 
   const shown = departments?.filter((d) =>
     matches(f.q, d.name, d.code)
-    && (!f.status || (f.status === 'active') === d.active)
     && (!f.user || d.added_by?.username === f.user)
     && inDateRange(d.created_at, f.from, f.to))
   const page = usePage(shown, f)
@@ -37,7 +36,6 @@ export default function Departments() {
         filter={filter}
         search={{ key: 'q', label: 'Search departments', placeholder: 'Name or code' }}
         fields={[
-          { key: 'status', label: 'Status', options: [['active', 'Active'], ['inactive', 'Inactive']] },
           { key: 'user', label: 'Added by', options: distinct(departments?.map((d) => d.added_by?.username) ?? []) },
           { from: 'from', to: 'to', label: 'Added' },
         ]}
@@ -51,7 +49,6 @@ export default function Departments() {
             <tr>
               <th className={`${cell} font-bold`}>Name</th>
               <th className={`${cell} font-bold`}>Code</th>
-              <th className={`${cell} font-bold`}>Status</th>
               <th className={`${cell} text-right font-bold`}>Releases</th>
               <th className={`${cell} font-bold`}>Added by</th>
               <th className={`${cell} font-bold`}>Date added</th>
@@ -59,14 +56,9 @@ export default function Departments() {
           </thead>
           <tbody>
             {page.rows?.map((d) => (
-              <tr key={d.id} className={`border-t border-navy-100 even:bg-navy-50/60 ${d.active ? '' : 'text-slate-500'}`}>
+              <tr key={d.id} className={`border-t border-navy-100 even:bg-navy-50/60`}>
                 <td className={`${cell} font-bold`}><a href={`#/departments/${d.id}`} className="hover:underline">{d.name}</a></td>
                 <td className={`${cell} font-mono text-[13px]`}>{d.code ?? '—'}</td>
-                <td className={cell}>
-                  {d.active
-                    ? <span className="rounded-sm border border-blue-700 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-800">Active</span>
-                    : <span className="rounded-sm border border-slate-400 bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-600">Inactive</span>}
-                </td>
                 <td className={`${cell} text-right tabular-nums`}>{releaseCount(d).toLocaleString('en-US')}</td>
                 <td className={cell}>{d.added_by?.username ?? '—'}</td>
                 <td className={`${cell} whitespace-nowrap tabular-nums`}>{new Date(d.created_at).toLocaleDateString('en-CA')}</td>
@@ -74,7 +66,7 @@ export default function Departments() {
             ))}
             {shown?.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
                   {departments?.length
                     ? <>No departments match these filters. <button onClick={clear} className={action}>Clear filters</button></>
                     : 'No departments.'}
@@ -82,13 +74,12 @@ export default function Departments() {
               </tr>
             )}
             {!departments && !error && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>
             )}
           </tbody>
         </table>
       </div>
       {departments && <Pager pager={page} total={departments.length} noun={['department', 'departments']} />}
-
     </section>
   )
 }
