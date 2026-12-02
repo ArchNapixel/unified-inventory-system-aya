@@ -26,6 +26,7 @@ function friendly({ message, code, details }: DbError) {
   if (code === '23503' && details?.includes('not present in table "items"')) return 'That item no longer exists. Refresh the page and try again.'
   if (code === '23505' && details?.includes('(reverses)')) return 'This entry has already been reversed. Refresh the page to see it.'
   if (code === '23505' && details?.includes('(item_id, lower(name))')) return 'This item already has a unit with that name.'
+  if (code === '23505' && details?.includes('(department_id, lower(name))')) return 'There’s already a category with that name.'
   // 22P02: an id that isn't a uuid (an edited URL or request); 22003: a number too large for its column.
   if (code === '22P02') return 'That record no longer exists. Refresh the page and try again.'
   if (code === '22003') return 'That number is too large. Check it and try again.'
@@ -802,6 +803,58 @@ app.get('/api/departments/:id/history', async (req, res) => {
   res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data.get(e.id) ?? null })))
 })
 
+// A department's product catalog: its categories, the types filed under them (a catalog item is a central type), and
+// the active types to pick from (department staff can't read /api/types). Staff and admins both manage it; every
+// query is scoped to the department in the URL, which access.ts pins to the staff member's own.
+app.get('/api/departments/:id/catalog', async (req, res) => {
+  const [categories, items, types] = await Promise.all([
+    db.from('catalog_categories').select('id, name').eq('department_id', req.params.id).order('name'),
+    db.from('catalog_items').select('id, category_id, type:types(id, name, active)').eq('department_id', req.params.id),
+    db.from('types').select('id, name').eq('active', true).order('name'),
+  ])
+  const failed = categories.error ?? items.error ?? types.error
+  if (failed) return send(res, { data: null, error: failed })
+  res.json({ categories: categories.data, items: items.data, types: types.data })
+})
+
+const categoryName = async (body: unknown) => {
+  const name = text((body as { name?: unknown } | undefined)?.name)
+  if (!name) return { error: 'Enter a category name.' }
+  return { name, error: tooLong(['the category name', name, (await getSettings()).max_name_length]) }
+}
+
+app.post('/api/departments/:id/catalog/categories', async (req, res) => {
+  const { name, error } = await categoryName(req.body)
+  if (error) return res.status(400).json({ error })
+  send(res, await db.from('catalog_categories').insert({ department_id: req.params.id, name, created_by: res.locals.userId }).setHeader(...actor(res)).select('id').single())
+})
+
+app.patch('/api/departments/:id/catalog/categories/:cid', async (req, res) => {
+  const { name, error } = await categoryName(req.body)
+  if (error) return res.status(400).json({ error })
+  send(res, await db.from('catalog_categories').update({ name }).eq('id', req.params.cid).eq('department_id', req.params.id).setHeader(...actor(res)).select('id'))
+})
+
+// Its catalog items go with it (on delete cascade); stock is never touched.
+app.delete('/api/departments/:id/catalog/categories/:cid', async (req, res) => {
+  send(res, await db.from('catalog_categories').delete().eq('id', req.params.cid).eq('department_id', req.params.id).setHeader(...actor(res)).select('id'))
+})
+
+// Add (POST) or change (PATCH) a catalog item: { category_id, type } where type is a type name, new or existing.
+async function saveCatalogItem(req: express.Request, res: express.Response, id: string | null) {
+  const type = text(req.body?.type)
+  if (!type) return res.status(400).json({ error: 'Enter a type.' })
+  const long = tooLong(['the type', type, (await getSettings()).max_name_length])
+  if (long) return res.status(400).json({ error: long })
+  send(res, await db.rpc('catalog_save_item', { p_department: req.params.id, p_id: id, p_category: req.body?.category_id, p_type: type }).setHeader(...actor(res)))
+}
+app.post('/api/departments/:id/catalog/items', (req, res) => saveCatalogItem(req, res, null))
+app.patch('/api/departments/:id/catalog/items/:iid', (req, res) => saveCatalogItem(req, res, req.params.iid))
+
+app.delete('/api/departments/:id/catalog/items/:iid', async (req, res) => {
+  send(res, await db.from('catalog_items').delete().eq('id', req.params.iid).eq('department_id', req.params.id).setHeader(...actor(res)).select('id'))
+})
+
 // Brand and type lists. Everyone who may open Add item reads the active names; admins read all of them and change them.
 // Names live as text on items (the group triggers match on it), so rename and merge are database functions that
 // update the items in the same transaction (see schema.sql).
@@ -860,7 +913,7 @@ app.use('/api/audit-log', (_req, res, next) => {
 // Filters: from/to (ISO timestamps, `to` exclusive), user (username), q (item name or product code),
 // table (one audited table), action (insert/update/delete, or in/out/reverse/open/sale/use for stock entries; insert excludes them,
 // as the page shows them as Stock in / Released / Reversal). stock_movements holds entries from before the ledger.
-const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'settings', 'brands', 'types']
+const auditTables = ['items', 'item_units', 'stock_entries', 'stock_movements', 'departments', 'settings', 'brands', 'types', 'catalog_categories', 'catalog_items']
 const stockTables = ['stock_entries', 'stock_movements']
 const entryKinds = { in: 'receive', out: 'release' } as const
 

@@ -29,6 +29,15 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['PATCH', '/api/settings', false],
   ['POST', '/api/movements/x/reverse', false],
   ['GET', '/api/brands', false],
+  ['GET', '/api/departments/d1/catalog', true],
+  ['POST', '/api/departments/d1/catalog/categories', true],
+  ['PATCH', '/api/departments/d1/catalog/categories/c1', true],
+  ['DELETE', '/api/departments/d1/catalog/items/i1', true],
+  ['GET', '/api/departments/d2/catalog', false], // another department's catalog
+  ['POST', '/api/departments/d2/catalog/items', false],
+  ['DELETE', '/api/departments/d2/catalog/categories/c1', false],
+  ['DELETE', '/api/departments/d1/catalog/categories/c1/x', false],
+  ['PATCH', '/api/departments/d1', false],
   ['GET', '/api/something-new', false], // routes added later stay closed
 ]
 

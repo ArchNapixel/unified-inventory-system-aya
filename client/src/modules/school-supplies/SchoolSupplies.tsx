@@ -5,6 +5,7 @@ import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../../Reversal'
 import { qty } from '../../units'
 import { distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
+import Catalog from './Catalog'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
@@ -79,7 +80,7 @@ function changes(e: HistoryEntry) {
 const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null && !r.has_serials
 
 // The Stock tab shows one flat row per product: a brand + type, its units side by side (the bulk unit first).
-type Product = { key: string; brand: string; type: string; name: string; rows: StockRow[] }
+export type Product = { key: string; brand: string; type: string; name: string; rows: StockRow[] }
 
 function toProducts(rows: StockRow[]): Product[] {
   const products = new Map<string, Product>()
@@ -102,11 +103,11 @@ const levelOf = (p: Product) => {
 }
 // Out: nothing left in any unit. Low: its largest unit (the first row) is at or under its reorder level.
 // Same rule as dashboard() in supabase/schema.sql.
-type Status = 'out' | 'low' | 'ok'
-const statusOf = (p: Product): Status =>
+export type Status = 'out' | 'low' | 'ok'
+export const statusOf = (p: Product): Status =>
   p.rows.every((r) => r.quantity <= 0) ? 'out' : p.rows[0].quantity <= levelOf(p) ? 'low' : 'ok'
 const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold'
-const statusStyle: Record<Status, { label: string; badge: string; bar: string }> = {
+export const statusStyle: Record<Status, { label: string; badge: string; bar: string }> = {
   ok: { label: 'Available', badge: `${pill} border-green-700 bg-green-50 text-green-800`, bar: 'border-l-transparent' },
   low: { label: 'Low', badge: `${pill} border-amber-700 bg-amber-50 text-amber-800`, bar: 'border-l-amber-500' },
   out: { label: 'No Stock', badge: `${pill} border-red-700 bg-red-50 text-red-700`, bar: 'border-l-red-600' },
@@ -151,7 +152,7 @@ function unitTotals(rows: StockRow[]) {
   for (const r of rows) sums.set(r.unit.name, (sums.get(r.unit.name) ?? 0) + r.quantity)
   return [...sums].map(([unit, n]) => ({ unit, n }))
 }
-const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
+export const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries.
@@ -234,7 +235,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  const [tab, setTab] = useState<'stock' | 'history'>('stock')
+  const [tab, setTab] = useState<'stock' | 'catalog' | 'history'>('stock')
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -283,7 +284,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       </div>
 
       <div className="mb-3">
-        <Tabs tabs={[['stock', 'Stock'], ['history', 'History']]} active={tab} onChange={setTab} />
+        <Tabs tabs={[['stock', 'Stock'], ['catalog', 'Catalog'], ['history', 'History']]} active={tab} onChange={setTab} />
       </div>
 
       <Toast message={done} onClose={() => setDone('')} />
@@ -409,6 +410,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         </p>
       )}
       </>)}
+
+      {tab === 'catalog' && <Catalog departmentId={id} products={stock ? allProducts : null} />}
 
       {tab === 'history' && (<>
       {history?.length === 0 ? (

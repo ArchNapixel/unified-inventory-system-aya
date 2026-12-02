@@ -3,13 +3,18 @@
 // Routes listed here must scope themselves to that department too (see index.ts).
 export function departmentMayUse(method: string, path: string, departmentId: string) {
   const own = `/api/departments/${departmentId}`
+  // Its product catalog: categories and items, added, changed and deleted by id.
+  const catalogRow = new RegExp(`^${own}/catalog/(categories|items)/[^/]+$`)
+  if (method === 'PATCH' || method === 'DELETE') return catalogRow.test(path)
   if (method === 'POST') return path === `${own}/open` || path === `${own}/sales` // opening packs, sales and use
+    || path === `${own}/catalog/categories` || path === `${own}/catalog/items`
   if (method !== 'GET') return false
   return path === '/api/settings'
     || path === '/api/departments' // narrowed to their own department
     || path === `${own}/stock`
     || path === `${own}/serials` // its own in-stock serial numbers, for Sell and Use
     || path === `${own}/history`
+    || path === `${own}/catalog`
 }
 
 // What encoders may call: the Supply In page only (its list, the items its Add item form looks up, and recording a
