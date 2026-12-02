@@ -614,7 +614,15 @@ app.post('/api/supply-out', async (req, res) => {
   const { data, error } = await db.rpc('release_many', {
     p_department_id: department_id, p_lines: [...clean, ...(serialIds.length ? [{ serial_ids: serialIds }] : [])], p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
-  send(res, { data: error ? null : { count: (data as string[]).length }, error })
+  if (error) return send(res, { data: null, error })
+  // Filling a request (`request_id`): it's done once released to its department, in full or in part.
+  const requestId = text(req.body.request_id)
+  if (requestId) {
+    const closed = await db.from('stock_requests').update({ status: 'done', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
+      .eq('id', requestId).eq('department_id', department_id).eq('status', 'open')
+    if (closed.error) return res.status(500).json({ error: 'The stock was released, but the request couldn’t be marked done. Decline it from Supply Out with a note saying it was filled.' })
+  }
+  send(res, { data: { count: (data as string[]).length }, error: null })
 })
 
 // A department opens packs of one unit into the smaller unit they hold (−1 box, +50 pc): admins for any department,
@@ -735,6 +743,79 @@ app.post('/api/departments/:id/undo', async (req, res) => {
       : 'Ask an admin to reverse this one.' })
   const { error } = await db.rpc('reverse_entries', { p_ids: ids, p_reason: reason, p_user: userId }).setHeader(...actor(res))
   send(res, { data: error ? null : { count: ids.length }, error })
+})
+
+// Stock requests: a department asks central for stock (staff and admins), the owner fills one as a Release stock list
+// (POST /api/supply-out with its request_id) or declines it. Requests never change stock.
+const requestColumns = 'id, department_id, note, status, created_at, closed_at, closed_note, department:departments(name), '
+  + 'requested_by:profiles!stock_requests_created_by_fkey(username), closed_by_user:profiles!stock_requests_closed_by_fkey(username), '
+  + 'lines:stock_request_lines(id, brand, type, unit, quantity)'
+type RequestRow = { lines: { id: number; quantity: number }[] }
+const requestList = (result: { data: unknown; error: DbError | null }) => result.error ? result : {
+  data: (result.data as RequestRow[]).map((r) => ({ ...r, lines: r.lines.sort((a, b) => a.id - b.id).map((l) => ({ ...l, quantity: Number(l.quantity) })) })),
+  error: null,
+}
+const ownDepartment = (res: express.Response, id: string) =>
+  res.locals.role === 'admin' || (res.locals.role === 'department' && res.locals.department === id)
+
+// A department's own requests, newest first (the latest `history_limit`).
+app.get('/api/departments/:id/requests', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can see its requests.' })
+  send(res, requestList(await db.from('stock_requests').select(requestColumns).eq('department_id', req.params.id).order('created_at', { ascending: false }).limit(await historyLimit())))
+})
+
+// Sends a request: `lines` [{ brand, type, unit, quantity }], one per product, and an optional `note`.
+app.post('/api/departments/:id/requests', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can request stock for it.' })
+  const { lines, note } = req.body ?? {}
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one product to the request.' })
+  if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Request up to ${n(maxReleaseLines)} products at a time.` })
+  const limits = await getSettings()
+  const clean = lines.map((l) => ({ brand: text(l?.brand), type: text(l?.type), unit: text(l?.unit), quantity: num(l?.quantity) }))
+  if (clean.some((l) => !l.brand || !l.type || !l.unit)) return res.status(400).json({ error: 'A product on the request no longer exists. Refresh the page and try again.' })
+  const keys = clean.map((l) => `${l.brand}|${l.type}|${l.unit}`.toLowerCase())
+  if (new Set(keys).size < keys.length) return res.status(400).json({ error: 'A product is on the request twice. Refresh the page and try again.' })
+  const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean)
+    ?? tooLong(['the note', text(note), limits.max_note_length], ...clean.flatMap((l) => [['the brand', l.brand, limits.max_name_length], ['the type', l.type, limits.max_name_length], ['the unit', l.unit, limits.max_unit_length]] as [string, string, number][]))
+  if (bad) return res.status(400).json({ error: bad })
+  const made = await db.from('stock_requests').insert({ department_id: req.params.id, note: text(note), created_by: res.locals.userId }).select('id').single()
+  if (made.error) return send(res, made)
+  const added = await db.from('stock_request_lines').insert(clean.map((l) => ({ ...l, request_id: made.data.id })))
+  if (added.error) {
+    await db.from('stock_requests').delete().eq('id', made.data.id) // no half-saved request
+    return send(res, added)
+  }
+  send(res, { data: { id: made.data.id }, error: null })
+})
+
+// The department takes back an open request.
+app.post('/api/departments/:id/requests/:rid/cancel', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can cancel its requests.' })
+  const result = await db.from('stock_requests').update({ status: 'cancelled', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
+    .eq('id', req.params.rid).eq('department_id', req.params.id).eq('status', 'open').select('id')
+  if (result.error) return send(res, result)
+  if (!result.data.length) return res.status(400).json({ error: 'That request isn’t open any more. Refresh the page to see it.' })
+  send(res, { data: { id: req.params.rid }, error: null })
+})
+
+// Admins: every open request, oldest first (the first asked is filled first).
+app.get('/api/requests', async (_req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see stock requests.' })
+  send(res, requestList(await db.from('stock_requests').select(requestColumns).eq('status', 'open').order('created_at')))
+})
+
+// Admins decline an open request, with a reason the department sees.
+app.post('/api/requests/:rid/decline', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can decline stock requests.' })
+  const reason = text(req.body?.reason)
+  if (!reason) return res.status(400).json({ error: 'Enter the reason, so the department knows why.' })
+  const long = tooLong(['the reason', reason, (await getSettings()).max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const result = await db.from('stock_requests').update({ status: 'declined', closed_by: res.locals.userId, closed_at: new Date().toISOString(), closed_note: reason })
+    .eq('id', req.params.rid).eq('status', 'open').select('id')
+  if (result.error) return send(res, result)
+  if (!result.data.length) return res.status(400).json({ error: 'That request isn’t open any more. Refresh the page to see it.' })
+  send(res, { data: { id: req.params.rid }, error: null })
 })
 
 // A physical count of one product's unit at a department (staff and admins): `unit_ids` is the merged row, `counted`

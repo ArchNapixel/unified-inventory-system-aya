@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, money, plural, settings, type Item, useChanges } from './api'
+import { api, money, plural, settings, type Item, type StockRequest, useChanges } from './api'
 import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
 import { inStock, isReady } from './units'
@@ -63,6 +63,7 @@ const healthStyle: Record<Health, { edge: string; badge: string; swatch: string 
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [requests, setRequests] = useState<StockRequest[]>([]) // departments' open stock requests
   const [days, setDays] = useState(periods[0].days)
   const [sort, setSort] = useState<SortKey>(savedSort)
   const [error, setError] = useState('')
@@ -75,6 +76,7 @@ export default function Dashboard() {
   const changes = useChanges()
   useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
+    api<StockRequest[]>('/requests').then(setRequests, (e) => setError(e.message))
   }, [changes])
   useEffect(() => {
     api<Overview>(`/dashboard?since=${encodeURIComponent(startOf(days))}`).then(setOverview, (e) => setError(e.message))
@@ -102,6 +104,13 @@ export default function Dashboard() {
       </div>
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+
+      {requests.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-700 bg-blue-50 px-5 py-3 text-sm text-blue-900">
+          <p><span className="font-bold">{requests.length.toLocaleString('en-US')} stock request{requests.length === 1 ? '' : 's'} waiting</span> from {[...new Set(requests.map((r) => r.department?.name ?? 'a department'))].join(', ')}.</p>
+          <a href="#/supply-out" className="font-semibold underline underline-offset-2">Fill them in Supply Out</a>
+        </div>
+      )}
 
       {notReady > 0 && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">

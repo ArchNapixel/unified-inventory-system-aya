@@ -2,6 +2,9 @@
 // every line again on save (record_sales_many).
 import { qty } from '../../units.ts'
 
+// The unit as a tag beside a product's name (Sell, Request stock), so box and pcs can't be mixed up.
+export const unitTag = 'ml-2 inline-block rounded-sm border border-navy-900 bg-navy-50 px-2 py-0.5 align-middle text-xs font-bold text-navy-900'
+
 // return: a customer brings stock back (no stock limit; refunded at today's price)
 export type Kind = 'sale' | 'use' | 'return'
 // `stock`: what can be sold here, loose pieces plus those still in unopened packs (see inReach).

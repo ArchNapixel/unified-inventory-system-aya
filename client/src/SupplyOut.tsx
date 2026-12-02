@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { api, type Movement, useChanges } from './api'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, post, requestSummary, settings, type Movement, type StockRequest, useChanges } from './api'
+import { fillFrom, loadDraft } from './releaseDraft'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
-import Modal, { Toast } from './Modal'
+import Modal, { field, primaryButton, secondaryButton, Toast } from './Modal'
 import { ActionLink } from './ItemTable'
 import ReleaseStock from './ReleaseStock'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
@@ -56,6 +57,7 @@ export default function SupplyOut({ isAdmin, open }: { isAdmin: boolean; open: b
 
       <Toast message={done} onClose={() => setDone('')} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      {isAdmin && <OpenRequests onDone={setDone} />}
 
       <div className="overflow-x-auto rounded-lg border border-navy-900 bg-white">
         <table className="w-full text-left text-sm">
@@ -100,5 +102,92 @@ export default function SupplyOut({ isAdmin, open }: { isAdmin: boolean; open: b
         <ReleaseStock isAdmin={isAdmin} />
       </Modal>
     </section>
+  )
+}
+
+// Departments' open stock requests, oldest first. Fill starts the Release stock list from one (asking first when another
+// list is in progress); Decline closes it with a reason the department sees.
+function OpenRequests({ onDone }: { onDone: (message: string) => void }) {
+  const [requests, setRequests] = useState<StockRequest[] | null>(null)
+  const [error, setError] = useState('')
+  const [replacing, setReplacing] = useState<StockRequest | null>(null)
+  const [declining, setDeclining] = useState<StockRequest | null>(null)
+  const changes = useChanges()
+  useEffect(() => {
+    api<StockRequest[]>('/requests').then(setRequests, (e) => setError(e.message))
+  }, [changes])
+
+  function fill(r: StockRequest, sure = false) {
+    const draft = loadDraft()
+    if (!sure && draft.lines.length && draft.request_id !== r.id) return setReplacing(r)
+    if (sure || draft.request_id !== r.id) fillFrom(r)
+    setReplacing(null)
+    location.hash = '#/supply-out/release'
+  }
+
+  if (error) return <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>
+  if (!requests?.length) return null
+  return (
+    <div className="mb-4 rounded-lg border border-blue-700 bg-blue-50/60">
+      <h2 className="border-b border-blue-200 px-4 py-2 text-sm font-bold text-blue-900">
+        {requests.length.toLocaleString('en-US')} stock request{requests.length === 1 ? '' : 's'} waiting
+      </h2>
+      <ul>
+        {requests.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-blue-100 px-4 py-2 text-sm first:border-t-0">
+            <div className="min-w-0 flex-1">
+              <span className="font-bold">{r.department?.name ?? 'A department'}</span>
+              <span className="ml-2 text-slate-500 tabular-nums">{new Date(r.created_at).toLocaleDateString('en-CA')} · {r.requested_by?.username ?? '—'}</span>
+              <span className="block">{requestSummary(r)}</span>
+              {r.note && <span className="block text-slate-500">“{r.note}”</span>}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => fill(r)} className="rounded-sm bg-blue-700 px-4 py-1.5 font-bold text-white hover:bg-blue-800">Fill</button>
+              <button onClick={() => setDeclining(r)} className="rounded-sm border border-slate-400 bg-white px-4 py-1.5 font-bold hover:bg-navy-50">Decline</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <Modal open={!!replacing} onClose={() => setReplacing(null)} title="Replace the list being released?" description={`Release stock already has ${loadDraft().lines.length.toLocaleString('en-US')} lines on it. Filling this request replaces them. Nothing has been released yet.`}>
+        <div className="flex flex-wrap gap-3">
+          <button onClick={() => setReplacing(null)} className={secondaryButton}>Cancel</button>
+          <button onClick={() => fill(replacing!, true)} className={primaryButton}>Replace and fill</button>
+        </div>
+      </Modal>
+      <Modal open={!!declining} onClose={() => setDeclining(null)} title={`Decline ${declining?.department?.name ?? 'this'} request?`} description={declining ? requestSummary(declining) : ''}>
+        {declining && <DeclineForm request={declining} onCancel={() => setDeclining(null)} onDone={() => { onDone(`Declined the request from ${declining.department?.name ?? 'the department'}.`); setDeclining(null) }} />}
+      </Modal>
+    </div>
+  )
+}
+
+function DeclineForm({ request, onCancel, onDone }: { request: StockRequest; onCancel: () => void; onDone: () => void }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function decline(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await post(`/requests/${request.id}/decline`, Object.fromEntries(new FormData(e.currentTarget)))
+      onDone()
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={decline}>
+      <label className="mb-4 block text-sm font-semibold">
+        Reason <span className="font-normal text-slate-500">(the department sees it)</span>
+        <textarea name="reason" required rows={2} maxLength={settings.max_note_length} autoFocus placeholder="e.g. out of stock until next delivery" className={field} />
+      </label>
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button disabled={busy} className={primaryButton}>{busy ? 'Declining…' : 'Decline request'}</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
+      </div>
+    </form>
   )
 }

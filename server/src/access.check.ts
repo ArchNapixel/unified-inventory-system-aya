@@ -22,6 +22,15 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['POST', '/api/departments/d2/count', false],
   ['POST', '/api/departments/d1/undo', true],
   ['POST', '/api/departments/d2/undo', false],
+  ['GET', '/api/departments/d1/requests', true],
+  ['POST', '/api/departments/d1/requests', true],
+  ['POST', '/api/departments/d1/requests/r1/cancel', true],
+  ['GET', '/api/departments/d2/requests', false],
+  ['POST', '/api/departments/d2/requests', false],
+  ['POST', '/api/departments/d2/requests/r1/cancel', false],
+  ['POST', '/api/departments/d1/requests/r1/cancel/x', false],
+  ['GET', '/api/requests', false], // every department's requests: admins
+  ['POST', '/api/requests/r1/decline', false],
   ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],
   ['GET', '/api/items', false], // central inventory

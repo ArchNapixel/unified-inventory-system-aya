@@ -7,6 +7,7 @@ import { qty } from '../../units'
 import { BookmarkTabs, distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
 import Catalog from './Catalog'
 import Sell from './Sell'
+import Requests from './Requests'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
@@ -110,7 +111,7 @@ function toProducts(rows: StockRow[]): Product[] {
 }
 
 // A product's reorder level: the lowest among its items', else the low stock level from Settings.
-const levelOf = (p: Product) => {
+export const levelOf = (p: Product) => {
   const own = p.rows.map((r) => r.low_level).filter((n): n is number => n !== null)
   return own.length ? Math.min(...own) : settings.low_stock_level
 }
@@ -176,6 +177,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [opening, setOpening] = useState<Product | null>(null)
   const [counting, setCounting] = useState<Product | null>(null)
+  const [asking, setAsking] = useState(false) // the Request stock form
   const [undoIds, setUndoIds] = useState<string[] | null>(null) // what the message's Undo reverses
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
@@ -214,6 +216,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   function changed(message: string, undo: string[] | null = null) {
     setOpening(null)
     setCounting(null)
+    setAsking(false)
     setUndoIds(undo)
     setSelling(null)
     setReversing(null)
@@ -268,8 +271,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  const [tab, setTab] = useState<'stock' | 'catalog' | 'sell' | 'history'>('stock')
-  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['history', 'History']]
+  const [tab, setTab] = useState<'stock' | 'catalog' | 'sell' | 'requests' | 'history'>('stock')
+  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -329,7 +332,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {tab === 'stock' && (<>
-      <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap gap-2">
+      <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
         {views.map(([label, n, stockView, price]) => (
           <button
             key={label}
@@ -340,6 +343,10 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
             {label} <span className="ml-1 font-normal tabular-nums opacity-75">{stock ? n.toLocaleString('en-US') : '…'}</span>
           </button>
         ))}
+        {/* Asks central for stock: the form starts with the Low products ticked. */}
+        <button onClick={() => { setTab('requests'); setAsking(true) }} className={`ml-auto rounded-sm border border-blue-700 bg-white px-4 py-1.5 text-sm font-bold text-blue-700 hover:bg-blue-50 ${focus}`}>
+          Request stock{lowCount > 0 ? ` (${lowCount.toLocaleString('en-US')} low)` : ''}
+        </button>
       </div>
       <FilterBar
         filter={filter}
@@ -450,6 +457,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       </>)}
 
       {tab === 'catalog' && <Catalog departmentId={id} products={shelf ? allProducts : null} />}
+
+      {tab === 'requests' && <Requests departmentId={id} products={shelf ? allProducts : null} asking={asking} setAsking={setAsking} onDone={changed} />}
 
       {tab === 'sell' && <Sell departmentId={id} departmentName={name} stock={stock} onDone={changed} />}
 

@@ -202,6 +202,26 @@ export function useNames(list: 'brands' | 'types') {
   return { names, group: { of: (name: string) => category.get(name) ?? null, rest: 'Not in a catalog' } }
 }
 
+// A department asking central for stock: one line per product (brand + type + unit). Filled as a Release stock list.
+export type StockRequest = {
+  id: string
+  department_id: string
+  note: string | null
+  status: 'open' | 'done' | 'declined' | 'cancelled'
+  created_at: string
+  closed_at: string | null
+  closed_note: string | null // why it was declined
+  department: { name: string } | null
+  requested_by: { username: string } | null
+  closed_by_user: { username: string } | null
+  lines: { id: number; brand: string; type: string; unit: string; quantity: number }[]
+}
+// A product + unit as Release stock keys its rows ("faber-castell|dust-free eraser|box").
+export const productKey = (brand: string, type: string, unit: string) => `${brand}|${type}|${unit}`.toLowerCase()
+// "10 box Faber-Castell Dust-Free Eraser · 2 ream Bond Paper"
+export const requestSummary = (r: StockRequest) =>
+  r.lines.map((l) => `${l.quantity.toLocaleString('en-US', { maximumFractionDigits: 3 })} ${l.unit} ${productName(l.brand, l.type)}`).join(' · ')
+
 // The brand for items that have none (manila paper, loose pens). Product names leave it out ("Manila Paper", not
 // "No Brand Manila Paper"); the server's productName does the same.
 export const noBrand = 'No Brand'

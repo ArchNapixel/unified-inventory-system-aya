@@ -59,10 +59,11 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 - **Easier selling** (School Supplies): pieces sell straight from unopened boxes (the Sell tab lists "12 loose + 5 box to open", and recording opens just enough boxes as Opened entries, `record_sale_fifo`). Department staff and admins **count stock** (Count on the Stock tab: the count found and a reason, saved as a Count entry in History, `count_department_stock`). **Recording is one click** with an **Undo** on the message; staff undo their own sales, uses, returns and openings for Settings → Departments' minutes (also Reverse in History), admins any time (`POST /departments/:id/undo`, `reverse_entries`). The Sell tab has a **Return** mode (back into stock, refunded at today's price, taken off the dashboard's sales) and a **Date** for a tally typed in late (up to Settings' days; `stock_entries.recorded_at` keeps when it was typed). Central releases a unit once **that unit** has a price ("Needs setup" replaces "Not ready to release"). Release stock picks the department when there's only one. Brand pickers always offer **No Brand**, which product names leave out. One delivery can list the same product code in two units (boxes and loose pieces). `supabase/migrate-easier-selling.sql` adds it to an existing database.
 
+- **Stock requests**: department staff ask central for stock. Request stock on the Stock tab (or New request on the Requests tab) opens a list of their products with the Low ones ticked in their largest unit, enough to get back above the reorder level; a note covers anything not listed. The Requests tab shows each request as Waiting, Released, Declined (with the owner's reason) or Cancelled, and staff cancel a waiting one. The owner sees waiting requests on the Master Dashboard and on Supply Out, oldest first: Fill starts the Release stock list from it (asking first when another list is in progress), and releasing marks it done, in full or in part; Decline needs a reason. Requests never change stock. `supabase/migrate-stock-requests.sql` adds it to an existing database.
+
 ## Later
 
 - Sell tab: discounts, cash received and change, payment method.
-- Request stock (planned): department staff send a request from their Low products; the owner opens it as a pre-filled Release list and releases with one click.
 
 - Change your own password while signed in (admins can already set anyone's password on the Accounts page).
 - A printable release slip the receiving business signs.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, hasConsideration, post, productName, savedSession, settings, type Department, type Item, useChanges } from './api'
+import { api, hasConsideration, post, productName, settings, type Department, type Item, useChanges } from './api'
+import { type Draft, draftKey, empty, loadDraft } from './releaseDraft'
 import SerialPicker, { type SerialRow } from './SerialPicker'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
@@ -16,16 +17,8 @@ type Row = {
   skipped: number // items of it whose unit has no price yet, so it can't be released
 }
 
-// A line on the list: its row, the quantity as typed (so a half-typed number isn't lost), and for a serial item the
-// serial numbers chosen (its quantity is their count).
-type Line = { key: string; quantity: string; serial_ids?: string[] }
-type Draft = { department_id: string; note: string; lines: Line[] }
-const empty: Draft = { department_id: '', note: '', lines: [] }
-
-// The list is kept in this browser per user, so a reload or a closed tab doesn't lose a long list.
-// Quantities are checked against stock again here and by the server when sent.
-const draftKey = () => `release-list-v2:${savedSession()?.username ?? ''}`
-const loadDraft = (): Draft => ({ ...empty, ...JSON.parse(localStorage.getItem(draftKey()) ?? 'null') })
+// The list being released (releaseDraft.ts) is kept in this browser per user. Quantities are checked against stock
+// again here and by the server when sent.
 
 function buildRows(items: Item[]): Row[] {
   const rows = new Map<string, Row>()
@@ -150,8 +143,9 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
         department_id: draft.department_id,
         note: draft.note,
         lines: lines.map((l) => (l.row!.tracked ? { serial_ids: l.serial_ids } : { unit_ids: l.row!.unit_ids, quantity: Number(l.quantity) })),
+        request_id: draft.request_id,
       })
-      setDone(`Released ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
+      setDone(`Released ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} (${summary}) to ${department!.name}${draft.request_id ? '. Their request is done' : ''}.`)
       setDraft({ ...empty, department_id: draft.department_id })
     } catch (err) {
       setError((err as Error).message)
@@ -176,6 +170,12 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <Toast message={done} onClose={() => setDone('')} />
+      {draft.request_id && (
+        <p className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-700 bg-blue-50 px-4 py-2 text-sm text-blue-900">
+          <span>Filling {department?.name ?? 'a department'}’s request. Change any quantity or remove lines central can’t send: releasing marks the request done.</span>
+          <button onClick={() => update({ request_id: undefined })} className="font-semibold underline underline-offset-2">Stop filling it</button>
+        </p>
+      )}
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="grid gap-4 lg:grid-cols-2">

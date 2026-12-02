@@ -4,13 +4,10 @@ import { distinct, FilterBar, matches, useFilters } from '../../Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton } from '../../Modal'
 import { qty } from '../../units'
 import type { StockRow } from './SchoolSupplies'
-import { addOne, inReach, type Kind, lineProblem, listTotal, type SellLine, type SellRow } from './sellList'
+import { addOne, inReach, type Kind, lineProblem, listTotal, type SellLine, type SellRow, unitTag } from './sellList'
 
 type Draft = { kind: Kind; note: string; lines: SellLine[] }
 const empty: Draft = { kind: 'sale', note: '', lines: [] }
-
-// The unit as a tag beside the product's name, so box and pcs can't be mixed up.
-const unitTag = 'ml-2 inline-block rounded-sm border border-navy-900 bg-navy-50 px-2 py-0.5 align-middle text-xs font-bold text-navy-900'
 
 const today = () => new Date().toLocaleDateString('en-CA')
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toLocaleDateString('en-CA')
