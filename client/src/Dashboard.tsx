@@ -28,6 +28,7 @@ type Overview = {
   central_value: number
   departments: DepartmentSummary[]
   sales_by_day: { day: string; value: number }[] // from the previous period's start, days in this browser's time zone
+  sales_by_hour: { hour: number; value: number }[] // from the period's start (used for Today), hours in the same time zone
   central_waiting: Waiting[]
   running_low: RunningLow[]
 }
@@ -47,6 +48,7 @@ const midnight = (daysBack: number) => {
 const startOf = (days: number) => midnight(days - 1).toISOString()
 const dayKey = (d: Date) => d.toLocaleDateString('en-CA') // YYYY-MM-DD, local, as sales_by_day gives it
 const count = (n: number) => n.toLocaleString('en-US')
+const thisHour = () => new Date().getHours()
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const daysAgo = (iso: string) => {
   const n = Math.round((midnight(0).getTime() - new Date(new Date(iso).setHours(0, 0, 0, 0)).getTime()) / 86_400_000)
@@ -140,8 +142,6 @@ export default function Dashboard() {
           </div>
         ))}
       </dl>
-
-      <p className="mt-4 text-sm"><a href="#/inventory" className={link}>See all items and stock movements</a></p>
       </div>
 
       <aside aria-label="Needs attention" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:max-h-[calc(100vh-2.5rem)] xl:self-start xl:overflow-y-auto">
@@ -405,15 +405,21 @@ function SalesTrend({ overview, days, before }: { overview: Overview | null; day
   const byDay = new Map(overview.sales_by_day.map((d) => [d.day, Number(d.value)]))
   const start = dayKey(midnight(days - 1))
   const previous = overview.sales_by_day.filter((d) => d.day < start).reduce((t, d) => t + Number(d.value), 0)
-  const bars = Array.from({ length: days }, (_, i) => {
-    const date = midnight(days - 1 - i)
-    return { date, value: byDay.get(dayKey(date)) ?? 0 }
-  })
+  // Today: a bar per hour of the day. Longer periods: a bar per day.
+  const hourly = days === 1
+  const byHour = new Map(overview.sales_by_hour.map((h) => [h.hour, Number(h.value)]))
+  const hourName = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString('en-US', { hour: 'numeric' })
+  const dayName = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const bars = hourly
+    ? Array.from({ length: 24 }, (_, h) => ({ name: hourName(h), value: byHour.get(h) ?? 0 }))
+    : Array.from({ length: days }, (_, i) => {
+      const date = midnight(days - 1 - i)
+      return { name: dayName(date), value: byDay.get(dayKey(date)) ?? 0 }
+    })
   const total = bars.reduce((t, b) => t + b.value, 0)
   const max = Math.max(...bars.map((b) => b.value), 1)
   const change = previous > 0 ? Math.round(((total - previous) / previous) * 100) : null
-  const label = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  const focus = bars[hover ?? bars.length - 1]
+  const focus = bars[hover ?? (hourly ? thisHour() : bars.length - 1)] // Today starts on the current hour
 
   return (
     <div className={`${card} px-5 py-4`}>
@@ -426,9 +432,8 @@ function SalesTrend({ overview, days, before }: { overview: Overview | null; day
               : <><span className={`font-bold ${change > 0 ? 'text-green-700' : 'text-red-700'}`}>{change > 0 ? '▲' : '▼'} {count(Math.abs(change))}%</span> vs {before} ({money(previous)})</>}
         </p>
       </div>
-      {days > 1 && (
-        <>
-          <p className="mt-3 text-sm text-slate-500 tabular-nums" aria-live="polite">{label(focus.date)}: <span className="font-semibold text-navy-900">{money(focus.value)}</span></p>
+      <>
+          <p className="mt-3 text-sm text-slate-500 tabular-nums" aria-live="polite">{focus.name}: <span className="font-semibold text-navy-900">{money(focus.value)}</span></p>
           {/* One series: one hue, thin bars with a 2px gap, rounded at the top. Hover or focus a bar to read it. */}
           <div className="mt-2 flex h-32 items-end gap-0.5 border-b border-slate-300" onMouseLeave={() => setHover(null)} aria-hidden>
             {bars.map((b, i) => (
@@ -441,16 +446,16 @@ function SalesTrend({ overview, days, before }: { overview: Overview | null; day
             ))}
           </div>
           <div className="mt-1 flex justify-between text-xs text-slate-500" aria-hidden>
-            <span>{label(bars[0].date)}</span>
-            <span>{label(bars[bars.length - 1].date)}</span>
+            <span>{bars[0].name}</span>
+            {hourly && <span>{bars[12].name}</span>}
+            <span>{bars[bars.length - 1].name}</span>
           </div>
           <table className="sr-only">
-            <caption>Sales per day</caption>
-            <thead><tr><th>Day</th><th>Sales</th></tr></thead>
-            <tbody>{bars.map((b, i) => <tr key={i}><td>{label(b.date)}</td><td>{money(b.value)}</td></tr>)}</tbody>
+            <caption>Sales per {hourly ? 'hour' : 'day'}</caption>
+            <thead><tr><th>{hourly ? 'Hour' : 'Day'}</th><th>Sales</th></tr></thead>
+            <tbody>{bars.map((b, i) => <tr key={i}><td>{b.name}</td><td>{money(b.value)}</td></tr>)}</tbody>
           </table>
-        </>
-      )}
+      </>
     </div>
   )
 }

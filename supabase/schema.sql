@@ -1553,7 +1553,7 @@ alter table stock_request_lines enable row level security;
 -- A department with the 'expiry' consideration also gets how many of its products have a batch that is expired
 -- (expired) or expires within p_expiry_days (expiring, expired ones included).
 -- sales_by_day: sales (less returns) per day in time zone p_tz from p_prev (the previous period's start), for the trend
--- and the comparison. central_waiting: each item with stock at central and when it last came in. running_low: each
+-- and the comparison; sales_by_hour: the same by hour of the day (0-23) from p_since, for the Today view. central_waiting: each item with stock at central and when it last came in. running_low: each
 -- LOW product at a department with what was sold or used of it over the last p_cover_days days, at the line's price
 -- (sales) or the unit's current price (uses), and the days its stock lasts at that pace (null = none sold or used).
 -- Only the server (service role) may call it.
@@ -1613,6 +1613,13 @@ returns json language sql stable set search_path = public as $$
       from live e join stock_lines l on l.entry_id = e.id and l.department_id = e.department_id
         join departments d on d.id = e.department_id and d.active
       where e.kind in ('sale', 'return') and e.created_at >= p_prev
+      group by 1
+    ) x), '[]'),
+    'sales_by_hour', coalesce((select json_agg(x order by x.hour) from (
+      select extract(hour from e.created_at at time zone p_tz)::int as hour, sum(-l.quantity * l.price) as value
+      from live e join stock_lines l on l.entry_id = e.id and l.department_id = e.department_id
+        join departments d on d.id = e.department_id and d.active
+      where e.kind in ('sale', 'return') and e.created_at >= p_since
       group by 1
     ) x), '[]'),
     'central_waiting', coalesce((select json_agg(x order by x.received nulls first, x.name) from (
