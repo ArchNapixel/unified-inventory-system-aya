@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges } from './api'
+import { api, currencySymbol, money, plural, settings, type Item, type Movement, useChanges, useConsiderationsInUse } from './api'
 import ItemTable, { ActionLink, AddItemButton, useItemName } from './ItemTable'
 import { inStock, isReady, needsPrice, ordered, qty, stockText } from './units'
 import Modal, { ConfirmDelete, field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
@@ -224,9 +224,10 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // The expiry mark is offered while some department tracks expiry dates, and always on an item that has it.
-  const [expiryInUse, setExpiryInUse] = useState(false)
-  useEffect(() => { api<{ in_use: boolean }>('/expiry-in-use').then((r) => setExpiryInUse(r.in_use), () => {}) }, [])
-  const showExpiry = item.has_expiry || expiryInUse
+  const inUse = useConsiderationsInUse()
+  const showExpiry = item.has_expiry || inUse.includes('expiry')
+  const showRestricted = item.restricted || inUse.includes('restricted')
+  const showSerials = item.has_serials || inUse.includes('serials')
   const [newName, setNewName] = useState('') // Add unit row: once named, the Contains lists offer it
   const units = ordered(item.units)
   const input = field.replace('mt-1.5 ', '')
@@ -279,6 +280,8 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       type: form.get('type'),
       low_stock_level: form.get('low_stock_level'), // blank = use Settings' level
       ...(showExpiry ? { has_expiry: form.get('has_expiry') === 'on' } : {}),
+      ...(showRestricted ? { restricted: form.get('restricted') === 'on' } : {}),
+      ...(showSerials ? { has_serials: form.get('has_serials') === 'on' } : {}),
       units: units.map((u) => ({
         id: u.id,
         price: form.get(`price-${u.id}`),
@@ -326,6 +329,18 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
           <label className="flex items-start gap-2 text-sm sm:col-span-2">
             <input name="has_expiry" type="checkbox" defaultChecked={item.has_expiry} className="mt-0.5 size-4" />
             <span><span className="font-semibold">Has an expiry date</span><br /><span className="text-slate-500">Deliveries of it ask for an expiry date. Applies to every item of this brand and type.</span></span>
+          </label>
+        )}
+        {showSerials && (
+          <label className="flex items-start gap-2 text-sm sm:col-span-2">
+            <input name="has_serials" type="checkbox" defaultChecked={item.has_serials} className="mt-0.5 size-4" />
+            <span><span className="font-semibold">Tracked by serial number</span><br /><span className="text-slate-500">Each unit has its own serial number. Can’t be changed while the item has stock. Applies to every item of this brand and type.</span></span>
+          </label>
+        )}
+        {showRestricted && (
+          <label className="flex items-start gap-2 text-sm sm:col-span-2">
+            <input name="restricted" type="checkbox" defaultChecked={item.restricted} className="mt-0.5 size-4" />
+            <span><span className="font-semibold">Restricted item</span><br /><span className="text-slate-500">Departments that track restricted items must give a reference (such as a prescription number) to sell or use it. Applies to every item of this brand and type.</span></span>
           </label>
         )}
         {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}

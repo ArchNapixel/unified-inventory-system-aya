@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { api, post, savedSession, settings, type Department, type Item, type Unit, useChanges } from './api'
+import { api, hasConsideration, post, savedSession, settings, type Department, type Item, type Unit, useChanges } from './api'
+import SerialPicker, { type SerialRow } from './SerialPicker'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { inStock, missingSetup, ordered, qty, stockText } from './units'
 
 // One unit of one item on the list. `quantity` is what's typed, so a half-typed number isn't lost.
-type Line = { item_id: string; unit_id: string; quantity: string }
+// A serial item's line carries the serial numbers chosen (`serial_ids`); its quantity is their count.
+type Line = { item_id: string; unit_id: string; quantity: string; serial_ids?: string[] }
 type Draft = { department_id: string; note: string; lines: Line[] }
 const empty: Draft = { department_id: '', note: '', lines: [] }
 
@@ -44,12 +46,15 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  const [serials, setSerials] = useState<SerialRow[] | null>(null) // central's in-stock serial numbers
+  const [picking, setPicking] = useState<string | null>(null) // the unit whose serial numbers are being chosen
   const filter = useFilters({ q: '', brand: '', type: '', ready: '' })
   const f = filter.filters
 
   const changes = useChanges()
   useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
+    api<SerialRow[]>('/serials').then(setSerials, (e) => setError(e.message))
     api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
   }, [changes])
   useEffect(() => { localStorage.setItem(draftKey(), JSON.stringify(draft)) }, [draft])
@@ -59,7 +64,12 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const lines = draft.lines.filter((l) => !items || byItem.has(l.item_id)).map((l) => {
     const item = byItem.get(l.item_id)
     const unit = item?.units.find((u) => u.id === l.unit_id)
-    return { ...l, item, unit, problem: items ? lineProblem(unit, l.quantity) : null }
+    const here = new Set((serials ?? []).filter((x) => x.unit_id === l.unit_id).map((x) => x.id))
+    const problem = !items ? null
+      : item?.has_serials ? (!l.serial_ids?.length ? 'Choose at least one serial number.'
+        : serials && l.serial_ids.some((id) => !here.has(id)) ? 'Some serial numbers are no longer in stock. Choose again.' : null)
+      : lineProblem(unit, l.quantity)
+    return { ...l, item, unit, problem, tracked: !!item?.has_serials }
   })
   const picked = new Set(draft.lines.map((l) => l.unit_id))
   const department = departments?.find((d) => d.id === draft.department_id)
@@ -80,15 +90,22 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
     setDone('')
     setDraft((d) => {
       const have = new Set(d.lines.map((l) => l.unit_id))
-      const extra = list.filter((i) => !missingSetup(i).length).flatMap((i) =>
-        ordered(i.units).filter((u) => u.stock > 0 && !have.has(u.id)).map((u) => ({ item_id: i.id, unit_id: u.id, quantity: String(Math.min(u.stock, settings.max_quantity)) })))
+      const extra = list.filter((i) => !missingSetup(i).length && (!i.has_serials || serials)).flatMap((i) =>
+        ordered(i.units).filter((u) => u.stock > 0 && !have.has(u.id)).map((u) => {
+          if (!i.has_serials) return { item_id: i.id, unit_id: u.id, quantity: String(Math.min(u.stock, settings.max_quantity)) }
+          const ids = serials!.filter((x) => x.unit_id === u.id).map((x) => x.id) // every serial, to lower by choosing
+          return { item_id: i.id, unit_id: u.id, quantity: String(ids.length), serial_ids: ids }
+        }))
       return { ...d, lines: [...d.lines, ...extra] }
     })
   }
   const setQuantity = (unitId: string, quantity: string) => update({ lines: draft.lines.map((l) => (l.unit_id === unitId ? { ...l, quantity } : l)) })
   const remove = (unitId: string) => update({ lines: draft.lines.filter((l) => l.unit_id !== unitId) })
 
-  const ready = lines.length > 0 && !!department && lines.every((l) => !l.problem)
+  // Serial items can go only to a department that tracks serial numbers (the database refuses otherwise).
+  const serialGap = !!department && lines.some((l) => l.tracked) && !hasConsideration(department, 'serials')
+  const setSerials_ = (unitId: string, ids: string[]) => update({ lines: draft.lines.map((l) => (l.unit_id === unitId ? { ...l, serial_ids: ids, quantity: String(ids.length) } : l)) })
+  const ready = lines.length > 0 && !!department && !serialGap && lines.every((l) => !l.problem)
   const summary = totals(lines)
 
   async function send() {
@@ -98,7 +115,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
       const { count } = await post<{ count: number }>('/supply-out', {
         department_id: draft.department_id,
         note: draft.note,
-        lines: lines.map((l) => ({ unit_id: l.unit_id, quantity: Number(l.quantity) })),
+        lines: lines.map((l) => (l.tracked ? { serial_ids: l.serial_ids } : { unit_id: l.unit_id, quantity: Number(l.quantity) })),
       })
       setDone(`Released ${count.toLocaleString('en-US')} line${count === 1 ? '' : 's'} (${summary}) to ${department!.name}.`)
       setDraft({ ...empty, department_id: draft.department_id })
@@ -190,6 +207,11 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                         {l.problem && <span role="alert" className="block text-xs text-red-600">{l.problem}</span>}
                       </td>
                       <td className={`${cell} whitespace-nowrap`}>
+                        {l.tracked ? (
+                          <button onClick={() => setPicking(l.unit_id)} className="rounded-sm border border-blue-700 px-3 py-1 font-bold text-blue-700 hover:bg-blue-50">
+                            {qty(l.serial_ids?.length ?? 0)} of {qty((serials ?? []).filter((x) => x.unit_id === l.unit_id).length)} serials · Choose
+                          </button>
+                        ) : (
                         <label className="flex items-center gap-2">
                           <span className="sr-only">Quantity of {l.item?.name} in {l.unit?.name}</span>
                           <input
@@ -200,6 +222,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                           />
                           <span className="text-slate-500">/ {l.unit ? `${qty(l.unit.stock)} ${l.unit.name}` : '—'}</span>
                         </label>
+                        )}
                       </td>
                       <td className={`${cell} text-right`}>
                         <button onClick={() => remove(l.unit_id)} aria-label={`Remove ${l.item?.name ?? 'line'} ${l.unit?.name ?? ''}`} className="rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 hover:text-red-700">×</button>
@@ -219,6 +242,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                 {department ? `Release ${lines.length.toLocaleString('en-US')} line${lines.length === 1 ? '' : 's'} to ${department.name}` : 'Choose a department to release to'}
               </button>
               {lines.some((l) => l.problem) && <p className="mt-2 text-sm text-red-600">Fix the lines marked in red first.</p>}
+              {serialGap && <p role="alert" className="mt-2 text-sm text-red-600">{department!.name} doesn’t track serial numbers. Turn on “Serial numbers” for it in Edit department, or remove the serial items from the list.</p>}
             </div>
           </div>
         </div>
@@ -230,6 +254,16 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
           <button onClick={() => setConfirming(null)} className={secondaryButton}>Cancel</button>
           <button onClick={send} disabled={busy} className={primaryButton}>{busy ? 'Releasing…' : 'Release stock'}</button>
         </div>
+      </Modal>
+      <Modal open={!!picking} onClose={() => setPicking(null)} title="Choose serial numbers" description={`${lines.find((l) => l.unit_id === picking)?.item?.name ?? ''}: only the ones you tick are released.`}>
+        {picking && (
+          <SerialPicker
+            available={(serials ?? []).filter((x) => x.unit_id === picking)}
+            selected={draft.lines.find((l) => l.unit_id === picking)?.serial_ids ?? []}
+            onChange={(ids) => setSerials_(picking, ids)}
+          />
+        )}
+        <div className="mt-4"><button onClick={() => setPicking(null)} className={primaryButton}>Done</button></div>
       </Modal>
       <Modal open={confirming === 'clear'} onClose={() => setConfirming(null)} title="Clear the list?" description={`This removes all ${lines.length.toLocaleString('en-US')} lines from the list. Nothing has been released, and stock doesn’t change.`}>
         <div className="flex flex-wrap gap-3">

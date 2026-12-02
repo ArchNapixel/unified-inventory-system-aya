@@ -26,6 +26,12 @@ create table items (
   -- Stock of this item carries an expiry date (batches, see stock_lines.expires_on). Shared by the brand + type group
   -- (items_take_group_expiry, items_share_expiry). Departments with the 'expiry' consideration show it; others never do.
   has_expiry boolean not null default false,
+  -- Restricted (e.g. prescription-only): departments with the 'restricted' consideration must give a reference
+  -- (the note) when selling or using it. Shared by the brand + type group like has_expiry.
+  restricted boolean not null default false,
+  -- Tracked by serial number: every unit in stock is a unit_serials row (received with its serial, released and sold by
+  -- picking serials). Shared by the brand + type group; can't change while the item has stock (items_guard_serials).
+  has_serials boolean not null default false,
   created_by uuid references profiles(id),  -- set by the server
   created_at timestamptz not null default now(),
   constraint items_brand_type_check check (trim(brand) <> '' and trim(type) <> '')
@@ -115,9 +121,14 @@ create table departments (
   name text not null,
   code text unique,
   active boolean not null default true,
-  -- Opt-in features this business needs (e.g. 'expiry'); a department without one never sees it. The keys the code
-  -- knows are listed in server/src/validate.ts and client/src/api.ts; add a key to all three places together.
-  considerations text[] not null default '{}' check (considerations <@ array['expiry']),
+  -- Opt-in features this business needs; a department without one never sees it. The keys the code knows are listed
+  -- in server/src/validate.ts and client/src/api.ts; add a key to all three places together.
+  --   expiry      expiry dates on stock (items.has_expiry, stock_lines.expires_on)
+  --   sales       Sell and Use buttons (record_sale and record_sale_fifo refuse without it)
+  --   lots        lot numbers on stock (stock_lines.lot_no)
+  --   restricted  restricted items (items.restricted) need a reference when sold or used
+  --   serials     items tracked by serial number (items.has_serials, unit_serials): serials are picked on release and sale
+  considerations text[] not null default '{}' check (considerations <@ array['expiry', 'sales', 'lots', 'restricted', 'serials']),
   created_by uuid references profiles(id),
   created_at timestamptz not null default now()
 );
@@ -256,30 +267,51 @@ end $$;
 create trigger items_join_group after update of brand, type on items
   for each row execute function item_joins_group();
 
--- The expiry mark is shared by a brand + type group, like a price: an item that joins a group (new, or brand/type
--- edited) takes the group's mark, and a direct change to the mark reaches the whole group. (Named so it fires after
--- items_normalize, which tidies the brand and type this compares.)
-create function item_takes_group_expiry() returns trigger language plpgsql as $$
+-- The marks (has_expiry, restricted) are shared by a brand + type group, like a price: an item that joins a group
+-- (new, or brand/type edited) takes the group's marks, and a direct change to a mark reaches the whole group. (Named
+-- so it fires after items_normalize, which tidies the brand and type this compares.)
+create function item_takes_group_marks() returns trigger language plpgsql as $$
 declare
-  v_mark boolean;
+  v_mate items;
 begin
-  select g.has_expiry into v_mark from items g
+  select * into v_mate from items g
     where g.id <> new.id and lower(g.brand) = lower(new.brand) and lower(g.type) = lower(new.type) limit 1;
-  if found then new.has_expiry := v_mark; end if;
+  if found then
+    new.has_expiry := v_mate.has_expiry;
+    new.restricted := v_mate.restricted;
+    new.has_serials := v_mate.has_serials;
+  end if;
   return new;
 end $$;
-create trigger items_take_group_expiry before insert or update of brand, type on items
-  for each row execute function item_takes_group_expiry();
+create trigger items_take_group_marks before insert or update of brand, type on items
+  for each row execute function item_takes_group_marks();
 
-create function item_shares_expiry() returns trigger language plpgsql as $$
+create function item_shares_marks() returns trigger language plpgsql as $$
 begin
-  if pg_trigger_depth() > 1 or old.has_expiry = new.has_expiry then return null; end if;
-  update items set has_expiry = new.has_expiry
+  if pg_trigger_depth() > 1 or (old.has_expiry = new.has_expiry and old.restricted = new.restricted and old.has_serials = new.has_serials) then return null; end if;
+  update items set has_expiry = new.has_expiry, restricted = new.restricted, has_serials = new.has_serials
     where id <> new.id and lower(brand) = lower(new.brand) and lower(type) = lower(new.type);
   return null;
 end $$;
-create trigger items_share_expiry after update of has_expiry on items
-  for each row execute function item_shares_expiry();
+create trigger items_share_marks after update of has_expiry, restricted, has_serials on items
+  for each row execute function item_shares_marks();
+
+-- Serial tracking can't be switched on or off (directly, or by joining another brand + type group) while the item has
+-- stock: its units would have no serials, or serials with no units. (Named to fire after items_take_group_marks.)
+create function item_guards_serials() returns trigger language plpgsql as $$
+begin
+  if new.has_serials is distinct from old.has_serials and exists (select 1 from stock_balances where item_id = new.id and quantity > 0) then
+    raise exception 'Serial tracking can''t change while % has stock. Empty it first.', new.name;
+  end if;
+  return new;
+end $$;
+create trigger items_zguard_serials before update of has_serials, brand, type on items
+  for each row execute function item_guards_serials();
+
+-- Whether a department has a consideration switched on (false for an unknown department).
+create function department_has(p_dept uuid, p_key text) returns boolean language sql stable as $$
+  select coalesce((select p_key = any(considerations) from departments where id = p_dept), false)
+$$;
 
 -- Stock ledger. Every stock change is an entry (one action: a delivery, a release, a reversal) with lines
 -- (what it added to or took from each place). Entries and lines are never edited or deleted; mistakes are reversed.
@@ -318,6 +350,7 @@ create table stock_lines (
   -- The batch the line belongs to: the expiry date its stock came in with; null = no date. Stock moves in batches,
   -- earliest expiry first (take_stock); a unit's stock is the sum of its batches.
   expires_on date,
+  lot_no text,  -- and the lot number it was delivered under (null = none); the batch is date + lot
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict
 );
 create index stock_lines_entry_idx on stock_lines (entry_id);
@@ -332,9 +365,10 @@ create table stock_balances (
   item_id uuid not null references items(id) on delete restrict,
   unit_id uuid not null,
   quantity numeric(14,3) not null default 0 check (quantity >= 0),
-  expires_on date,  -- one row per place, unit and batch (see stock_lines.expires_on)
+  expires_on date,  -- one row per place, unit and batch: expiry date and lot number (see stock_lines)
+  lot_no text,
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict,
-  unique nulls not distinct (department_id, unit_id, expires_on)
+  unique nulls not distinct (department_id, unit_id, expires_on, lot_no)
 );
 alter table stock_balances enable row level security;
 
@@ -355,7 +389,7 @@ begin
     raise exception '% can''t be split. Enter a whole number.', unit.name;
   end if;
   select quantity into v_current from stock_balances
-    where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on
+    where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no
     for update;
   if coalesce(v_current, 0) + new.quantity < 0 then
     raise exception 'Not enough stock: only % % of % at %.',
@@ -364,10 +398,10 @@ begin
   end if;
   -- Not an upsert: Postgres checks quantity >= 0 on the row an upsert proposes, so every decrease would fail.
   if v_current is null then
-    insert into stock_balances (department_id, item_id, unit_id, quantity, expires_on) values (new.department_id, new.item_id, new.unit_id, new.quantity, new.expires_on);
+    insert into stock_balances (department_id, item_id, unit_id, quantity, expires_on, lot_no) values (new.department_id, new.item_id, new.unit_id, new.quantity, new.expires_on, new.lot_no);
   else
     update stock_balances set quantity = quantity + new.quantity
-      where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on;
+      where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no;
   end if;
   return null;
 end $$;
@@ -375,22 +409,23 @@ end $$;
 create trigger stock_lines_apply after insert on stock_lines
   for each row execute function apply_stock_line();
 
--- Where p_quantity of a unit comes from at a place (null = central): its batches, earliest expiry first and stock
--- with no date last, one row per batch used. Callers write a negative line per row, so stock with the nearest expiry
+-- Where p_quantity of a unit comes from at a place (null = central): its batches (expiry date + lot), earliest expiry
+-- first and stock with no date last, one row per batch used. Callers write a negative line per row, so stock with the nearest expiry
 -- always leaves first. Refuses when the place holds less, like apply_stock_line.
 create function take_stock(p_dept uuid, p_unit_id uuid, p_quantity numeric)
-returns table (batch_expires date, batch_qty numeric) language plpgsql as $$
+returns table (batch_expires date, batch_lot text, batch_qty numeric) language plpgsql as $$
 declare
   b record;
   v_left numeric := p_quantity;
   v_have numeric;
 begin
-  for b in select s.expires_on, s.quantity from stock_balances s
+  for b in select s.expires_on, s.lot_no, s.quantity from stock_balances s
     where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id and s.quantity > 0
-    order by s.expires_on nulls last, s.id
+    order by s.expires_on nulls last, s.lot_no nulls last, s.id
   loop
     exit when v_left <= 0;
     batch_expires := b.expires_on;
+    batch_lot := b.lot_no;
     batch_qty := least(b.quantity, v_left);
     v_left := v_left - batch_qty;
     return next;
@@ -418,6 +453,58 @@ create trigger stock_entries_no_update_delete before update or delete on stock_e
 create trigger stock_lines_no_update_delete before update or delete on stock_lines
   for each row execute function ledger_is_append_only();
 
+-- Serial numbers. An item with has_serials has one row per unit in stock; state: 'stock' (at department_id, null =
+-- central), 'sold' (sold or used up at department_id) or 'void' (not in stock: only just created, or its delivery was
+-- reversed; receiving it again revives the row). Every change is a row in serial_moves tied to the ledger entry that
+-- caused it, so a reversal puts the serial back where it was. The ledger's quantities stay the stock count: the
+-- functions below keep both in step, and the plain release and sale functions refuse a serial item.
+create table unit_serials (
+  id uuid primary key default gen_random_uuid(),
+  item_id uuid not null references items(id) on delete restrict,
+  unit_id uuid not null,
+  serial text not null check (serial = upper(trim(serial)) and serial <> ''),
+  state text not null default 'void' check (state in ('stock', 'sold', 'void')),
+  department_id uuid references departments(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  unique (item_id, serial),
+  foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict
+);
+create index unit_serials_place_idx on unit_serials (department_id, state);
+alter table unit_serials enable row level security;
+
+create table serial_moves (
+  id bigint generated always as identity primary key,
+  entry_id uuid not null references stock_entries(id) on delete restrict,
+  serial_id uuid not null references unit_serials(id) on delete restrict,
+  from_state text not null,
+  from_dept uuid references departments(id) on delete restrict,
+  to_state text not null,
+  to_dept uuid references departments(id) on delete restrict
+);
+create index serial_moves_entry_idx on serial_moves (entry_id);
+alter table serial_moves enable row level security;
+create trigger serial_moves_no_update_delete before update or delete on serial_moves
+  for each row execute function ledger_is_append_only();
+
+-- Moves one serial to a new state and place, recording it against the ledger entry.
+create function serial_move(p_entry uuid, p_serial uuid, p_state text, p_dept uuid) returns void language plpgsql as $$
+declare
+  s unit_serials;
+begin
+  select * into s from unit_serials where id = p_serial for update;
+  insert into serial_moves (entry_id, serial_id, from_state, from_dept, to_state, to_dept)
+    values (p_entry, p_serial, s.state, s.department_id, p_state, p_dept);
+  update unit_serials set state = p_state, department_id = p_dept where id = p_serial;
+end $$;
+
+-- Refuses a serial item outside the serial functions (they set app.serial_path around their calls).
+create function check_not_serial(p_item_id uuid) returns void language plpgsql as $$
+begin
+  if (select has_serials from items where id = p_item_id) and coalesce(current_setting('app.serial_path', true), '') <> 'on' then
+    raise exception '% is tracked by serial number: choose its serial numbers instead.', (select name from items where id = p_item_id);
+  end if;
+end $$;
+
 -- Admins delete an item for good, history and all: every ledger entry with a line for it (deliveries, releases,
 -- openings, sales, use and their reversals), its stock at central and every department, its units, then the item.
 -- One transaction. The audit log keeps the item's and units' deletion.
@@ -430,6 +517,8 @@ begin
   end if;
   select coalesce(array_agg(distinct entry_id), '{}') into v_entries from stock_lines where item_id = p_item_id;
   perform set_config('app.deleting_item', 'on', true);
+  delete from serial_moves where serial_id in (select id from unit_serials where item_id = p_item_id);
+  delete from unit_serials where item_id = p_item_id;
   delete from stock_lines where entry_id = any(v_entries);
   delete from stock_entries where id = any(v_entries) and reverses is not null;  -- reversals first: they point at originals
   delete from stock_entries where id = any(v_entries);
@@ -449,17 +538,22 @@ end $$;
 -- brand + type group) aren't changed here.
 -- p_has_expiry true marks the item (and its brand + type group) as one with expiry dates; the mark is never removed
 -- here (admins do it in Edit item). An item with the mark needs p_expires_on, which becomes the delivery's batch;
--- for any other item the date is ignored.
+-- for any other item the date is ignored. p_serials: see the serial block below. p_lot_no (optional) is the lot number, stored uppercase, part of the batch.
 -- Everything saves together or not at all. Returns the entry id.
 create function receive_stock(
   p_item_id uuid, p_name text, p_product_code text, p_brand text, p_type text, p_unit text, p_decimals boolean,
   p_contains numeric, p_inner_unit text, p_inner_decimals boolean,
   p_quantity numeric, p_supplier text, p_note text, p_user uuid,
-  p_has_expiry boolean default null, p_expires_on date default null
+  p_has_expiry boolean default null, p_expires_on date default null, p_lot_no text default null,
+  p_has_serials boolean default null, p_serials text[] default null
 ) returns uuid language plpgsql as $$
 declare
   v_item uuid := p_item_id;
   v_expiry boolean;
+  v_given text[];
+  v_serial text;
+  v_serial_id uuid;
+  v_serial_state text;
   v_unit uuid;
   v_held uuid;
   v_inner uuid;
@@ -474,6 +568,16 @@ begin
   if p_has_expiry then update items set has_expiry = true where id = v_item and not has_expiry; end if;
   select has_expiry into v_expiry from items where id = v_item;
   if v_expiry and p_expires_on is null then raise exception 'Enter the expiry date.'; end if;
+  -- p_has_serials true marks the item (and its group) as tracked by serial number: refused while it has stock. A tracked
+  -- item needs one distinct serial number (p_serials, stored uppercase) per unit received.
+  if p_has_serials then update items set has_serials = true where id = v_item and not has_serials; end if;
+  if (select has_serials from items where id = v_item) then
+    v_given := array(select upper(trim(x)) from unnest(coalesce(p_serials, '{}')) x where trim(x) <> '');
+    if cardinality(v_given) <> (select count(distinct x) from unnest(v_given) x) then raise exception 'A serial number is listed twice.'; end if;
+    if cardinality(v_given) <> p_quantity then
+      raise exception 'Enter one serial number for each unit: % units, % serial numbers.', fmt_qty(p_quantity), cardinality(v_given);
+    end if;
+  end if;
   select id into v_unit from item_units where item_id = v_item and lower(name) = lower(trim(p_unit));
   if v_unit is null then
     insert into item_units (item_id, name, decimals) values (v_item, trim(p_unit), p_decimals) returning id into v_unit;
@@ -506,8 +610,20 @@ begin
   end if;
 
   insert into stock_entries (kind, supplier, note, created_by) values ('receive', p_supplier, p_note, p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, quantity, expires_on)
-    values (v_entry, v_item, v_unit, p_quantity, case when v_expiry then p_expires_on end);
+  insert into stock_lines (entry_id, item_id, unit_id, quantity, expires_on, lot_no)
+    values (v_entry, v_item, v_unit, p_quantity, case when v_expiry then p_expires_on end, nullif(upper(trim(p_lot_no)), ''));
+  foreach v_serial in array coalesce(v_given, '{}') loop
+    select id, state into v_serial_id, v_serial_state from unit_serials where item_id = v_item and serial = v_serial;
+    if v_serial_id is not null and v_serial_state <> 'void' then
+      raise exception 'Serial number % is already recorded for this item.', v_serial;
+    end if;
+    if v_serial_id is null then
+      insert into unit_serials (item_id, unit_id, serial) values (v_item, v_unit, v_serial) returning id into v_serial_id;
+    else
+      update unit_serials set unit_id = v_unit where id = v_serial_id;
+    end if;
+    perform serial_move(v_entry, v_serial_id, 'stock', null);
+  end loop;
   return v_entry;
 end $$;
 
@@ -541,6 +657,7 @@ begin
   select * into dept from departments where id = p_department_id;
   if not found then raise exception 'That department no longer exists. Refresh the page and try again.'; end if;
   if not dept.active then raise exception 'That department is inactive. Choose another one.'; end if;
+  perform check_not_serial(unit.item_id);
   v_missing := item_setup_missing(unit.item_id);
   if v_missing is not null then
     raise exception '% isn''t ready to release: set %.', (select name from items where id = unit.item_id), v_missing;
@@ -548,28 +665,66 @@ begin
   insert into stock_entries (kind, department_id, note, created_by) values ('release', p_department_id, p_note, p_user) returning id into v_entry;
   -- Earliest expiry first: a release spanning batches has a pair of lines per batch.
   for b in select * from take_stock(null, unit.id, p_quantity) loop
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on) values
-      (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires),
-      (v_entry, unit.item_id, unit.id, p_department_id, b.batch_qty, b.batch_expires);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no) values
+      (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires, b.batch_lot),
+      (v_entry, unit.item_id, unit.id, p_department_id, b.batch_qty, b.batch_expires, b.batch_lot);
   end loop;
   return v_entry;
 end $$;
 
 -- Release stock's list: several items to one department at once, one release entry per line, all saved together or
--- none (a line that fails, e.g. not enough stock, rolls back the rest). p_lines: [{ "unit_id": …, "quantity": … }].
--- Returns the entry ids.
+-- none (a line that fails, e.g. not enough stock, rolls back the rest). p_lines: [{ "unit_id": …, "quantity": … }], or
+-- for a serial item { "serial_ids": [...] } (release_serials). Returns the entry ids.
 create function release_many(p_department_id uuid, p_lines jsonb, p_note text, p_user uuid)
 returns uuid[] language plpgsql as $$
 declare
   v_line jsonb;
   v_ids uuid[] := '{}';
+  v_serials uuid[] := '{}';
 begin
   if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) = 0 then
     raise exception 'Add at least one item to release.';
   end if;
   for v_line in select value from jsonb_array_elements(p_lines) loop
-    v_ids := v_ids || release_stock((v_line ->> 'unit_id')::uuid, (v_line ->> 'quantity')::numeric, p_department_id, p_note, p_user);
+    if v_line ? 'serial_ids' then
+      v_serials := v_serials || array(select jsonb_array_elements_text(v_line -> 'serial_ids'))::uuid[];
+    else
+      v_ids := v_ids || release_stock((v_line ->> 'unit_id')::uuid, (v_line ->> 'quantity')::numeric, p_department_id, p_note, p_user);
+    end if;
   end loop;
+  if cardinality(v_serials) > 0 then v_ids := v_ids || release_serials(p_department_id, v_serials, p_note, p_user); end if;
+  return v_ids;
+end $$;
+
+-- Central → a department for serial items: the chosen serial numbers, one release entry per unit (a normal release, so
+-- its readiness and stock checks apply) with the serials moved into the department. The department must track serials.
+create function release_serials(p_department_id uuid, p_serial_ids uuid[], p_note text, p_user uuid)
+returns uuid[] language plpgsql as $$
+declare
+  v_ids uuid[] := '{}';
+  v_entry uuid;
+  v_unit uuid;
+  v_serial uuid;
+  v_bad text;
+begin
+  if p_serial_ids is null or cardinality(p_serial_ids) = 0 then raise exception 'Choose at least one serial number.'; end if;
+  if not department_has(p_department_id, 'serials') then
+    raise exception '% doesn''t track serial numbers. Turn on "Serial numbers" for it first.', (select name from departments where id = p_department_id);
+  end if;
+  if (select count(*) from unit_serials where id = any(p_serial_ids)) <> (select count(distinct x) from unnest(p_serial_ids) x) then
+    raise exception 'A serial number you chose no longer exists. Refresh the page and try again.';
+  end if;
+  select serial into v_bad from unit_serials where id = any(p_serial_ids) and not (state = 'stock' and department_id is null) limit 1;
+  if v_bad is not null then raise exception 'Serial number % isn''t in the central inventory (it may already be released).', v_bad; end if;
+  perform set_config('app.serial_path', 'on', true);
+  for v_unit in select distinct unit_id from unit_serials where id = any(p_serial_ids) loop
+    v_entry := release_stock(v_unit, (select count(*) from unit_serials where id = any(p_serial_ids) and unit_id = v_unit), p_department_id, p_note, p_user);
+    v_ids := v_ids || v_entry;
+    for v_serial in select id from unit_serials where id = any(p_serial_ids) and unit_id = v_unit order by serial loop
+      perform serial_move(v_entry, v_serial, 'stock', p_department_id);
+    end loop;
+  end loop;
+  perform set_config('app.serial_path', '', true);
   return v_ids;
 end $$;
 
@@ -580,6 +735,8 @@ returns uuid language plpgsql as $$
 declare
   original stock_entries;
   v_entry uuid;
+  m serial_moves;
+  s unit_serials;
 begin
   if coalesce(trim(p_reason), '') = '' then raise exception 'Enter the reason for reversing this entry.'; end if;
   select * into original from stock_entries where id = p_entry_id;
@@ -590,8 +747,16 @@ begin
   end if;
   insert into stock_entries (kind, department_id, note, reverses, created_by)
     values ('reverse', original.department_id, trim(p_reason), original.id, p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
-    select v_entry, item_id, unit_id, department_id, -quantity, expires_on from stock_lines where entry_id = original.id order by id;
+  -- Serials go back where the entry took them from, if they are still where it put them.
+  for m in select * from serial_moves where entry_id = original.id order by id loop
+    select * into s from unit_serials where id = m.serial_id;
+    if s.state is distinct from m.to_state or s.department_id is distinct from m.to_dept then
+      raise exception 'Serial number % is no longer where this entry put it (it was moved or sold since). Reverse that first.', s.serial;
+    end if;
+    perform serial_move(v_entry, m.serial_id, m.from_state, m.from_dept);
+  end loop;
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+    select v_entry, item_id, unit_id, department_id, -quantity, expires_on, lot_no from stock_lines where entry_id = original.id order by id;
   return v_entry;
 end $$;
 
@@ -617,6 +782,9 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
+  if (select has_serials from items where id = unit.item_id) then
+    raise exception 'Packs of % can''t be opened: it is tracked by serial number.', (select name from items where id = unit.item_id);
+  end if;
   if unit.contains_unit_id is null then
     raise exception 'Ask the owner to set what 1 % holds and its price before opening it.', unit.name;
   end if;
@@ -640,12 +808,12 @@ begin
   -- (p_actual) comes off the later batches.
   v_pieces := v_actual;
   for b in select * from take_stock(p_department_id, unit.id, p_count) loop
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
-      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, b.batch_expires);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, b.batch_expires, b.batch_lot);
     v_here := least(v_pieces, b.batch_qty * unit.contains);
     if v_here > 0 then
-      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
-        values (v_entry, unit.item_id, inner_unit.id, p_department_id, v_here, b.batch_expires);
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+        values (v_entry, unit.item_id, inner_unit.id, p_department_id, v_here, b.batch_expires, b.batch_lot);
       v_pieces := v_pieces - v_here;
     end if;
   end loop;
@@ -670,6 +838,13 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
+  if not department_has(p_department_id, 'sales') then
+    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
+  end if;
+  perform check_not_serial(unit.item_id);
+  if department_has(p_department_id, 'restricted') and (select restricted from items where id = unit.item_id) and coalesce(trim(p_note), '') = '' then
+    raise exception 'Enter a reference (such as a prescription number): % is a restricted item.', (select name from items where id = unit.item_id);
+  end if;
   if p_kind = 'sale' then
     v_price := unit.price;
     if v_price is null then
@@ -679,8 +854,8 @@ begin
   insert into stock_entries (kind, department_id, note, created_by)
     values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
   for b in select * from take_stock(p_department_id, unit.id, p_quantity) loop
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on)
-      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, v_price, b.batch_expires);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on, lot_no)
+      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, v_price, b.batch_expires, b.batch_lot);
   end loop;
   return v_entry;
 end $$;
@@ -703,6 +878,9 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
+  if not department_has(p_department_id, 'sales') then
+    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
+  end if;
   insert into stock_entries (kind, department_id, note, created_by)
     values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
   for i in 1..coalesce(array_length(p_unit_ids, 1), 0) loop
@@ -712,18 +890,70 @@ begin
     select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = v_unit.id;
     v_take := least(v_have, v_left);
     continue when v_take <= 0;
+    perform check_not_serial(v_unit.item_id);
+    if department_has(p_department_id, 'restricted') and (select restricted from items where id = v_unit.item_id) and coalesce(trim(p_note), '') = '' then
+      raise exception 'Enter a reference (such as a prescription number): % is a restricted item.', (select name from items where id = v_unit.item_id);
+    end if;
     if p_kind = 'sale' and v_unit.price is null then
       raise exception '% (%) has no price yet. Ask the owner to set one before selling it.', (select name from items where id = v_unit.item_id), v_unit.name;
     end if;
     for b in select * from take_stock(p_department_id, v_unit.id, v_take) loop
-      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on)
-        values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -b.batch_qty, case when p_kind = 'sale' then v_unit.price end, b.batch_expires);
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on, lot_no)
+        values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -b.batch_qty, case when p_kind = 'sale' then v_unit.price end, b.batch_expires, b.batch_lot);
     end loop;
     v_left := v_left - v_take;
   end loop;
   if v_left > 0 then
     raise exception 'Not enough stock: only % here.', fmt_qty(p_quantity - v_left);
   end if;
+  return v_entry;
+end $$;
+
+-- A department sells (p_kind 'sale') or uses ('use') the chosen serial numbers of serial items: one entry, a line per unit
+-- (like record_sale), the serials marked sold. Same rules as record_sale: the department needs "Sales and use", a sale
+-- needs a price, a restricted item needs a reference (p_note). Returns the entry id.
+create function record_sale_serials(p_department_id uuid, p_serial_ids uuid[], p_kind text, p_note text, p_user uuid)
+returns uuid language plpgsql as $$
+declare
+  v_entry uuid;
+  v_unit item_units;
+  v_bad text;
+  b record;
+  v_serial uuid;
+  v_count numeric;
+begin
+  if p_kind is null or p_kind not in ('sale', 'use') then raise exception 'Choose whether this was sold or used.'; end if;
+  if p_serial_ids is null or cardinality(p_serial_ids) = 0 then raise exception 'Choose at least one serial number.'; end if;
+  if not exists (select 1 from departments where id = p_department_id) then
+    raise exception 'That department no longer exists. Refresh the page and try again.';
+  end if;
+  if not department_has(p_department_id, 'sales') then
+    raise exception 'This department doesn''t record sales or use. Turn on "Sales and use" for it first.';
+  end if;
+  if (select count(*) from unit_serials where id = any(p_serial_ids)) <> (select count(distinct x) from unnest(p_serial_ids) x) then
+    raise exception 'A serial number you chose no longer exists. Refresh the page and try again.';
+  end if;
+  select serial into v_bad from unit_serials where id = any(p_serial_ids) and not (state = 'stock' and department_id is not distinct from p_department_id) limit 1;
+  if v_bad is not null then raise exception 'Serial number % isn''t in stock here.', v_bad; end if;
+  if department_has(p_department_id, 'restricted') and coalesce(trim(p_note), '') = ''
+     and exists (select 1 from unit_serials u join items i on i.id = u.item_id where u.id = any(p_serial_ids) and i.restricted) then
+    raise exception 'Enter a reference (such as a prescription number): a restricted item is included.';
+  end if;
+  insert into stock_entries (kind, department_id, note, created_by)
+    values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
+  for v_unit in select * from item_units where id in (select unit_id from unit_serials where id = any(p_serial_ids)) loop
+    if p_kind = 'sale' and v_unit.price is null then
+      raise exception '% (%) has no price yet. Ask the owner to set one before selling it.', (select name from items where id = v_unit.item_id), v_unit.name;
+    end if;
+    select count(*) into v_count from unit_serials where id = any(p_serial_ids) and unit_id = v_unit.id;
+    for b in select * from take_stock(p_department_id, v_unit.id, v_count) loop
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on, lot_no)
+        values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -b.batch_qty, case when p_kind = 'sale' then v_unit.price end, b.batch_expires, b.batch_lot);
+    end loop;
+  end loop;
+  for v_serial in select id from unit_serials where id = any(p_serial_ids) order by serial loop
+    perform serial_move(v_entry, v_serial, 'sold', p_department_id);
+  end loop;
   return v_entry;
 end $$;
 
@@ -741,6 +971,9 @@ begin
   if p_counted is null or p_counted < 0 then raise exception 'Enter the count found (0 or more).'; end if;
   select * into unit from item_units where id = p_unit_id;
   if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
+  if (select has_serials from items where id = unit.item_id) then
+    raise exception '% is tracked by serial number: its stock changes only with its serial numbers.', (select name from items where id = unit.item_id);
+  end if;
   perform 1 from stock_balances where department_id is null and unit_id = p_unit_id for update;
   select coalesce(sum(quantity), 0) into v_current from stock_balances where department_id is null and unit_id = p_unit_id;
   if p_counted = v_current then
@@ -753,8 +986,8 @@ begin
       values (v_entry, unit.item_id, unit.id, null, p_counted - v_current);
   else
     for b in select * from take_stock(null, unit.id, v_current - p_counted) loop
-      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
-        values (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires);
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+        values (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires, b.batch_lot);
     end loop;
   end if;
   return v_entry;
@@ -793,7 +1026,7 @@ create function dashboard(p_since timestamptz, p_low numeric, p_expiry_days inte
     'central_value', (select coalesce(sum(value), 0) from stock where department_id is null),
     'departments', coalesce((select json_agg(x order by x.name) from (
       select d.id, d.name, d.code,
-        'expiry' = any(d.considerations) as tracks_expiry,
+        d.considerations,
         (select count(distinct s.product) from stock s where s.department_id = d.id and s.expires_on <= current_date + p_expiry_days) as expiring,
         (select count(distinct s.product) from stock s where s.department_id = d.id and s.expires_on < current_date) as expired,
         (select coalesce(sum(value), 0) from stock s where s.department_id = d.id) as stock_value,

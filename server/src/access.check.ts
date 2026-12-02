@@ -9,6 +9,9 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/departments/d1/history', true],
   ['POST', '/api/departments/d1/open', true],
   ['POST', '/api/departments/d1/sales', true],
+  ['GET', '/api/departments/d1/serials', true],
+  ['GET', '/api/departments/d2/serials', false],
+  ['GET', '/api/serials', false], // central's serial numbers
   ['GET', '/api/departments/d2/stock', false], // another department
   ['GET', '/api/departments/d2/history', false],
   ['POST', '/api/departments/d2/open', false],
@@ -20,7 +23,7 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/supply-in', false],
   ['GET', '/api/items/x/movements', false],
   ['GET', '/api/audit-log', false],
-  ['GET', '/api/expiry-in-use', false],
+  ['GET', '/api/considerations-in-use', false],
   ['GET', '/api/accounts', false],
   ['POST', '/api/supply-out', false], // read-only
   ['PATCH', '/api/settings', false],
@@ -41,7 +44,7 @@ const encoderCases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/settings', true],
   ['GET', '/api/items', true], // the Add item form looks items up
   ['GET', '/api/supply-in', true],
-  ['GET', '/api/expiry-in-use', true], // Add item shows its expiry fields only when a department tracks expiry
+  ['GET', '/api/considerations-in-use', true], // Add item shows a consideration's fields only while a department uses it
   ['POST', '/api/supply-in', true],
   ['GET', '/api/movements', false],
   ['GET', '/api/items/x/movements', false], // Item Record

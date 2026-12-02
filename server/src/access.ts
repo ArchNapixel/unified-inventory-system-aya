@@ -8,6 +8,7 @@ export function departmentMayUse(method: string, path: string, departmentId: str
   return path === '/api/settings'
     || path === '/api/departments' // narrowed to their own department
     || path === `${own}/stock`
+    || path === `${own}/serials` // its own in-stock serial numbers, for Sell and Use
     || path === `${own}/history`
 }
 
@@ -16,5 +17,5 @@ export function departmentMayUse(method: string, path: string, departmentId: str
 export function encoderMayUse(method: string, path: string) {
   if (method === 'POST') return path === '/api/supply-in'
   if (method !== 'GET') return false
-  return path === '/api/settings' || path === '/api/items' || path === '/api/supply-in' || path === '/api/expiry-in-use'
+  return path === '/api/settings' || path === '/api/items' || path === '/api/supply-in' || path === '/api/considerations-in-use'
 }

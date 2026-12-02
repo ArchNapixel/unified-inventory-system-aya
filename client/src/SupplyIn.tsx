@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, settings, type Item, type Movement, useChanges } from './api'
+import { api, post, settings, type Item, type Movement, useChanges, useConsiderationsInUse } from './api'
 import { useItemName } from './ItemTable'
 import Suggest from './Suggest'
 import { guessUnit, mostSimilar } from './unitGuess'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from './Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
 import { canReverse, describe, ReversalTag, ReverseButton, ReverseDialog } from './Reversal'
-import { ordered, qty, stockText } from './units'
+import { inStock, ordered, qty, stockText } from './units'
 
 export type Received = { item: Item; movement: Movement }
 
@@ -135,9 +135,11 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const brandBox = useItemName('', brands)
   const typeBox = useItemName('', types)
   // Expiry dates: asked only when the item is marked as having one, or (to mark it) while some department tracks them.
-  const [expiryInUse, setExpiryInUse] = useState(false)
+  const inUse = useConsiderationsInUse()
+  const expiryInUse = inUse.includes('expiry')
+  const [markSerials, setMarkSerials] = useState(false)
+  const [serialText, setSerialText] = useState('') // one serial number per line
   const [markExpiry, setMarkExpiry] = useState(false)
-  useEffect(() => { api<{ in_use: boolean }>('/expiry-in-use').then((r) => setExpiryInUse(r.in_use), () => {}) }, [])
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -167,6 +169,10 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   // Marked already: the item itself, or another item of its brand + type (the mark is shared by the group).
   const marked = existing ? existing.has_expiry : (items ?? []).some((i) => i.has_expiry && inGroup(i))
   const needsExpiry = marked || markExpiry
+  // Serial numbers: the item's mark (or its group's), or ticked here while no stock exists to contradict it.
+  const markedSerials = existing ? existing.has_serials : (items ?? []).some((i) => i.has_serials && inGroup(i))
+  const needsSerials = markedSerials || markSerials
+  const serialCount = serialText.split('\n').filter((x) => x.trim()).length
   const inline = field.replace('mt-1.5 w-full ', '')
   // A unit allows decimals (2.5 kg) when the item already says so, or for a new unit when Settings lists its name.
   const decimals = known ? known.decimals : settings.decimal_units.some((u) => u.toLowerCase() === unit.trim().toLowerCase())
@@ -187,7 +193,7 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     setError('')
     const form = Object.fromEntries(new FormData(e.currentTarget))
     try {
-      const body = { ...form, has_expiry: markExpiry && !marked }
+      const body = { ...form, has_expiry: markExpiry && !marked, has_serials: markSerials && !markedSerials }
       onReceived(await post<Received>('/supply-in', existing ? { ...body, item_id: existing.id } : body), !existing)
     } catch (err) {
       setError((err as Error).message)
@@ -229,7 +235,9 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
       <div className="mb-4 grid gap-4 grid-cols-2">
         <label className="block text-sm font-semibold">
           Quantity
-          <input name="quantity" type="number" min={decimals ? 0.001 : 1} max={settings.max_quantity} onKeyDown={numberKeys} step={decimals ? 'any' : 1} inputMode={decimals ? 'decimal' : 'numeric'} required className={field} />
+          {needsSerials
+            ? <input name="quantity" type="number" value={serialCount || ''} readOnly required title="One per serial number below" className={`${field} bg-slate-100`} />
+            : <input name="quantity" type="number" min={decimals ? 0.001 : 1} max={settings.max_quantity} onKeyDown={numberKeys} step={decimals ? 'any' : 1} inputMode={decimals ? 'decimal' : 'numeric'} required className={field} />}
         </label>
         <label className="block text-sm font-semibold">
           Unit
@@ -263,6 +271,24 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
         <label className="mb-4 block text-sm font-semibold">
           Expiry date
           <input name="expires_on" type="date" required className={field} />
+        </label>
+      )}
+      {inUse.includes('serials') && !markedSerials && !(existing && inStock(existing)) && (
+        <label className="mb-4 flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={markSerials} onChange={(e) => setMarkSerials(e.target.checked)} className="mt-0.5 size-4" />
+          <span><span className="font-semibold">Track each unit by serial number</span><br /><span className="text-slate-500">Every unit gets a serial number, chosen by number when released or sold. Can’t be changed once the item has stock. Applies to every item of this brand and type.</span></span>
+        </label>
+      )}
+      {needsSerials && (
+        <label className="mb-4 block text-sm font-semibold">
+          Serial numbers <span className="font-normal text-slate-500">(one per line; the quantity follows the count)</span>
+          <textarea name="serials" required rows={4} value={serialText} onChange={(e) => setSerialText(e.target.value)} className={`${field} font-mono uppercase`} />
+        </label>
+      )}
+      {inUse.includes('lots') && (
+        <label className="mb-4 block text-sm font-semibold">
+          Lot number <span className="font-normal text-slate-400">(optional)</span>
+          <input name="lot_no" maxLength={settings.max_code_length} autoComplete="off" className={`${field} font-mono uppercase`} />
         </label>
       )}
       <label className="mb-6 block text-sm font-semibold">

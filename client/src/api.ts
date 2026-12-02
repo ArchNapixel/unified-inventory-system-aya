@@ -24,6 +24,8 @@ export type Item = {
   type: string
   low_stock_level: number | null // reorder level; null = use the low stock level in Settings
   has_expiry: boolean // its stock comes with expiry dates (shared by the brand + type group)
+  has_serials: boolean // each unit is tracked by serial number (shared by the group; can't change while it has stock)
+  restricted: boolean // sales and use need a reference in departments with that consideration (shared by the group)
   units: Unit[]
   created_at: string
   added_by: { username: string } | null
@@ -54,8 +56,19 @@ export type Movement = {
 // What a department can opt into, shown in Add/Edit department. Keep in step with schema.sql and server/src/validate.ts.
 export const considerations = [
   { key: 'expiry', label: 'Expiry dates', help: 'Track expiry dates and flag stock that is expiring soon. For grocery, pharmacy and other perishables.' },
+  { key: 'sales', label: 'Sales and use', help: 'Show Sell and Use on its stock, with the sale amounts in its history and dashboard card. For businesses that sell or consume stock themselves.' },
+  { key: 'lots', label: 'Lot numbers', help: 'Record a lot number on each delivery and show it on its stock. For recalls and food or medicine safety.' },
+  { key: 'serials', label: 'Serial numbers', help: 'Track individual units by serial number: each is recorded when it arrives and chosen by number when released, sold or used. For electronics and equipment.' },
+  { key: 'restricted', label: 'Restricted items', help: 'Items marked restricted (such as prescription-only medicine) need a reference whenever it sells or uses them.' },
 ] as const
 export type Consideration = typeof considerations[number]['key']
+// The considerations some active department has switched on. Add item and Edit item offer a consideration's fields only
+// while it is in use somewhere.
+export function useConsiderationsInUse() {
+  const [keys, setKeys] = useState<string[]>([])
+  useEffect(() => { api<string[]>('/considerations-in-use').then(setKeys, () => {}) }, [])
+  return keys
+}
 export const hasConsideration = (d: { considerations: string[] } | null | undefined, key: Consideration) => !!d?.considerations.includes(key)
 
 export type Department = {

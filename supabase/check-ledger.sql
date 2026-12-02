@@ -15,10 +15,10 @@ declare
   central numeric;
   at_dept numeric;
 begin
-  insert into departments (name) values ('__ledger check') returning id into dept;
+  insert into departments (name, considerations) values ('__ledger check', array['sales', 'lots', 'restricted']) returning id into dept;
 
   -- Receiving creates the item and its unit, and adds the stock at the central inventory.
-  received := receive_stock(null, '__ledger check pen', null, '__Check', 'Ledger Pen', 'box', false, null, null, null, 20, 'Supplier', null, null);
+  received := receive_stock(null, '__ledger check pen', '__LC-1', '__Check', 'Ledger Pen', 'box', false, null, null, null, 20, 'Supplier', null, null);
   select item_id, unit_id into pen, box from stock_lines where entry_id = received;
   assert (select quantity from stock_balances where unit_id = box and department_id is null) = 20, 'receiving 20 box gives 20 at central';
 
@@ -212,7 +212,7 @@ begin
   declare
     cup uuid;
   begin
-    received := receive_stock(null, '__ledger check cup', null, '__Check', 'Ledger Cup', 'case', false, 12, 'pc', false, 1, null, null, null);
+    received := receive_stock(null, '__ledger check cup', '__LC-2', '__Check', 'Ledger Cup', 'case', false, 12, 'pc', false, 1, null, null, null);
     select item_id into cup from stock_lines where entry_id = received;
     assert (select contains from item_units where item_id = cup and name = 'case') = 12
       and exists (select 1 from item_units where item_id = cup and name = 'pc' and price is null), 'receiving with contents adds pc and sets 1 case = 12 pc';
@@ -230,7 +230,7 @@ begin
     twin_box uuid;
   begin
     update item_units set price = 450 where id = box;
-    received := receive_stock(null, '__ledger check pen 2', null, '__check', 'ledger pen', 'box', false, null, null, null, 3, null, null, null);
+    received := receive_stock(null, '__ledger check pen 2', '__LC-3', '__check', 'ledger pen', 'box', false, null, null, null, 3, null, null, null);
     select item_id, unit_id into twin, twin_box from stock_lines where entry_id = received;
     assert (select price from item_units where id = twin_box) = 450, 'a new item in the group takes the box price';
     assert (select contains from item_units where id = twin_box) = 50
@@ -260,7 +260,7 @@ begin
     tin2 uuid;
     r uuid;
   begin
-    received := receive_stock(null, '__ledger check tin', null, '__Check', 'Ledger Tin', 'box', false, 10, 'pc', false, 5, null, null, null, true, current_date + 60);
+    received := receive_stock(null, '__ledger check tin', '__LC-4', '__Check', 'Ledger Tin', 'box', false, 10, 'pc', false, 5, null, null, null, true, current_date + 60);
     select item_id, unit_id into tin, tin_box from stock_lines where entry_id = received;
     select id into tin_pc from item_units where item_id = tin and name = 'pc';
     assert (select has_expiry from items where id = tin), 'the delivery marked the item as having an expiry date';
@@ -278,23 +278,161 @@ begin
     r := release_stock(tin_box, 6, dept, null, null);
     assert (select quantity from stock_balances where unit_id = tin_box and department_id = dept and expires_on = current_date + 10) = 4
       and (select quantity from stock_balances where unit_id = tin_box and department_id = dept and expires_on = current_date + 60) = 2
-      and (select quantity from stock_balances where unit_id = tin_box and department_id is null) = 3, 'a release takes the earliest batch first, then the next';
+      and (select sum(quantity) from stock_balances where unit_id = tin_box and department_id is null) = 3, 'a release takes the earliest batch first, then the next';
+
+    -- Reversing the release puts each batch back under its own date.
+    reversal := reverse_entry(r, 'check', null);
+    assert (select quantity from stock_balances where unit_id = tin_box and department_id is null and expires_on = current_date + 10) = 4, 'a reversal returns each batch under its date';
+    r := release_stock(tin_box, 6, dept, null, null);  -- released again for the next check
 
     -- Opening a box takes the earliest batch's box, and its pieces keep that date.
     perform open_pack(dept, tin_box, 5, null, null, null);
     assert (select quantity from stock_balances where unit_id = tin_pc and department_id = dept and expires_on = current_date + 10) = 40
       and (select quantity from stock_balances where unit_id = tin_pc and department_id = dept and expires_on = current_date + 60) = 10, 'pieces keep the expiry date of the box they came from';
 
-    -- Reversing the release puts each batch back under its own date.
-    reversal := reverse_entry(r, 'check', null);
-    assert (select quantity from stock_balances where unit_id = tin_box and department_id is null and expires_on = current_date + 10) = 4, 'a reversal returns each batch under its date';
-
     -- A second item of the same brand + type takes the group's mark.
-    received := receive_stock(null, '__ledger check tin 2', null, '__check', 'ledger tin', 'box', false, null, null, null, 1, null, null, null, null, current_date + 5);
+    received := receive_stock(null, '__ledger check tin 2', '__LC-5', '__check', 'ledger tin', 'box', false, null, null, null, 1, null, null, null, null, current_date + 5);
     select item_id into tin2 from stock_lines where entry_id = received;
     assert (select has_expiry from items where id = tin2), 'a new item joining a marked group is marked';
     update items set has_expiry = false where id = tin;
     assert not (select has_expiry from items where id = tin2), 'unmarking one item reaches the group';
+  end;
+
+  -- Sales and use need the department's consideration; lot numbers split batches; restricted items need a reference.
+  declare
+    plain uuid;
+    jar uuid;
+    jar_box uuid;
+  begin
+    insert into departments (name) values ('__ledger check plain') returning id into plain;
+    begin
+      perform record_sale(plain, box, 1, 'use', null, null);
+      raise exception 'using stock without the sales consideration should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%doesn''t record sales or use%' then raise; end if;
+    end;
+
+    received := receive_stock(null, '__ledger check jar', '__LC-JAR', '__Check', 'Ledger Jar', 'box', false, null, null, null, 2, null, null, null, null, null, ' a1 ');
+    select item_id, unit_id into jar, jar_box from stock_lines where entry_id = received;
+    perform receive_stock(jar, null, null, null, null, 'box', false, null, null, null, 3, null, null, null, null, null, 'B2');
+    assert (select count(*) from stock_balances where unit_id = jar_box and department_id is null) = 2
+      and exists (select 1 from stock_balances where unit_id = jar_box and department_id is null and lot_no = 'A1' and quantity = 2),
+      'the same unit under two lot numbers is two batches, lot numbers stored uppercase';
+
+    update item_units set price = 3 where item_id = jar;
+    perform release_stock(jar_box, 4, dept, null, null);
+    assert (select quantity from stock_balances where unit_id = jar_box and department_id = dept and lot_no = 'A1') = 2
+      and (select quantity from stock_balances where unit_id = jar_box and department_id = dept and lot_no = 'B2') = 2, 'a release spans lots, oldest lot first';
+
+    update items set restricted = true where id = jar;
+    begin
+      perform record_sale(dept, jar_box, 1, 'sale', null, null);
+      raise exception 'selling a restricted item without a reference should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Enter a reference%' then raise; end if;
+    end;
+    perform record_sale(dept, jar_box, 1, 'sale', 'RX-1', null);
+  end;
+
+  -- Serial numbers: one per unit when received, picked by number on release and sale, and put back by reversals.
+  declare
+    phone uuid;
+    phone_pc uuid;
+    got uuid;
+    sdept uuid;
+    s1 uuid;
+    s2 uuid;
+    s3 uuid;
+    sold uuid;
+    rel uuid;
+  begin
+    insert into departments (name, considerations) values ('__ledger check serial', array['sales', 'serials']) returning id into sdept;
+    begin
+      perform receive_stock(null, '__ledger check phone', '__LC-PH', '__Check', 'Ledger Phone', 'pc', false, null, null, null, 2, null, null, null, null, null, null, true, array['sn-1']);
+      raise exception 'fewer serial numbers than units should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Enter one serial number for each unit%' then raise; end if;
+    end;
+    got := receive_stock(null, '__ledger check phone', '__LC-PH', '__Check', 'Ledger Phone', 'pc', false, null, null, null, 3, null, null, null, null, null, null, true, array[' sn-1', 'SN-2', 'sn-3']);
+    select item_id, unit_id into phone, phone_pc from stock_lines where entry_id = got;
+    assert (select count(*) from unit_serials where item_id = phone and state = 'stock' and department_id is null) = 3
+      and exists (select 1 from unit_serials where item_id = phone and serial = 'SN-1'), 'receiving 3 with serials records 3 uppercase serials at central';
+    begin
+      perform receive_stock(phone, null, null, null, null, 'pc', false, null, null, null, 1, null, null, null, null, null, null, null, array['sn-2']);
+      raise exception 'a serial number received twice should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Serial number SN-2 is already recorded%' then raise; end if;
+    end;
+    update item_units set price = 100 where id = phone_pc;
+    begin
+      perform release_stock(phone_pc, 1, sdept, null, null);
+      raise exception 'a plain release of a serial item should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%is tracked by serial number%' then raise; end if;
+    end;
+    select id into s1 from unit_serials where item_id = phone and serial = 'SN-1';
+    select id into s2 from unit_serials where item_id = phone and serial = 'SN-2';
+    select id into s3 from unit_serials where item_id = phone and serial = 'SN-3';
+    begin
+      perform release_serials(dept, array[s1], null, null);  -- dept doesn't have the serials consideration
+      raise exception 'releasing serials to a department without the consideration should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%doesn''t track serial numbers%' then raise; end if;
+    end;
+
+    perform release_many(sdept, jsonb_build_array(jsonb_build_object('serial_ids', jsonb_build_array(s1, s2))), null, null);
+    assert (select count(*) from unit_serials where item_id = phone and state = 'stock' and department_id = sdept) = 2
+      and (select quantity from stock_balances where unit_id = phone_pc and department_id = sdept) = 2
+      and (select quantity from stock_balances where unit_id = phone_pc and department_id is null) = 1, 'releasing 2 chosen serials moves exactly those, and the quantities';
+    select entry_id into rel from serial_moves where serial_id = s1 and to_dept = sdept;
+
+    sold := record_sale_serials(sdept, array[s2], 'sale', null, null);
+    assert (select state from unit_serials where id = s2) = 'sold' and (select quantity from stock_balances where unit_id = phone_pc and department_id = sdept) = 1
+      and (select price from stock_lines where entry_id = sold) = 100, 'selling serial SN-2 marks it sold at the unit price';
+    begin
+      perform record_sale_serials(sdept, array[s3], 'use', null, null);  -- SN-3 is still at central
+      raise exception 'selling a serial that is not here should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%isn''t in stock here%' then raise; end if;
+    end;
+    begin
+      perform record_sale(sdept, phone_pc, 1, 'use', null, null);
+      raise exception 'a plain sale of a serial item should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%is tracked by serial number%' then raise; end if;
+    end;
+
+    perform reverse_entry(sold, 'check', null);
+    assert (select state from unit_serials where id = s2) = 'stock' and (select department_id from unit_serials where id = s2) = sdept, 'reversing the sale puts the serial back in stock';
+
+    sold := record_sale_serials(sdept, array[s1], 'use', null, null);
+    begin
+      perform reverse_entry(rel, 'too early', null);
+      raise exception 'reversing a release whose serial was sold should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Serial number SN-1 is no longer where%' then raise; end if;
+    end;
+    perform reverse_entry(sold, 'undo', null);
+    perform reverse_entry(rel, 'ok', null);
+    assert (select count(*) from unit_serials where item_id = phone and state = 'stock' and department_id is null) = 3, 'reversing the release returns both serials to central';
+
+    begin
+      perform adjust_stock(phone_pc, 5, 'check', null);
+      raise exception 'a count adjustment of a serial item should fail';
+    exception when raise_exception then
+      if sqlerrm not like '%is tracked by serial number%' then raise; end if;
+    end;
+    begin
+      update items set has_serials = false where id = phone;
+      raise exception 'unmarking a serial item with stock should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Serial tracking can''t change while%' then raise; end if;
+    end;
+
+    perform reverse_entry(got, 'wrong delivery', null);
+    assert (select count(*) from unit_serials where item_id = phone and state = 'void') = 3, 'reversing the delivery voids its serials';
+    perform receive_stock(phone, null, null, null, null, 'pc', false, null, null, null, 1, null, null, null, null, null, null, null, array['sn-1']);
+    assert (select state from unit_serials where id = s1) = 'stock' and (select count(*) from unit_serials where item_id = phone) = 3, 'receiving a voided serial again revives it';
   end;
 
   -- Deleting the item removes its whole history and its stock everywhere; other ledger rows stay locked.

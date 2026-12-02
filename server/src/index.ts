@@ -309,8 +309,10 @@ app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
   const limits = await getSettings()
-  const fields: { name?: string; product_code?: string; brand?: string; type?: string; low_stock_level?: number | null; has_expiry?: boolean } = {}
+  const fields: { name?: string; product_code?: string; brand?: string; type?: string; low_stock_level?: number | null; has_expiry?: boolean; restricted?: boolean; has_serials?: boolean } = {}
+  if ('has_serials' in body) fields.has_serials = body.has_serials === true
   if ('has_expiry' in body) fields.has_expiry = body.has_expiry === true
+  if ('restricted' in body) fields.restricted = body.restricted === true
   // Reorder level: blank = use the low stock level from Settings.
   if ('low_stock_level' in body) {
     const raw = typeof body.low_stock_level === 'number' ? String(body.low_stock_level) : text(body.low_stock_level) // text() drops numbers
@@ -527,7 +529,7 @@ app.get('/api/supply-in', async (_req, res) => {
 // holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note, has_expiry, expires_on } = req.body ?? {}
+  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note, has_expiry, expires_on, lot_no, has_serials, serials } = req.body ?? {}
   const itemId = text(item_id)
   if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
   if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
@@ -536,7 +538,12 @@ app.post('/api/supply-in', async (req, res) => {
   if (!unitName) return res.status(400).json({ error: 'Enter the unit.' })
   const limits = await getSettings()
   const innerName = text(inner_unit)
-  const long = tooLong(['the name', text(name), limits.max_name_length], ['the brand', text(brand), limits.max_name_length],
+  const lotNo = text(lot_no)
+  // Serial numbers, one per line (or an array): blanks dropped; the database checks the count and duplicates.
+  const serialList = (Array.isArray(serials) ? serials : typeof serials === 'string' ? serials.split('\n') : []).map(text).filter((x): x is string => !!x)
+  const longSerial = tooLong(...serialList.map((x) => ['a serial number', x, limits.max_code_length] as [string, string, number]))
+  if (longSerial) return res.status(400).json({ error: longSerial })
+  const long = tooLong(['the name', text(name), limits.max_name_length], ['the brand', text(brand), limits.max_name_length], ['the lot number', lotNo, limits.max_code_length],
     ['the type', text(type), limits.max_name_length], ['the product code', text(product_code), limits.max_code_length],
     ['the unit', unitName, limits.max_unit_length], ['the smaller unit', innerName, limits.max_unit_length],
     ['the supplier', text(supplier), limits.max_supplier_length], ['the note', text(note), limits.max_note_length])
@@ -554,7 +561,7 @@ app.post('/api/supply-in', async (req, res) => {
     p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_brand: text(brand), p_type: text(type), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
     p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
     p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
-    p_has_expiry: has_expiry === true, p_expires_on: expiresOn,
+    p_has_expiry: has_expiry === true, p_expires_on: expiresOn, p_lot_no: lotNo, p_has_serials: has_serials === true, p_serials: serialList,
   }).setHeader(...actor(res))
   if (error) return send(res, { data: null, error })
   const m = await movement(entryId)
@@ -609,13 +616,17 @@ app.post('/api/supply-out', async (req, res) => {
   const limits = await getSettings()
   const long = tooLong(['the note', text(note), limits.max_note_length])
   if (long) return res.status(400).json({ error: long })
-  const clean = lines.map((l) => ({ unit_id: text(l?.unit_id), quantity: num(l?.quantity) }))
+  // A serial item's line is { serial_ids: [...] }: the serial numbers chosen, not a quantity.
+  const isSerial = (l: { serial_ids?: unknown } | null) => Array.isArray(l?.serial_ids)
+  const serialIds = lines.filter(isSerial).flatMap((l) => (l.serial_ids as unknown[]).map(text))
+  if (serialIds.some((id) => !id)) return res.status(400).json({ error: 'A serial number on the list no longer exists. Refresh the page and try again.' })
+  const clean = lines.filter((l) => !isSerial(l)).map((l) => ({ unit_id: text(l?.unit_id), quantity: num(l?.quantity) }))
   if (clean.some((l) => !l.unit_id)) return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
   const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean)
   if (bad) return res.status(400).json({ error: `On every line: ${bad}` })
   if (new Set(clean.map((l) => l.unit_id)).size < clean.length) return res.status(400).json({ error: 'An item’s unit is on the list twice. Refresh the page and try again.' })
   const { data, error } = await db.rpc('release_many', {
-    p_department_id: department_id, p_lines: clean, p_note: text(note), p_user: res.locals.userId,
+    p_department_id: department_id, p_lines: [...clean, ...(serialIds.length ? [{ serial_ids: serialIds }] : [])], p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { count: (data as string[]).length }, error })
 })
@@ -655,7 +666,17 @@ app.post('/api/departments/:id/sales', async (req, res) => {
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
     return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
   // `unit_ids`: a merged row's units, oldest item first; record_sale_fifo takes from them in that order.
-  const { unit_ids, quantity, kind, note } = req.body ?? {}
+  const { unit_ids, quantity, kind, note, serial_ids } = req.body ?? {}
+  // Serial items are sold by choosing serial numbers (record_sale_serials), not by quantity.
+  if (Array.isArray(serial_ids)) {
+    const ids = serial_ids.map(text)
+    if (!ids.length || ids.length > 1000 || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose the serial numbers that were sold or used.' })
+    if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
+    const tooLongNote = tooLong(['the note', text(note), (await getSettings()).max_note_length])
+    if (tooLongNote) return res.status(400).json({ error: tooLongNote })
+    const sold = await db.rpc('record_sale_serials', { p_department_id: req.params.id, p_serial_ids: ids, p_kind: kind, p_note: text(note), p_user: res.locals.userId }).setHeader(...actor(res))
+    return send(res, { data: sold.error ? null : { id: sold.data }, error: sold.error })
+  }
   // At most 1,000 units: a technical cap on the request, far above any brand + type group's size.
   if (!Array.isArray(unit_ids) || !unit_ids.length || unit_ids.length > 1000 || !unit_ids.every((u) => text(u))) return res.status(400).json({ error: 'Choose what was sold or used.' })
   if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
@@ -667,6 +688,24 @@ app.post('/api/departments/:id/sales', async (req, res) => {
     p_department_id: req.params.id, p_unit_ids: unit_ids, p_quantity: n, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { id: data }, error })
+})
+
+// The in-stock serial numbers of a place (null = central), all of them: read in pages of 1,000, the most the database returns.
+async function serialsAt(department: string | null) {
+  const rows: { id: string; serial: string; unit_id: string; item_id: string }[] = []
+  for (let start = 0; ; start += 1000) {
+    const base = db.from('unit_serials').select('id, serial, unit_id, item_id').eq('state', 'stock')
+    const page = await (department ? base.eq('department_id', department) : base.is('department_id', null)).order('serial').order('id').range(start, start + 999)
+    if (page.error) return { data: null, error: page.error }
+    rows.push(...page.data)
+    if (page.data.length < 1000) return { data: rows, error: null }
+  }
+}
+
+// Central's serial numbers (admins): the Release stock list picks from them.
+app.get('/api/serials', async (_req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see the central inventory’s serial numbers.' })
+  send(res, await serialsAt(null))
 })
 
 // `!created_by`: departments and profiles are also linked the other way (a department's staff).
@@ -694,9 +733,12 @@ app.get('/api/departments', async (_req, res) => {
 // null until contents are set), how many releases brought it (reversed ones left out) and when the last one arrived.
 // `unit_ids` lists the merged units oldest item first (sales take from them in that order); `unit_id` / `open_max`
 // are the oldest one, which Open opens from.
+// A department's in-stock serial numbers, for Sell and Use. Department staff reach only their own (access.ts).
+app.get('/api/departments/:id/serials', async (req, res) => send(res, await serialsAt(req.params.id)))
+
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, expires_on, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, expires_on, lot_no, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, restricted, has_serials, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
@@ -716,17 +758,17 @@ app.get('/api/departments/:id/stock', async (req, res) => {
       last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
     })
   }
-  type Batch = { expires_on: string | null; quantity: number }
+  type Batch = { expires_on: string | null; lot_no: string | null; quantity: number }
   type Row = {
-    item_id: string; unit_id: string; quantity: number; expires_on: string | null; batches: Batch[]
-    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
+    item_id: string; unit_id: string; quantity: number; expires_on: string | null; lot_no: string | null; batches: Batch[]
+    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; restricted: boolean; has_serials: boolean; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
   const price = (p: number | null) => (p === null ? null : Number(p))
   // One row per unit: its batches (one balance row each, by expiry date) added up.
   const perUnit = new Map<string, Row>()
   for (const b of stock.data as unknown as Row[]) {
-    const batch = { expires_on: b.expires_on, quantity: Number(b.quantity) }
+    const batch = { expires_on: b.expires_on, lot_no: b.lot_no, quantity: Number(b.quantity) }
     const have = perUnit.get(b.unit_id)
     if (!have) perUnit.set(b.unit_id, { ...b, quantity: batch.quantity, batches: [batch] })
     else { have.quantity += batch.quantity; have.batches.push(batch) }
@@ -767,6 +809,10 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     key, ...row,
     expires_on: row.batches.map((b) => b.expires_on).filter((d): d is string => !!d).sort()[0] ?? null,
     has_expiry: row.item?.has_expiry ?? false,
+    restricted: row.item?.restricted ?? false,
+    has_serials: row.item?.has_serials ?? false,
+    // lot numbers in stock, nearest expiry first
+    lots: [...new Set(row.batches.slice().sort((a, b) => (a.expires_on ?? '9999').localeCompare(b.expires_on ?? '9999') || (a.lot_no ?? '').localeCompare(b.lot_no ?? '')).flatMap((b) => (b.lot_no ? [b.lot_no] : [])))],
   })))
 })
 
@@ -966,10 +1012,11 @@ app.get('/api/dashboard', async (req, res) => {
   send(res, await db.rpc('dashboard', { p_since: since, p_low: low_stock_level, p_expiry_days: expiry_warn_days }))
 })
 
-// Whether any active department tracks expiry dates: Supply In shows its expiry fields only then. Encoders may call it.
-app.get('/api/expiry-in-use', async (_req, res) => {
-  const { count, error } = await db.from('departments').select('id', { count: 'exact', head: true }).eq('active', true).contains('considerations', ['expiry'])
-  send(res, error ? { data: null, error } : { data: { in_use: (count ?? 0) > 0 }, error: null })
+// The considerations some active department has switched on: Add item and Edit item show a consideration's fields
+// (expiry date, lot number, restricted) only while it is in use. Encoders may call it.
+app.get('/api/considerations-in-use', async (_req, res) => {
+  const { data, error } = await db.from('departments').select('considerations').eq('active', true)
+  send(res, error ? { data: null, error } : { data: [...new Set(data.flatMap((d) => d.considerations as string[]))], error: null })
 })
 
 // Settings: every signed-in user reads them (their screens use them); only admins change them.

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, hasConsideration, money, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
+import SerialPicker, { type SerialRow } from './SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
@@ -22,6 +23,9 @@ type StockRow = {
   deliveries: number
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
   expires_on: string | null // the nearest expiry date among its batches in stock; null = none has a date
+  lots: string[] // lot numbers in stock, nearest expiry first
+  restricted: boolean // sales and use need a reference (when the department has that consideration)
+  has_serials: boolean // tracked by serial number: sold and used by choosing serials; packs can't be opened
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
   // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
   opens_into: { name: string; price: number | null } | null
@@ -72,7 +76,7 @@ function changes(e: HistoryEntry) {
 }
 
 // A pack opens only once the admin has set what it holds and priced the smaller unit (open_pack checks it too).
-const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null
+const canOpen = (r: StockRow) => r.unit.contains !== null && r.opens_into?.price != null && !r.has_serials
 
 // The Stock tab shows one flat row per product: a brand + type, its units side by side (the bulk unit first).
 type Product = { key: string; brand: string; type: string; name: string; rows: StockRow[] }
@@ -168,6 +172,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [done, setDone] = useState('')
 
   const track = hasConsideration(department, 'expiry')
+  const sells = hasConsideration(department, 'sales')
+  const lotsOn = hasConsideration(department, 'lots')
+  const restricts = hasConsideration(department, 'restricted')
+  const serialsOn = hasConsideration(department, 'serials')
+  const cols = 6 + (track ? 1 : 0) + (lotsOn ? 1 : 0)
   // Stock and history change together (an opening touches both), so they're always reloaded together.
   function load() {
     const fail = (e: Error) => setError(e.message)
@@ -194,7 +203,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
 
   // Units are filtered first, then grouped into products; the Stock filter is about the whole product.
   const shownRows = stock?.filter((r) =>
-    matches(f.q, r.name, r.item?.name, ...r.codes)
+    matches(f.q, r.name, r.item?.name, ...r.codes, ...r.lots)
     && (!f.brand || r.item?.brand === f.brand)
     && (!f.type || r.item?.type === f.type)
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
@@ -292,7 +301,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
       </div>
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
+        search={{ key: 'q', label: 'Search this department’s items', placeholder: lotsOn ? 'Name, brand, type, code or lot' : 'Name, brand, type or code' }}
         fields={[
           { key: 'stock', label: 'Stock', options: [['low', 'Low'],['out', 'No Stock'], ['ok', 'Available']] },
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
@@ -314,6 +323,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               <th className={`${cell} text-right font-bold`}>Price</th>
               {sortHead('last', 'Last received')}
               {track && sortHead('expiry', 'Expires')}
+              {lotsOn && <th className={`${cell} font-bold`}>Lot</th>}
               <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -321,6 +331,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             {products.map((p) => {
               const status = statusStyle[statusOf(p)]
               const openable = p.rows.some(canOpen)
+              const serial = p.rows.some((r) => r.has_serials)
               const last = lastReceived(p)
               const expires = productExpiry(p)
               const expiry = expiryOf(expires)
@@ -330,6 +341,8 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   <td className={`${cell} border-l-4 ${status.bar}`}>
                     <div className="font-bold">{p.type}</div>
                     {p.brand && <div className="text-slate-500">{p.brand}</div>}
+                    {serialsOn && serial && <span className={`${pill} mt-1 mr-1 inline-block border-slate-500 bg-slate-50 text-slate-700`}>Serial numbers</span>}
+                    {restricts && p.rows.some((r) => r.restricted) && <span className={`${pill} mt-1 inline-block border-violet-700 bg-violet-50 text-violet-800`}>Restricted</span>}
                   </td>
                   <td className={`${cell} whitespace-nowrap`}><span className={status.badge}>{status.label}</span></td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
@@ -349,14 +362,25 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                       {expires ?? '—'} {expiry && <span className={expiryStyle[expiry].badge}>{expiryStyle[expiry].label}</span>}
                     </td>
                   )}
+                  {lotsOn && (() => {
+                    const lots = [...new Set(p.rows.flatMap((r) => r.lots))]
+                    return <td className={`${cell} font-mono text-[13px]`} title={lots.join(', ')}>{lots.length ? `${lots.slice(0, 2).join(', ')}${lots.length > 2 ? ` +${lots.length - 2}` : ''}` : '—'}</td>
+                  })()}
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    {/* Sell and Use are switched off for now: SaleForm and kinds 'sale'/'use' stay, so either can come back as one button:
-                        <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button> */}
                     <div className="-my-1 flex justify-end gap-1">
+                      {sells && (<>
+                        <button
+                          onClick={() => setSelling({ product: p, kind: 'sale' })}
+                          disabled={!p.rows.some((r) => r.unit.price !== null && r.quantity > 0)}
+                          title={p.rows.some((r) => r.unit.price !== null && r.quantity > 0) ? undefined : 'Nothing here has a price yet'}
+                          className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
+                        >Sell</button>
+                        <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
+                      </>)}
                       <button
                         onClick={() => setOpening(p)}
                         disabled={!openable}
-                        title={openable ? undefined : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
+                        title={openable ? undefined : serial ? 'Items tracked by serial number can’t be opened' : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
                         className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
                       >Open packs</button>
                     </div>
@@ -366,7 +390,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             })}
             {stock && products.length === 0 && (
               <tr>
-                <td colSpan={track ? 7 : 6} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={cols} className="px-4 py-6 text-center text-slate-500">
                   {stock.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
@@ -374,7 +398,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={track ? 7 : 6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={cols} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
@@ -393,7 +417,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['open', 'Opened'], ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ...(sells ? [['sale', 'Sold'], ['use', 'Used']] as [string, string][] : []), ['open', 'Opened'], ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />
@@ -442,6 +466,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         {selling && (
           <SaleForm
             departmentId={id} departmentName={name} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)}
+            reference={restricts && selling.product.rows.some((r) => r.restricted)}
             rows={selling.kind === 'sale' ? selling.product.rows.filter((r) => r.unit.price !== null) : selling.product.rows}
           />
         )}
@@ -535,20 +560,31 @@ function OpenForm({ departmentId, departmentName, rows, onDone, onCancel }: Form
 }
 
 // Selling (at the price that applies here, which staff can't change) or using up stock. The server records the price.
-function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }: FormProps & { kind: 'sale' | 'use' }) {
+// `reference`: a restricted item, so a reference (such as a prescription number) is required and saved as the note.
+function SaleForm({ departmentId, departmentName, rows, kind, reference, onDone, onCancel }: FormProps & { kind: 'sale' | 'use'; reference: boolean }) {
   const { row, picker } = useUnitChoice(rows)
   const { unit } = row
   const [quantity, setQuantity] = useState('1')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const n = Number(quantity) || 0
+  // A serial item is sold by choosing its serial numbers here (one unit each), not by typing a quantity.
+  const serial = rows.some((r) => r.has_serials)
+  const [available, setAvailable] = useState<SerialRow[] | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
+  useEffect(() => {
+    if (!serial) return
+    const mine = new Set(rows.flatMap((r) => r.unit_ids))
+    api<SerialRow[]>(`/departments/${departmentId}/serials`).then((all) => setAvailable(all.filter((x) => mine.has(x.unit_id))), (e) => setError(e.message))
+  }, [serial, departmentId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const n = serial ? picked.length : Number(quantity) || 0
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
-      await post(`/departments/${departmentId}/sales`, { ...Object.fromEntries(new FormData(e.currentTarget)), unit_ids: row.unit_ids, kind })
+      const form = Object.fromEntries(new FormData(e.currentTarget))
+      await post(`/departments/${departmentId}/sales`, serial ? { ...form, serial_ids: picked, kind } : { ...form, unit_ids: row.unit_ids, kind })
       onDone(`${kind === 'sale' ? 'Sold' : 'Used'} ${qty(n)} ${unit.name} of ${row.name} at ${departmentName}${kind === 'sale' && unit.price !== null ? ` for ${money(n * unit.price)}` : ''}.`)
     } catch (err) {
       setError((err as Error).message)
@@ -558,11 +594,24 @@ function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }
 
   return (
     <form onSubmit={save}>
+      {serial ? (
+        <div className="mb-4">
+          <p className="mb-2 text-sm font-semibold">Which {kind === 'sale' ? 'were sold' : 'were used'}?</p>
+          {available ? <SerialPicker available={available} selected={picked} onChange={setPicked} /> : <p className="text-sm text-slate-500">Loading serial numbers…</p>}
+        </div>
+      ) : (<>
       {picker}
       <label className="mb-4 block text-sm font-semibold">
         {unit.name} {kind === 'sale' ? 'sold' : 'used'}
         <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={Math.min(row.quantity, settings.max_quantity)} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
       </label>
+      </>)}
+      {reference && (
+        <label className="mb-4 block text-sm font-semibold">
+          Reference <span className="font-normal text-amber-800">(required: restricted item)</span>
+          <input name="note" required maxLength={settings.max_note_length} placeholder="e.g. prescription no. 1234" className={field} />
+        </label>
+      )}
       {kind === 'sale' && unit.price !== null && (
         <p className="mb-5 text-sm text-slate-600">
           {qty(n)} {unit.name} × {money(unit.price)} = <span className="font-bold tabular-nums">{money(n * unit.price)}</span>
@@ -571,7 +620,7 @@ function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }
 
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
-        <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : `${kind === 'sale' ? 'Sell' : 'Use'} ${qty(n)} ${unit.name}`}</button>
+        <button disabled={busy || (serial && n === 0)} className={primaryButton}>{busy ? 'Saving…' : `${kind === 'sale' ? 'Sell' : 'Use'} ${qty(n)} ${unit.name}`}</button>
         <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>
