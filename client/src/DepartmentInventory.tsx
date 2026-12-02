@@ -4,7 +4,7 @@ import { Price } from './ItemTable'
 import SerialPicker, { type SerialRow } from './SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
-import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
+import { distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from './Filters'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from './Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
@@ -172,6 +172,10 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [done, setDone] = useState('')
 
   const track = hasConsideration(department, 'expiry')
+  // Typed on its own so the spread below keeps each key exact (an inline spread widens it to string).
+  const expiryField: FilterField<typeof f>[] = track
+    ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon']] }]
+    : []
   const sells = hasConsideration(department, 'sales')
   const lotsOn = hasConsideration(department, 'lots')
   const restricts = hasConsideration(department, 'restricted')
@@ -307,7 +311,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
           { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
-          ...(track ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon']] as [string, string][] }] : []),
+          ...expiryField,
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
       />
