@@ -60,11 +60,13 @@ type Settings = {
   health_warn_pct: number
   health_critical_pct: number
   expiry_warn_days: number
+  staff_undo_minutes: number
+  max_backdate_days: number
 }
 const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_search_length, login_max_attempts, login_lockout_minutes, '
-  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days'
+  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -260,6 +262,10 @@ app.use('/api', async (req, res, next) => {
     return res.status(403).json({ error: 'Your account can only use Supply In.' })
   next()
 })
+
+// The brand for items that have none (manila paper, loose pens), offered in the Brand pickers; product names leave it
+// out ("Manila Paper", not "No Brand Manila Paper"). Same as noBrand in client/src/api.ts.
+const productName = (brand: string, type: string) => (brand.trim().toLowerCase() === 'no brand' ? type : `${brand} ${type}`)
 
 // Every write carries the signed-in user so the audit trigger can record who made the change.
 const actor = (res: express.Response) => ['x-user-id', res.locals.userId] as const
@@ -670,28 +676,85 @@ app.post('/api/departments/:id/sales', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
-// The Sell tab's list: several products sold or used at once, a line { unit_ids, quantity } per merged row. One entry
-// per line, all saved together or none (record_sales_many). Same access as a single sale. Returns { count }.
+// The Sell tab's list: several products sold, used or returned by customers at once, a line { unit_ids, quantity } per
+// merged row. One entry per line, all saved together or none (record_sales_many). Same access as a single sale.
+// `at` (optional) dates it earlier, up to Settings' max_backdate_days. Returns { count, ids } (ids for Undo).
 app.post('/api/departments/:id/sales/many', async (req, res) => {
   const { role, department } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
     return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
   const { lines, kind, note } = req.body ?? {}
-  if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
+  if (kind !== 'sale' && kind !== 'use' && kind !== 'return') return res.status(400).json({ error: 'Choose whether this was sold, used or returned.' })
   if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to the list.' })
+  const limits = await getSettings()
+  let at: string | null = null
+  if (req.body.at) {
+    const when = new Date(String(req.body.at)).getTime()
+    const oldest = Date.now() - (limits.max_backdate_days + 1) * 86_400_000
+    if (!Number.isFinite(when) || when > Date.now() + 60_000 || when < oldest)
+      return res.status(400).json({ error: limits.max_backdate_days ? `Choose a date from the last ${n(limits.max_backdate_days)} day${limits.max_backdate_days === 1 ? '' : 's'}, not in the future.` : 'Dating a sale back is off (Settings).' })
+    at = new Date(when).toISOString()
+  }
   if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Record up to ${n(maxReleaseLines)} lines at a time. Split the list and record the rest after.` })
   const clean = lines.map((l) => ({ unit_ids: Array.isArray(l?.unit_ids) ? (l.unit_ids as unknown[]).map(text) : [], quantity: num(l?.quantity) }))
   if (clean.some((l) => !l.unit_ids.length || l.unit_ids.length > maxReleaseLines || l.unit_ids.some((id) => !id)))
     return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
   const unitIds = clean.flatMap((l) => l.unit_ids)
   if (new Set(unitIds).size < unitIds.length) return res.status(400).json({ error: 'An item is on the list twice. Refresh the page and try again.' })
-  const limits = await getSettings()
   const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean) ?? tooLong(['the note', text(note), limits.max_note_length])
   if (bad) return res.status(400).json({ error: bad })
   const { data, error } = await db.rpc('record_sales_many', {
-    p_department_id: req.params.id, p_lines: clean, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
+    p_department_id: req.params.id, p_lines: clean, p_kind: kind, p_note: text(note), p_user: res.locals.userId, p_at: at,
   }).setHeader(...actor(res))
-  send(res, { data: error ? null : { count: (data as string[]).length }, error })
+  send(res, { data: error ? null : { count: clean.length, ids: data }, error })
+})
+
+// Undo: reverses entries of one department, last first, all or none (reverse_entries), with a required `reason`.
+// Admins undo any. Staff undo only their own sales, uses, returns and openings, within Settings' staff_undo_minutes of
+// typing them in (a backdated tally counts from when it was typed).
+const staffUndoable = ['sale', 'use', 'return', 'open']
+app.post('/api/departments/:id/undo', async (req, res) => {
+  const { role, department, userId } = res.locals
+  if (role !== 'admin' && !(role === 'department' && department === req.params.id))
+    return res.status(403).json({ error: 'Only admins and the department’s own staff can undo entries.' })
+  const ids = Array.isArray(req.body?.entry_ids) ? (req.body.entry_ids as unknown[]).map(text) : []
+  if (!ids.length || ids.length > maxReleaseLines * 2 || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose what to undo.' })
+  const limits = await getSettings()
+  const reason = text(req.body?.reason)
+  if (!reason) return res.status(400).json({ error: 'Enter the reason for undoing it.' })
+  const long = tooLong(['the reason', reason, limits.max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const found = await db.from('stock_entries').select('id, kind, department_id, created_by, created_at, recorded_at').in('id', ids)
+  if (found.error) return send(res, found)
+  if (found.data.length !== new Set(ids).size || found.data.some((e) => e.department_id !== req.params.id))
+    return res.status(400).json({ error: 'That entry no longer exists. Refresh the page and try again.' })
+  const since = Date.now() - limits.staff_undo_minutes * 60_000
+  if (role !== 'admin' && found.data.some((e) => e.created_by !== userId || !staffUndoable.includes(e.kind) || new Date(e.recorded_at ?? e.created_at).getTime() < since))
+    return res.status(403).json({ error: limits.staff_undo_minutes
+      ? `You can undo your own sales, uses and returns for ${n(limits.staff_undo_minutes)} minutes after recording them. Ask an admin to reverse this one.`
+      : 'Ask an admin to reverse this one.' })
+  const { error } = await db.rpc('reverse_entries', { p_ids: ids, p_reason: reason, p_user: userId }).setHeader(...actor(res))
+  send(res, { data: error ? null : { count: ids.length }, error })
+})
+
+// A physical count of one product's unit at a department (staff and admins): `unit_ids` is the merged row, `counted`
+// what was found, `reason` required. count_department_stock saves the difference as an 'adjust' entry.
+app.post('/api/departments/:id/count', async (req, res) => {
+  const { role, department } = res.locals
+  if (role !== 'admin' && !(role === 'department' && department === req.params.id))
+    return res.status(403).json({ error: 'Only admins and the department’s own staff can count its stock.' })
+  const { unit_ids, counted, reason } = req.body ?? {}
+  if (!Array.isArray(unit_ids) || !unit_ids.length || unit_ids.length > maxReleaseLines || !unit_ids.every((u) => text(u)))
+    return res.status(400).json({ error: 'Choose what was counted.' })
+  if (!text(reason)) return res.status(400).json({ error: 'Enter the reason for the count.' })
+  const limits = await getSettings()
+  const found = num(counted)
+  const bad = amountError(found, limits.max_quantity, { what: 'the count found', zero: true }) ?? tooLong(['the reason', text(reason), limits.max_note_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('count_department_stock', {
+    p_department_id: req.params.id, p_unit_ids: (unit_ids as unknown[]).map(text), p_counted: found, p_reason: text(reason), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
 })
 
 // The in-stock serial numbers of a place (null = central), all of them: read in pages of 1,000, the most the database returns.
@@ -735,7 +798,7 @@ app.get('/api/departments/:id/serials', async (req, res) => send(res, await seri
 
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, expires_on, lot_no, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, restricted, has_serials, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, expires_on, lot_no, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, restricted, has_serials, created_at, units:item_units(id, name, decimals, price, contains, contains_unit_id)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
@@ -758,7 +821,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   type Batch = { expires_on: string | null; lot_no: string | null; quantity: number }
   type Row = {
     item_id: string; unit_id: string; quantity: number; expires_on: string | null; lot_no: string | null; batches: Batch[]
-    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; restricted: boolean; has_serials: boolean; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
+    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; restricted: boolean; has_serials: boolean; created_at: string; units: { id: string; name: string; price: number | null; decimals: boolean; contains: number | null; contains_unit_id: string | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
   const price = (p: number | null) => (p === null ? null : Number(p))
@@ -777,12 +840,14 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     const grouped = r.item?.brand && r.item.type
     return {
       ...r,
-      name: grouped ? `${r.item!.brand} ${r.item!.type}` : r.item?.name ?? '—',
+      name: grouped ? productName(r.item!.brand!, r.item!.type!) : r.item?.name ?? '—',
       codes: r.item?.product_code ? [r.item.product_code] : [] as string[],
       unit_ids: [r.unit_id],
       low_level: r.item?.low_stock_level ?? null, // the lowest of the merged items' reorder levels
       open_max: Number(r.quantity),
-      opens_into: inner ? { name: inner.name, price: price(inner.price) } : null,
+      // unit_ids: the smaller unit of each merged item, which a sale of pieces opens these packs into
+      opens_into: inner ? { name: inner.name, price: price(inner.price), unit_ids: [inner.id] } : null,
+      packs: null as { name: string; contains: number; quantity: number } | null,
       quantity: Number(r.quantity),
       ...(deliveries.get(r.unit_id) ?? { deliveries: 0, last_received_at: null as string | null }),
       unit: { ...unit, contains: unit.contains === null ? null : Number(unit.contains), price: price(unit.price) },
@@ -798,8 +863,28 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     into.deliveries += row.deliveries
     into.unit_ids.push(...row.unit_ids)
     into.codes.push(...row.codes)
+    if (into.opens_into && row.opens_into) into.opens_into.unit_ids.push(...row.opens_into.unit_ids)
     if (row.low_level !== null) into.low_level = into.low_level === null ? row.low_level : Math.min(into.low_level, row.low_level)
     if (row.last_received_at && (!into.last_received_at || row.last_received_at > into.last_received_at)) into.last_received_at = row.last_received_at
+  }
+  // Pieces sell straight from unopened packs (record_sale_fifo opens them as needed): each smaller unit's row learns the
+  // packs here that open into it (`packs`) and takes their pieces' units into its unit_ids; a smaller unit with no loose
+  // stock here yet gets a row with quantity 0. The Stock tab hides those; the Sell tab lists them.
+  for (const pack of [...merged.values()]) {
+    const into = pack.opens_into
+    if (!into || !pack.item || pack.item.has_serials || !pack.unit.contains) continue
+    const key = `${pack.item.brand}|${pack.item.type}|${into.name}`.toLowerCase()
+    let loose = merged.get(key)
+    if (!loose) {
+      const u = pack.item.units.find((x) => x.id === into.unit_ids[0])!
+      loose = toRow({
+        item_id: pack.item_id, unit_id: u.id, quantity: 0, expires_on: null, lot_no: null, batches: [], item: pack.item,
+        unit: { name: u.name, price: u.price, contains: u.contains, contains_unit_id: u.contains_unit_id, decimals: u.decimals },
+      })
+      merged.set(key, loose)
+    }
+    for (const id of into.unit_ids) if (!loose.unit_ids.includes(id)) loose.unit_ids.push(id)
+    loose.packs = { name: pack.unit.name, contains: pack.unit.contains, quantity: (loose.packs?.quantity ?? 0) + pack.quantity }
   }
   // expires_on: the nearest date among the batches in stock (null = none has a date); has_expiry: the item's mark.
   res.json([...merged.entries()].map(([key, row]) => ({
@@ -818,7 +903,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/departments/:id/history', async (req, res) => {
   const result = await db.from('stock_entries')
-    .select('id, kind, note, reverses, created_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code, brand, type), unit:item_units(name))')
+    .select('id, kind, note, reverses, created_at, recorded_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code, brand, type), unit:item_units(name))')
     .eq('lines.department_id', req.params.id)
     .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
   if (result.error) return send(res, result)
@@ -990,7 +1075,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
-  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'adjust') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
+  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'return' || action === 'adjust') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
@@ -1122,6 +1207,8 @@ const settingRanges = {
   health_warn_pct: ['Orange at', 1, 100],
   health_critical_pct: ['Red at', 1, 100],
   expiry_warn_days: ['Days before expiry to warn', 1, 365],
+  staff_undo_minutes: ['Minutes staff can undo their own entries', 0, 1_440],
+  max_backdate_days: ['Days a sale can be dated back', 0, 31],
 } as const
 
 // Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.

@@ -31,7 +31,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
     api<Movement[]>('/movements').then(setMovements, (e) => setError(e.message))
   }, [changes])
 
-  // The save reloads the lists (see useChanges); the "not ready to release" notice above the table covers new unpriced items.
+  // The save reloads the lists (see useChanges); the "needs setup" notice above the table covers new unpriced items.
   function onReceived(message: string) {
     setDone(message)
     closeForm()
@@ -55,7 +55,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   }
 
   // Central only passes stock through, so the list shows items in stock there unless the Stock filter says otherwise.
-  // In-stock items that aren't ready to release (missing a price or what a pack holds) come first: they block releases.
+  // In-stock items still missing setup (a price or what a pack holds) come first.
   const stocked = items?.filter(inStock)
   const notReady = stocked?.filter((i) => !isReady(i)).length ?? 0
   const f = itemFilter.filters
@@ -100,7 +100,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
         <Tabs tabs={[['items', 'Items'], ['movements', 'Stock movements']]} active={tab} onChange={setTab} />
         {isAdmin && notReady > 0 && tab === 'items' && (
           <p className="pb-1.5 text-sm text-amber-900">
-            <span className="font-bold">{plural(notReady)} {notReady === 1 ? 'isn’t' : 'aren’t'} ready to release</span>: set every unit’s price and what each pack holds.{' '}
+            <span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup</span>: a unit without a price can’t be released, and a pack without its contents can’t be opened.{' '}
             <button onClick={showNotReady} className="font-semibold underline underline-offset-2">{f.price === 'notready' ? 'Show all' : 'Show them'}</button>
           </p>
         )}
@@ -117,7 +117,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
             { key: 'stock', label: 'Stock', options: [['out', 'Out of stock'], ['all', 'All items']] },
             { key: 'brand', label: 'Brand', options: distinct(items?.map((i) => i.brand) ?? []) },
             { key: 'type', label: 'Type', options: distinct(items?.map((i) => i.type) ?? []) },
-            { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price'], ['notready', 'Not ready to release']] },
+            { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price'], ['notready', 'Needs setup']] },
             { key: 'unit', label: 'Unit', options: distinct(items?.flatMap((i) => i.units.map((u) => u.name)) ?? []) },
             { key: 'user', label: 'Added by', options: distinct(items?.map((i) => i.added_by?.username) ?? []) },
             { from: 'from', to: 'to', label: 'Added' },

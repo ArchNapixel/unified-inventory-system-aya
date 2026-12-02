@@ -40,6 +40,14 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
     ],
   },
   {
+    id: 'selling',
+    title: 'Departments',
+    rows: [
+      numberRow('staff_undo_minutes', 'Minutes staff can undo their own entries', 'Department staff can undo their own sales, uses, returns and opened packs this long after recording them (Undo on the message, or Reverse in History). After that, an admin reverses them. 0 turns it off.', 0, 1_440),
+      numberRow('max_backdate_days', 'Days a sale can be dated back', 'For a tally typed in late: the Sell tab’s Date can go back this many days. 0 keeps every sale dated today.', 0, 31),
+    ],
+  },
+  {
     id: 'pricing',
     title: 'Pricing',
     rows: [

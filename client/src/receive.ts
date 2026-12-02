@@ -14,7 +14,7 @@ export type LineInput = {
   holds: string; inner: string // pack contents as typed: "1 box holds 20 pcs"
   loops: boolean // the smaller unit already holds this unit (box → pcs → box)
   serials: string[] | null // serial numbers typed, or null when the item isn't tracked by serial number
-  queued: string[] // product codes (uppercase) already on this delivery
+  queued: string[] // each line already on this delivery, as product code (uppercase) and unit (lowercase): "E1|box"
 }
 export type Problems = Partial<Record<'code' | 'name' | 'brand' | 'type' | 'unit' | 'quantity' | 'holds' | 'inner' | 'serials' | 'line', string>>
 
@@ -26,12 +26,13 @@ const num = (s: string) => (s.trim() === '' ? NaN : Number(s))
 export function lineProblems(i: LineInput, limits: Limits, tried: boolean, lines = 0): Problems {
   const p: Problems = {}
   const code = i.code.trim().toUpperCase()
+  const unit = i.unit.trim()
+  // The same code may come twice in different units (boxes and loose pieces), not twice in one unit.
   if (!code) { if (tried) p.code = 'Enter the product code.' }
-  else if (i.queued.includes(code)) p.code = `${code} is already on this delivery. Remove that line first to change it.`
+  else if (i.queued.includes(`${code}|${unit.toLowerCase()}`)) p.code = `${code} in ${unit} is already on this delivery. Remove that line first to change it.`
   if (tried && !i.name.trim()) p.name = 'Enter the item name.'
   if (tried && !i.brand.trim()) p.brand = 'Enter the brand.'
   if (tried && !i.type.trim()) p.type = 'Enter the type.'
-  const unit = i.unit.trim()
   if (tried && !unit) p.unit = 'Enter the unit.'
 
   if (i.serials) {

@@ -51,7 +51,7 @@ export function useItemName(initial: string) {
 function NotReady({ item, onEdit }: { item: Item; onEdit?: (item: Item) => void }) {
   const missing = missingSetup(item).filter((m) => !m.startsWith('the price of'))
   if (!missing.length) return null
-  const text = `Not ready: set ${missing.join(', ')}`
+  const text = `Needs setup: set ${missing.join(', ')}`
   const style = 'mt-1 block rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-left text-xs font-bold text-amber-800'
   return onEdit
     ? <button onClick={() => onEdit(item)} className={`${style} hover:bg-amber-100`}>{text}</button>
@@ -95,7 +95,7 @@ export default function ItemTable({ items, empty, onEdit, onDelete }: Props) {
             const at = new Date(i.created_at)
             const unpriced = ordered(i.units).find((u) => u.price === null)
             return (
-              // h-16: room for two price lines (or a name and its Not ready tag), so rows don't jump as prices change.
+              // h-16: room for two price lines (or a name and its Needs setup tag), so rows don't jump as prices change.
               <tr key={i.id} className="h-16 border-t border-navy-100 even:bg-navy-50/60">
                 <td className={`${cell} font-mono text-xs text-slate-500`} title={i.id}>{i.id.slice(0, 8)}</td>
                 <td className={`${cell} font-bold`}>

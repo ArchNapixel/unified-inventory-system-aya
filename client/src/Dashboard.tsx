@@ -80,14 +80,14 @@ export default function Dashboard() {
     api<Overview>(`/dashboard?since=${encodeURIComponent(startOf(days))}`).then(setOverview, (e) => setError(e.message))
   }, [changes, days])
 
-  // In-stock items central can't release yet (a unit without a price, or a pack without its contents).
+  // In-stock items still missing setup (a unit without a price, which can't be released, or a pack without its contents).
   const notReady = items?.filter((i) => inStock(i) && !isReady(i)).length ?? 0
   const departments = overview?.departments
   const sum = (key: 'stock_value' | 'sales_value') => departments?.reduce((t, d) => t + d[key], 0) ?? 0
   const period = periods.find((p) => p.days === days)!.label.toLowerCase()
   const stats = [
     { label: 'Items', value: items && count(items.length) },
-    { label: 'Not ready to release', value: items && count(notReady) },
+    { label: 'Needs setup', value: items && count(notReady) },
     { label: 'Stock value at central', value: overview && money(overview.central_value) },
     { label: 'Stock value at departments', value: overview && money(sum('stock_value')) },
   ]
@@ -105,7 +105,7 @@ export default function Dashboard() {
 
       {notReady > 0 && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-700 bg-amber-50 px-5 py-3 text-sm text-amber-900">
-          <p><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'isn’t' : 'aren’t'} ready to release.</span> Set every unit’s price and what each pack holds before stock can go to a department.</p>
+          <p><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup.</span> A unit without a price can’t be released, and a pack without its contents can’t be opened or sold by the piece.</p>
           <a href="#/inventory" className="font-semibold underline underline-offset-2">Go to Overall Inventory</a>
         </div>
       )}

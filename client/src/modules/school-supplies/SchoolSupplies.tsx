@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, hasConsideration, money, post, settings, type Department, useChanges } from '../../api'
+import { api, hasConsideration, money, post, savedSession, settings, type Department, useChanges } from '../../api'
 import { Price } from '../../ItemTable'
 import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../../Reversal'
@@ -29,8 +29,12 @@ export type StockRow = {
   restricted: boolean // sales and use need a reference (when the department has that consideration)
   has_serials: boolean // tracked by serial number: sold and used by choosing serials; packs can't be opened
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
-  // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
-  opens_into: { name: string; price: number | null } | null
+  // The smaller unit this one opens into, its price here and its units (one per merged item); null until the admin sets
+  // what 1 holds.
+  opens_into: { name: string; price: number | null; unit_ids: string[] } | null
+  // Packs here that open into this unit ("5 box of 12"): a sale of pieces opens them as needed. Its unit_ids include
+  // their pieces' units even when none is loose yet (such a row has quantity 0: the Stock tab leaves it out).
+  packs: { name: string; contains: number; quantity: number } | null
   unit: {
     name: string
     price: number | null // the central price: one price per unit everywhere
@@ -42,24 +46,32 @@ export type StockRow = {
 // Something that changed this department's stock, with only its lines here.
 export type HistoryEntry = {
   id: string
-  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use'
+  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust'
   note: string | null
   reverses: string | null
   created_at: string
+  recorded_at: string | null // when it was typed in, if dated earlier; null = created_at
   recorded_by: { username: string } | null
   lines: { id: number; quantity: number; price: number | null; unit_id: string; item: { name: string; product_code: string | null; brand: string | null; type: string | null } | null; unit: { name: string } | null }[]
   reversal: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used' }
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count' }
 // What the Reverse dialog calls each kind, and what reversing it does (anything else goes back to central).
-const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal' }
+const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count' }
 const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   open: 'The packs come back and the pieces are taken away, if they’re all still here.',
   sale: 'The stock comes back to this department.',
   use: 'The stock comes back to this department.',
+  return: 'The returned stock comes off this department again.',
+  adjust: 'The stock goes back to what it was before the count.',
 }
+// Staff undo their own sales, uses, returns and openings for Settings' minutes after typing them in (the server checks too).
+const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open']
+const canUndo = (e: HistoryEntry) => !e.reverses && !e.reversal && staffUndoable.includes(e.kind)
+  && e.recorded_by?.username === savedSession()?.username
+  && Date.now() - new Date(e.recorded_at ?? e.created_at).getTime() < settings.staff_undo_minutes * 60_000
 // The product an entry is about, as the stock list names it: brand + type, else the item's name.
 const productName = (e: HistoryEntry) => {
   const item = e.lines[0]?.item
@@ -163,6 +175,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   const [stock, setStock] = useState<StockRow[] | null>(null)
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [opening, setOpening] = useState<Product | null>(null)
+  const [counting, setCounting] = useState<Product | null>(null)
+  const [undoIds, setUndoIds] = useState<string[] | null>(null) // what the message's Undo reverses
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
@@ -197,8 +211,10 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     load()
   }, [id, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  function changed(message: string) {
+  function changed(message: string, undo: string[] | null = null) {
     setOpening(null)
+    setCounting(null)
+    setUndoIds(undo)
     setSelling(null)
     setReversing(null)
     setError('')
@@ -206,14 +222,30 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     load()
   }
 
+  // The message's Undo: reverses what was just recorded, the sale before any box it opened.
+  async function undo() {
+    const ids = undoIds!
+    setUndoIds(null)
+    setDone('')
+    try {
+      await post(`/departments/${id}/undo`, { entry_ids: ids, reason: 'Undone right after recording' })
+      changed('Undone. The stock is back as it was.')
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+  const undoBy = (entry: HistoryEntry) => (reason: string) => post(`/departments/${id}/undo`, { entry_ids: [entry.id], reason })
+
   // Units are filtered first, then grouped into products; the Stock filter is about the whole product.
-  const shownRows = stock?.filter((r) =>
+  // Rows of pieces with none loose (only in unopened packs) are for the Sell tab.
+  const shelf = stock?.filter((r) => r.quantity > 0) ?? null
+  const shownRows = shelf?.filter((r) =>
     matches(f.q, r.name, r.item?.name, ...r.codes, ...r.lots)
     && (!f.brand || r.item?.brand === f.brand)
     && (!f.type || r.item?.type === f.type)
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
     && inDateRange(r.last_received_at ?? '', f.from, f.to))
-  const allProducts = stock ? toProducts(stock) : []
+  const allProducts = shelf ? toProducts(shelf) : []
   const productCount = allProducts.length
   const expiryView = (p: Product, view: string) => {
     const e = expiryOf(productExpiry(p))
@@ -230,7 +262,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
     ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none'],
   ]
-  const lastDelivery = stock?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
+  const lastDelivery = shelf?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const historyShown = history?.filter((e) =>
     e.lines.some((l) => matches(hf.q, l.item?.name, l.item?.product_code, l.item?.brand, l.item?.type))
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
@@ -293,7 +325,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         <Tabs tabs={pageTabs} active={tab} onChange={setTab} />
       </div>
 
-      <Toast message={done} onClose={() => setDone('')} />
+      <Toast message={done} onClose={() => { setDone(''); setUndoIds(null) }} action={undoIds ? { label: 'Undo', onClick: () => void undo() } : undefined} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {tab === 'stock' && (<>
@@ -314,8 +346,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         search={{ key: 'q', label: 'Search this department’s items', placeholder: lotsOn ? 'Name, brand, type, code or lot' : 'Name, brand, type or code' }}
         fields={[
           { key: 'stock', label: 'Stock', options: [['low', 'Low'],['out', 'No Stock'], ['ok', 'Available']] },
-          { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
-          { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
+          { key: 'brand', label: 'Brand', options: distinct(shelf?.map((r) => r.item?.brand) ?? []) },
+          { key: 'type', label: 'Type', options: distinct(shelf?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
           ...expiryField,
           { from: 'from', to: 'to', label: 'Last received' },
@@ -385,6 +417,12 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
                         title={openable ? undefined : serial ? 'Items tracked by serial number can’t be opened' : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
                         className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
                       >Open packs</button>
+                      <button
+                        onClick={() => setCounting(p)}
+                        disabled={serial}
+                        title={serial ? 'Items tracked by serial number change only with their serial numbers' : 'Record a count of what’s actually here'}
+                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
+                      >Count</button>
                     </div>
                   </td>
                 </tr>
@@ -393,7 +431,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
             {stock && products.length === 0 && (
               <tr>
                 <td colSpan={cols} className="px-4 py-6 text-center text-slate-500">
-                  {stock.length
+                  {shelf?.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
                     : <>No stock released to {name} yet. <a href="#/inventory/release" className="font-semibold text-blue-700 hover:underline">Release stock</a> to send items here.</>}
@@ -411,9 +449,9 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       )}
       </>)}
 
-      {tab === 'catalog' && <Catalog departmentId={id} products={stock ? allProducts : null} />}
+      {tab === 'catalog' && <Catalog departmentId={id} products={shelf ? allProducts : null} />}
 
-      {tab === 'sell' && <Sell departmentId={id} departmentName={name} stock={stock} history={history} onDone={changed} />}
+      {tab === 'sell' && <Sell departmentId={id} departmentName={name} stock={stock} onDone={changed} />}
 
       {tab === 'history' && (<>
       {history?.length === 0 ? (
@@ -423,7 +461,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['open', 'Opened'], ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />
@@ -432,7 +470,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
             <thead className="border-b border-navy-100 bg-navy-50 text-slate-600">
               <tr>
                 {['Date & time', 'What', 'Item', 'Change', 'By'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}
-                {isAdmin && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
+                <th className="px-3 py-2"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -441,16 +479,16 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
                 return (
                   <tr key={e.id} className="border-t border-navy-50">
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(e.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}{e.kind === 'adjust' && e.note ? <span className="block text-xs text-slate-500">{e.note}</span> : null}</td>
                     <td className="px-3 py-2 font-semibold">{productName(e) ?? '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}<ReversalTag m={e} /></td>
                     <td className="px-3 py-2">{e.recorded_by?.username ?? '—'}</td>
-                    {isAdmin && <td className="px-3 py-2 text-right">{canReverse(e) && <ReverseButton onClick={() => setReversing(e)} />}</td>}
+                    <td className="px-3 py-2 text-right">{(isAdmin ? canReverse(e) : canUndo(e)) && <ReverseButton onClick={() => setReversing(e)} />}</td>
                   </tr>
                 )
               })}
               {historyShown?.length === 0 && (
-                <tr><td colSpan={isAdmin ? 6 : 5} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={historyFilter.clear} /></td></tr>
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={historyFilter.clear} /></td></tr>
               )}
             </tbody>
           </table>
@@ -482,13 +520,17 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         description={`${(reversing && undoes[reversing.kind]) ?? 'The stock returns to the central inventory.'} Both entries stay in the history.`}
         onClose={() => setReversing(null)}
         onReversed={() => changed(`Reversed the ${reversing ? noun[reversing.kind] : 'entry'}.`)}
+        via={isAdmin || !reversing ? undefined : undoBy(reversing)}
       />
+      <Modal open={!!counting} onClose={() => setCounting(null)} title={`Count ${counting?.name ?? ''}`} description={`${counting ? totalText(counting.rows) : ''} on record at ${name}. Enter what’s actually here: the difference is saved with your reason.`}>
+        {counting && <CountForm departmentId={id} departmentName={name} rows={counting.rows} onDone={changed} onCancel={() => setCounting(null)} />}
+      </Modal>
     </section>
   )
 }
 
 // `rows`: the product's units the form can act on (bulk first); with more than one, a Unit dropdown picks which.
-type FormProps = { departmentId: string; departmentName: string; rows: StockRow[]; onDone: (message: string) => void; onCancel: () => void }
+type FormProps = { departmentId: string; departmentName: string; rows: StockRow[]; onDone: (message: string, undo?: string[]) => void; onCancel: () => void }
 
 function useUnitChoice(rows: StockRow[]) {
   const [key, setKey] = useState(rows[0].key)
@@ -526,8 +568,8 @@ function OpenForm({ departmentId, departmentName, rows, onDone, onCancel }: Form
     setError('')
     const form = Object.fromEntries(new FormData(e.currentTarget))
     try {
-      await post(`/departments/${departmentId}/open`, { ...form, unit_id: row.unit_id, actual: actual === null ? '' : actual })
-      onDone(`Opened ${qty(Number(count))} ${unit.name} of ${row.name}: +${qty(found)} ${innerName} at ${departmentName}.`)
+      const { id } = await post<{ id: string }>(`/departments/${departmentId}/open`, { ...form, unit_id: row.unit_id, actual: actual === null ? '' : actual })
+      onDone(`Opened ${qty(Number(count))} ${unit.name} of ${row.name}: +${qty(found)} ${innerName} at ${departmentName}.`, [id])
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -590,8 +632,8 @@ function SaleForm({ departmentId, departmentName, rows, kind, reference, onDone,
     setError('')
     try {
       const form = Object.fromEntries(new FormData(e.currentTarget))
-      await post(`/departments/${departmentId}/sales`, serial ? { ...form, serial_ids: picked, kind } : { ...form, unit_ids: row.unit_ids, kind })
-      onDone(`${kind === 'sale' ? 'Sold' : 'Used'} ${qty(n)} ${unit.name} of ${row.name} at ${departmentName}${kind === 'sale' && unit.price !== null ? ` for ${money(n * unit.price)}` : ''}.`)
+      const { id } = await post<{ id: string | string[] }>(`/departments/${departmentId}/sales`, serial ? { ...form, serial_ids: picked, kind } : { ...form, unit_ids: row.unit_ids, kind })
+      onDone(`${kind === 'sale' ? 'Sold' : 'Used'} ${qty(n)} ${unit.name} of ${row.name} at ${departmentName}${kind === 'sale' && unit.price !== null ? ` for ${money(n * unit.price)}` : ''}.`, [id].flat())
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -627,6 +669,54 @@ function SaleForm({ departmentId, departmentName, rows, kind, reference, onDone,
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || (serial && n === 0)} className={primaryButton}>{busy ? 'Saving…' : `${kind === 'sale' ? 'Sell' : 'Use'} ${qty(n)} ${unit.name}`}</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+// A physical count of one unit of a product here (staff and admins): what was found and why it differs. The difference
+// from the stock on record is saved as a Count entry in History (count_department_stock); admins can reverse it.
+function CountForm({ departmentId, departmentName, rows, onDone, onCancel }: FormProps) {
+  const { row, picker } = useUnitChoice(rows)
+  const { unit } = row
+  // What was typed, for the unit it was typed for; another unit starts from its own stock on record.
+  const [typed, setTyped] = useState<{ key: string; value: string } | null>(null)
+  const counted = typed?.key === row.key ? typed.value : String(row.quantity)
+  const setCounted = (value: string) => setTyped({ key: row.key, value })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const diff = (Number(counted) || 0) - row.quantity
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const form = Object.fromEntries(new FormData(e.currentTarget))
+      await post(`/departments/${departmentId}/count`, { ...form, unit_ids: row.unit_ids })
+      onDone(`Counted ${qty(Number(counted))} ${unit.name} of ${row.name} at ${departmentName} (${diff > 0 ? '+' : '−'}${qty(Math.abs(diff))}).`)
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={save}>
+      {picker}
+      <label className="mb-4 block text-sm font-semibold">
+        {unit.name} found <span className="font-normal text-slate-500">(on record: {qty(row.quantity)})</span>
+        <input name="counted" type="number" required min={0} max={settings.max_quantity} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={counted} onChange={(e) => setCounted(e.target.value)} autoFocus className={field} />
+      </label>
+      <label className="mb-4 block text-sm font-semibold">
+        Reason
+        <input name="reason" required maxLength={settings.max_note_length} placeholder="e.g. two broken, monthly count" className={field} />
+      </label>
+      {counted.trim() !== '' && diff !== 0 && <p className="mb-5 text-sm text-slate-600">The record changes by <span className="font-bold tabular-nums">{diff > 0 ? '+' : '−'}{qty(Math.abs(diff))}</span> {unit.name}.</p>}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button disabled={busy || counted.trim() === '' || diff === 0} className={primaryButton}>{busy ? 'Saving…' : 'Save count'}</button>
         <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>

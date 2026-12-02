@@ -196,8 +196,16 @@ export function useNames(list: 'brands' | 'types') {
     api<ListEntry[]>(`/${list}`).then((r) => setEntries(r.filter((x) => x.active)), () => {})
   }, [list, changes])
   const category = new Map(entries.map((x) => [x.name, x.category ?? null]))
-  return { names: entries.map((x) => x.name), group: { of: (name: string) => category.get(name) ?? null, rest: 'Not in a catalog' } }
+  const names = entries.map((x) => x.name)
+  // "No Brand" is always offered, so unbranded goods never need a made-up brand.
+  if (list === 'brands' && !names.some((x) => x.toLowerCase() === noBrand.toLowerCase())) names.unshift(noBrand)
+  return { names, group: { of: (name: string) => category.get(name) ?? null, rest: 'Not in a catalog' } }
 }
+
+// The brand for items that have none (manila paper, loose pens). Product names leave it out ("Manila Paper", not
+// "No Brand Manila Paper"); the server's productName does the same.
+export const noBrand = 'No Brand'
+export const productName = (brand: string, type: string) => (brand.trim().toLowerCase() === noBrand.toLowerCase() ? type : `${brand} ${type}`)
 
 export const plural = (n: number) => `${n.toLocaleString('en-US')} item${n === 1 ? '' : 's'}`
 
@@ -231,6 +239,8 @@ export type Settings = {
   health_warn_pct: number // orange at this,
   health_critical_pct: number // and red at this
   expiry_warn_days: number // departments that track expiry tag stock expiring within this many days
+  staff_undo_minutes: number // department staff undo their own sales, uses, returns and openings for this long (0 = never)
+  max_backdate_days: number // a department's sale, use or return can be dated this many days back (0 = today only)
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.

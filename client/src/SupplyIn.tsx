@@ -194,7 +194,7 @@ export function ReceiveDelivery({ items, onReceived, onCancel }: ReceiveProps) {
             </div>
             <ul className="flex-1 overflow-y-auto text-sm">
               {lines.map((l, n) => (
-                <li key={l.code} className="flex items-center gap-3 border-t border-navy-100 px-3 py-2 first:border-t-0">
+                <li key={`${l.code}|${String(l.body.unit)}`} className="flex items-center gap-3 border-t border-navy-100 px-3 py-2 first:border-t-0">
                   <div className="min-w-0 flex-1">
                     <span className="mr-2 font-mono text-[13px] text-slate-500">{l.code}</span>
                     <span className="font-bold">{l.name}</span>
@@ -234,9 +234,8 @@ type LineFormProps = { items: Item[] | null; lines: Line[]; onAdd: (line: Line) 
 // One item arriving. Whoever records it also says what one pack holds ("1 box holds 20 pcs"); prices are set by admins
 // in Edit item. Adding queues the line and keeps the form as it is (the next item is often the same but for its
 // code); Clear empties it. Nothing is saved until the delivery is.
-// ponytail: a product code can be on the list once; a second unit of the same item goes in as another delivery.
 function LineForm({ items, lines, onAdd, onClear }: LineFormProps) {
-  const queued = lines.map((l) => l.code)
+  const queued = lines.map((l) => `${l.code}|${String(l.body.unit ?? '').trim().toLowerCase()}`)
   const [holds, setHolds] = useState('') // pack contents count; once typed, the smaller unit is required
   const [innerUnit, setInnerUnit] = useState(settings.default_inner_unit) // the smaller unit in pack contents
   const [code, setCode] = useState('')

@@ -42,11 +42,12 @@ export default function Modal({ open, onClose, title, description, children, wid
   )
 }
 
-// Success message in the top-right corner that hides itself after 4 seconds; a new message restarts the timer.
-export function Toast({ message, onClose }: { message: string; onClose: () => void }) {
+// Success message in the top-right corner that hides itself after 4 seconds (10 with an `action`, such as Undo, so
+// there's time to use it); a new message restarts the timer.
+export function Toast({ message, onClose, action }: { message: string; onClose: () => void; action?: { label: string; onClick: () => void } }) {
   useEffect(() => {
     if (!message) return
-    const t = setTimeout(onClose, 4000)
+    const t = setTimeout(onClose, action ? 10_000 : 4000)
     return () => clearTimeout(t)
   }, [message]) // eslint-disable-line react-hooks/exhaustive-deps -- pages pass a new onClose each render
 
@@ -56,6 +57,7 @@ export function Toast({ message, onClose }: { message: string; onClose: () => vo
         <div className="pointer-events-auto flex items-start gap-3 rounded-lg border border-navy-100 bg-white py-3 pr-2 pl-4 text-sm font-semibold text-navy-900 shadow-lg motion-safe:animate-toast-in">
           <span aria-hidden className="text-blue-700">✓</span>
           <p className="flex-1">{message}</p>
+          {action && <button onClick={action.onClick} className="-my-1 rounded-sm px-2 py-1 font-bold text-blue-700 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">{action.label}</button>}
           <button onClick={onClose} aria-label="Close message" className="-my-1 rounded-sm px-2 text-lg leading-none text-slate-500 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">×</button>
         </div>
       )}

@@ -2,19 +2,26 @@
 // every line again on save (record_sales_many).
 import { qty } from '../../units.ts'
 
-export type Kind = 'sale' | 'use'
+// return: a customer brings stock back (no stock limit; refunded at today's price)
+export type Kind = 'sale' | 'use' | 'return'
+// `stock`: what can be sold here, loose pieces plus those still in unopened packs (see inReach).
 export type SellRow = { key: string; unit: string; stock: number; price: number | null; decimals: boolean }
 export type SellLine = { key: string; quantity: string } // the quantity as typed, so a half-typed number isn't lost
 
+// Loose stock plus what the packs here hold: a sale of pieces opens packs as needed (record_sale_fifo).
+export const inReach = (quantity: number, packs: { contains: number; quantity: number } | null) =>
+  quantity + (packs ? packs.contains * packs.quantity : 0)
+
 // Why a line can't be recorded, or null when it's fine (a blank quantity only keeps Record disabled).
 export function lineProblem(row: SellRow | undefined, typed: string, kind: Kind, max: number) {
-  if (!row || row.stock <= 0) return 'No longer in stock here. Remove it.'
+  if (!row) return 'No longer listed here. Remove it.'
+  if (kind !== 'return' && row.stock <= 0) return 'No longer in stock here. Remove it.'
   if (kind === 'sale' && row.price === null) return 'No price yet, so it can’t be sold. Remove it.'
   if (typed.trim() === '') return null
   const n = Number(typed)
   if (!Number.isFinite(n) || n <= 0) return 'Enter a quantity above 0.'
   if (!row.decimals && n !== Math.trunc(n)) return `${row.unit} can’t be split. Enter a whole number.`
-  if (n > row.stock) return `Only ${qty(row.stock)} ${row.unit} here.`
+  if (kind !== 'return' && n > row.stock) return `Only ${qty(row.stock)} ${row.unit} here.`
   if (n > max) return `Up to ${qty(max)} at a time (Settings).`
   if (Number(n.toFixed(3)) !== n) return 'Use at most 3 decimal places.'
   return null

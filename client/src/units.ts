@@ -26,9 +26,9 @@ export const ordered = <U extends UnitLike>(units: U[]) =>
 export const inStock = (item: ItemLike) => item.units.some((u) => u.stock > 0)
 export const needsPrice = (item: ItemLike) => item.units.some((u) => u.price === null)
 
-// What an item still needs before central can release it ("the price of pc", "what 1 box holds"); empty = ready.
-// Every unit needs a price, and every unit but the newest one without contents (usually the smaller unit) needs what it holds.
-// Same rule as item_setup_missing in supabase/schema.sql, which enforces it.
+// What an item's setup is missing ("the price of pc", "what 1 box holds"); empty = done. Every unit needs a price, and
+// every unit but the newest one without contents (usually the smaller unit) needs what it holds. Central releases a unit
+// once it has a price (release_stock); a pack opens once its contents and the smaller unit's price are set (open_pack).
 export function missingSetup(item: ItemLike) {
   const byAge = [...item.units].sort((a, b) => a.created_at.localeCompare(b.created_at))
   return [

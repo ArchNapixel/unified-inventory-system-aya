@@ -47,7 +47,7 @@ export function ReverseDialog({ movement, onClose, onReversed }: Props) {
           ? 'The stock returns to the central inventory and leaves the department. Both entries stay in the history.'
           : 'The stock comes out of the central inventory. Both entries stay in the history.'}
       onClose={onClose}
-      onReversed={(reversal) => onReversed({ ...movement!, reversal: reversalOf(reversal) }, reversal)}
+      onReversed={(reversal) => onReversed({ ...movement!, reversal: reversalOf(reversal!) }, reversal!)}
     />
   )
 }
@@ -56,18 +56,19 @@ export function ReverseDialog({ movement, onClose, onReversed }: Props) {
 export const reversalOf = (r: Movement) => ({ note: r.note, created_at: r.created_at, recorded_by: r.recorded_by })
 
 type Entry = { id: string; created_at: string; noun: string; summary: string }
-type EntryProps = { entry: Entry | null; description: string; onClose: () => void; onReversed: (reversal: Movement) => void }
+// `via`: sends the reversal another way (department staff undo through their department's route); onReversed then gets null.
+type EntryProps = { entry: Entry | null; description: string; onClose: () => void; onReversed: (reversal: Movement | null) => void; via?: (reason: string) => Promise<unknown> }
 
-// Admin-only confirmation with a required reason, for any ledger entry (a delivery, release or opening).
-export function ReverseEntryDialog({ entry, description, onClose, onReversed }: EntryProps) {
+// Confirmation with a required reason, for any ledger entry (a delivery, release, opening or sale).
+export function ReverseEntryDialog({ entry, description, onClose, onReversed, via }: EntryProps) {
   return (
     <Modal open={!!entry} onClose={onClose} title={`Reverse ${entry?.noun ?? 'entry'}?`} description={description}>
-      {entry && <ReverseForm entry={entry} onClose={onClose} onReversed={onReversed} />}
+      {entry && <ReverseForm entry={entry} onClose={onClose} onReversed={onReversed} via={via} />}
     </Modal>
   )
 }
 
-function ReverseForm({ entry, onClose, onReversed }: Omit<EntryProps, 'entry' | 'description'> & { entry: Entry }) {
+function ReverseForm({ entry, onClose, onReversed, via }: Omit<EntryProps, 'entry' | 'description'> & { entry: Entry }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -76,7 +77,11 @@ function ReverseForm({ entry, onClose, onReversed }: Omit<EntryProps, 'entry' | 
     setBusy(true)
     setError('')
     try {
-      onReversed(await post<Movement>(`/movements/${entry.id}/reverse`, Object.fromEntries(new FormData(e.currentTarget))))
+      const body = Object.fromEntries(new FormData(e.currentTarget))
+      if (via) {
+        await via(String(body.reason))
+        onReversed(null)
+      } else onReversed(await post<Movement>(`/movements/${entry.id}/reverse`, body))
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)

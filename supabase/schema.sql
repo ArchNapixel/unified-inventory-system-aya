@@ -655,18 +655,21 @@ create table stock_entries (
   id uuid primary key default gen_random_uuid(),
   -- open: a department opens packs (−1 box, +50 pc), see open_pack below.
   -- sale / use: a department sells stock or uses it up itself, see record_sale below.
-  -- adjust: a physical count at central differed from the record, see adjust_stock below; note is the reason.
-  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust')),
+  -- adjust: a physical count differed from the record, at central (adjust_stock) or a department
+  -- (count_department_stock); note is the reason.
+  -- return: a customer brought stock back to a department, see record_return below.
+  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust', 'return')),
   department_id uuid references departments(id) on delete restrict,  -- the department a release (or its reversal) went to
   supplier text,  -- deliveries only
   note text,      -- on a reversal: the reason
   reverses uuid unique references stock_entries(id) on delete restrict,  -- unique: an entry can be reversed only once
   created_by uuid references profiles(id),
   created_at timestamptz not null default now(),
+  recorded_at timestamptz,  -- when it was typed in, if it's dated earlier (a backdated tally); null = created_at
   check ((kind = 'reverse') = (reverses is not null)),
   check (kind <> 'reverse' or coalesce(trim(note), '') <> ''),
   check (kind <> 'release' or department_id is not null),
-  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use') or department_id is not null)
+  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use', 'return') or department_id is not null)
 );
 create index stock_entries_created_at_idx on stock_entries (created_at desc);
 create index stock_entries_department_idx on stock_entries (department_id);
@@ -1003,27 +1006,13 @@ begin
   return v_ids;
 end $$;
 
--- What an item still needs before central can release it, as "the price of pc, what 1 box holds"; null = ready.
--- Every unit needs a price, and every unit but one needs what it holds, so the units form one chain (case → box → pc).
--- The one exempt is the newest unit without contents: usually the smaller unit the admin added last.
--- Same rule as missingSetup in client/src/units.ts.
-create function item_setup_missing(p_item_id uuid) returns text language sql stable as $$
-  select nullif(concat_ws(', ',
-    (select string_agg('the price of ' || name, ', ' order by created_at) from item_units where item_id = p_item_id and price is null),
-    (select string_agg('what 1 ' || name || ' holds', ', ' order by created_at)
-       from (select name, created_at from item_units where item_id = p_item_id and contains_unit_id is null
-             order by created_at desc offset 1) older)
-  ), '')
-$$;
-
--- Central inventory → a department, in one unit. The whole item must be ready first (item_setup_missing), so a
--- department can sell and open whatever arrives without waiting on the owner.
+-- Central inventory → a department, in one unit. Only that unit needs a price: opening packs and selling refuse an
+-- unpriced unit themselves, so nothing unpriced reaches a customer.
 create function release_stock(p_unit_id uuid, p_quantity numeric, p_department_id uuid, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
   unit item_units;
   dept departments;
-  v_missing text;
   v_entry uuid;
   b record;
 begin
@@ -1034,9 +1023,8 @@ begin
   if not found then raise exception 'That department no longer exists. Refresh the page and try again.'; end if;
   if not dept.active then raise exception 'That department is inactive. Choose another one.'; end if;
   perform check_not_serial(unit.item_id);
-  v_missing := item_setup_missing(unit.item_id);
-  if v_missing is not null then
-    raise exception '% isn''t ready to release: set %.', (select name from items where id = unit.item_id), v_missing;
+  if unit.price is null then
+    raise exception '% (%) has no price yet. Set it in Edit item before releasing it.', (select name from items where id = unit.item_id), unit.name;
   end if;
   insert into stock_entries (kind, department_id, note, created_by) values ('release', p_department_id, p_note, p_user) returning id into v_entry;
   -- Earliest expiry first: a release spanning batches has a pair of lines per batch.
@@ -1268,24 +1256,44 @@ end $$;
 
 -- A sale or use on a department's merged row (same brand + type + unit across several items): takes p_quantity from
 -- p_unit_ids in the order given (oldest item first) until it's covered, as one entry with a line per unit used. Each
--- sale line records its unit's price (the same across a brand + type group). Admins undo it with reverse_entry.
-create function record_sale_fifo(p_department_id uuid, p_unit_ids uuid[], p_quantity numeric, p_kind text, p_note text, p_user uuid)
-returns uuid language plpgsql as $$
+-- sale line records its unit's price (the same across a brand + type group). When the loose stock here falls short,
+-- packs that hold this unit (boxes of these pieces) are opened first, oldest item first, as their own 'open' entries,
+-- so a customer can buy pieces from an unopened box. p_at dates a backdated tally (recorded_at keeps when it was typed).
+-- Returns the openings' ids, then the sale's. Admins undo it with reverse_entry (staff: reverse_entries, see the server).
+-- ponytail: opens one level (box → pc); a case → box → pc chain opens only the box level here.
+create function record_sale_fifo(p_department_id uuid, p_unit_ids uuid[], p_quantity numeric, p_kind text, p_note text, p_user uuid, p_at timestamptz default null)
+returns uuid[] language plpgsql as $$
 declare
   v_left numeric := p_quantity;
   v_unit item_units;
+  v_pack item_units;
   v_have numeric;
   v_take numeric;
+  v_ids uuid[] := '{}';
   v_entry uuid;
   b record;
 begin
   if p_kind is null or p_kind not in ('sale', 'use') then raise exception 'Choose whether this was sold or used.'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
+  if p_at > now() then raise exception 'The date can''t be in the future.'; end if;
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
-  insert into stock_entries (kind, department_id, note, created_by)
-    values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
+  select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids);
+  for v_pack in
+    select iu.* from item_units iu join items i on i.id = iu.item_id
+    where iu.contains_unit_id = any(p_unit_ids) and iu.contains > 0 order by i.created_at, iu.created_at
+  loop
+    exit when v_have >= p_quantity;
+    select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_pack.id;
+    v_take := least(v_take, ceil((p_quantity - v_have) / v_pack.contains));
+    continue when v_take <= 0;
+    v_ids := v_ids || open_pack(p_department_id, v_pack.id, v_take, null, 'Opened for a ' || p_kind, p_user);
+    v_have := v_have + v_take * v_pack.contains;
+  end loop;
+  insert into stock_entries (kind, department_id, note, created_by, created_at, recorded_at)
+    values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user, coalesce(p_at, now()), case when p_at is not null then now() end)
+    returning id into v_entry;
   for i in 1..coalesce(array_length(p_unit_ids, 1), 0) loop
     exit when v_left <= 0;
     select * into v_unit from item_units where id = p_unit_ids[i];
@@ -1309,13 +1317,39 @@ begin
   if v_left > 0 then
     raise exception 'Not enough stock: only % here.', fmt_qty(p_quantity - v_left);
   end if;
+  return v_ids || v_entry;
+end $$;
+
+-- A customer brings p_quantity back: one 'return' entry adding it to the first of p_unit_ids (the oldest item) at the
+-- unit's current price, so the dashboard takes it off the sales.
+-- ponytail: returned stock joins the batch with no expiry date or lot; pass them in when a department with expiry needs it.
+create function record_return(p_department_id uuid, p_unit_ids uuid[], p_quantity numeric, p_note text, p_user uuid, p_at timestamptz default null)
+returns uuid language plpgsql as $$
+declare
+  v_unit item_units;
+  v_entry uuid;
+begin
+  if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
+  if p_at > now() then raise exception 'The date can''t be in the future.'; end if;
+  if not exists (select 1 from departments where id = p_department_id) then
+    raise exception 'That department no longer exists. Refresh the page and try again.';
+  end if;
+  select * into v_unit from item_units where id = p_unit_ids[1];
+  if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
+  perform check_not_serial(v_unit.item_id);
+  insert into stock_entries (kind, department_id, note, created_by, created_at, recorded_at)
+    values ('return', p_department_id, nullif(trim(p_note), ''), p_user, coalesce(p_at, now()), case when p_at is not null then now() end)
+    returning id into v_entry;
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price)
+    values (v_entry, v_unit.item_id, v_unit.id, p_department_id, p_quantity, v_unit.price);
   return v_entry;
 end $$;
 
--- The Sell tab's list: a department sells (p_kind 'sale') or uses ('use') several products at once, one entry per line
--- (so a wrong line is reversed on its own), all saved together or none. p_lines: [{ "unit_ids": [...], "quantity": … }],
--- each line a merged row like record_sale_fifo takes. A line's error names its product. Returns the entry ids.
-create function record_sales_many(p_department_id uuid, p_lines jsonb, p_kind text, p_note text, p_user uuid)
+-- The Sell tab's list: a department sells (p_kind 'sale'), uses ('use') or takes back ('return') several products at once,
+-- one entry per line (so a wrong line is reversed on its own), all saved together or none. p_lines: [{ "unit_ids": [...],
+-- "quantity": … }], each line a merged row like record_sale_fifo takes. A line's error names its product. Returns the
+-- entry ids in the order they were made (openings before the sale they served).
+create function record_sales_many(p_department_id uuid, p_lines jsonb, p_kind text, p_note text, p_user uuid, p_at timestamptz default null)
 returns uuid[] language plpgsql as $$
 declare
   v_line jsonb;
@@ -1328,12 +1362,75 @@ begin
   for v_line in select value from jsonb_array_elements(p_lines) loop
     v_units := array(select jsonb_array_elements_text(v_line -> 'unit_ids'))::uuid[];
     begin
-      v_ids := v_ids || record_sale_fifo(p_department_id, v_units, (v_line ->> 'quantity')::numeric, p_kind, p_note, p_user);
+      if p_kind = 'return' then
+        v_ids := v_ids || record_return(p_department_id, v_units, (v_line ->> 'quantity')::numeric, p_note, p_user, p_at);
+      else
+        v_ids := v_ids || record_sale_fifo(p_department_id, v_units, (v_line ->> 'quantity')::numeric, p_kind, p_note, p_user, p_at);
+      end if;
     exception when raise_exception then
       raise exception '%: %', coalesce((select i.brand || ' ' || i.type || ' (' || u.name || ')' from item_units u join items i on i.id = u.item_id where u.id = v_units[1]), 'A line'), sqlerrm;
     end;
   end loop;
   return v_ids;
+end $$;
+
+-- A physical count at a department of one merged row (p_unit_ids, oldest item first): the difference from the stock on
+-- record is saved as an 'adjust' entry with a required p_reason. More than on record goes to the first unit; fewer is
+-- taken from the units in order, earliest expiry first. Staff and admins; admins undo it with reverse_entry.
+create function count_department_stock(p_department_id uuid, p_unit_ids uuid[], p_counted numeric, p_reason text, p_user uuid)
+returns uuid language plpgsql as $$
+declare
+  v_first item_units;
+  v_unit item_units;
+  v_current numeric;
+  v_left numeric;
+  v_take numeric;
+  v_entry uuid;
+  b record;
+begin
+  if coalesce(trim(p_reason), '') = '' then raise exception 'Enter the reason for the count.'; end if;
+  if p_counted is null or p_counted < 0 then raise exception 'Enter the count found (0 or more).'; end if;
+  if not exists (select 1 from departments where id = p_department_id) then
+    raise exception 'That department no longer exists. Refresh the page and try again.';
+  end if;
+  select * into v_first from item_units where id = p_unit_ids[1];
+  if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
+  if exists (select 1 from item_units u join items i on i.id = u.item_id where u.id = any(p_unit_ids) and i.has_serials) then
+    raise exception '% is tracked by serial number: its stock changes only with its serial numbers.', (select name from items where id = v_first.item_id);
+  end if;
+  perform 1 from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids) for update;
+  select coalesce(sum(quantity), 0) into v_current from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids);
+  if p_counted = v_current then
+    raise exception 'The count matches the % % on record. Nothing to change.', fmt_qty(v_current), v_first.name;
+  end if;
+  insert into stock_entries (kind, department_id, note, created_by) values ('adjust', p_department_id, trim(p_reason), p_user) returning id into v_entry;
+  if p_counted > v_current then
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
+      values (v_entry, v_first.item_id, v_first.id, p_department_id, p_counted - v_current);
+  else
+    v_left := v_current - p_counted;
+    for i in 1..array_length(p_unit_ids, 1) loop
+      exit when v_left <= 0;
+      select * into v_unit from item_units where id = p_unit_ids[i];
+      select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_unit.id;
+      v_take := least(v_take, v_left);
+      continue when v_take <= 0;
+      for b in select * from take_stock(p_department_id, v_unit.id, v_take) loop
+        insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+          values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -b.batch_qty, b.batch_expires, b.batch_lot);
+      end loop;
+      v_left := v_left - v_take;
+    end loop;
+  end if;
+  return v_entry;
+end $$;
+
+-- Reverses several entries in one go, last first (a sale before the opening that served it), all or none.
+create function reverse_entries(p_ids uuid[], p_reason text, p_user uuid) returns void language plpgsql as $$
+begin
+  for i in reverse coalesce(array_length(p_ids, 1), 0)..1 loop
+    perform reverse_entry(p_ids[i], p_reason, p_user);
+  end loop;
 end $$;
 
 -- A department sells (p_kind 'sale') or uses ('use') the chosen serial numbers of serial items: one entry, a line per unit
@@ -1421,7 +1518,7 @@ end $$;
 -- Stock value is on hand × the unit's current price (unpriced units count as 0). A product is a brand + type, as on
 -- the department page; it's low when its largest unit in stock (bulk units first, then by name) is at or under the
 -- lowest reorder level among its items, or p_low where none has one. Sales (₱ from the price saved on
--- each line, and how many), uses and the last delivery leave out reversed entries; sales and uses count from p_since.
+-- each line, less returns, and how many), uses and the last delivery leave out reversed entries; sales and uses count from p_since.
 -- A department with the 'expiry' consideration also gets how many of its products have a batch that is expired
 -- (expired) or expires within p_expiry_days (expiring, expired ones included).
 -- Only the server (service role) may call it.
@@ -1457,7 +1554,7 @@ create function dashboard(p_since timestamptz, p_low numeric, p_expiry_days inte
         (select count(*) from products p where p.department_id = d.id) as products,
         (select count(*) from products p where p.department_id = d.id and p.low) as low,
         (select coalesce(sum(-l.quantity * l.price), 0) from live e join stock_lines l on l.entry_id = e.id and l.department_id = d.id
-          where e.department_id = d.id and e.kind = 'sale' and e.created_at >= p_since) as sales_value,
+          where e.department_id = d.id and e.kind in ('sale', 'return') and e.created_at >= p_since) as sales_value,
         (select count(*) from live e where e.department_id = d.id and e.kind = 'sale' and e.created_at >= p_since) as sales,
         (select count(*) from live e where e.department_id = d.id and e.kind = 'use' and e.created_at >= p_since) as uses,
         (select max(created_at) from live e where e.department_id = d.id and e.kind = 'release') as last_delivery
@@ -1509,6 +1606,10 @@ create table settings (
   health_critical_pct integer not null default 90 check (health_critical_pct between 1 and 100),
   -- Departments that track expiry dates tag stock expiring within this many days "Expires soon".
   expiry_warn_days integer not null default 30 check (expiry_warn_days between 1 and 365),
+  -- Department staff can undo their own sales, uses, returns and openings for this many minutes (0 = never; admins always).
+  staff_undo_minutes integer not null default 30 check (staff_undo_minutes between 0 and 1440),
+  -- How many days back a department's sale, use or return can be dated (0 = today only).
+  max_backdate_days integer not null default 1 check (max_backdate_days between 0 and 31),
   constraint settings_health_order_check check (health_watch_pct < health_warn_pct and health_warn_pct < health_critical_pct)
 );
 alter table settings enable row level security;

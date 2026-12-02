@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, hasConsideration, post, savedSession, settings, type Department, type Item, useChanges } from './api'
+import { api, hasConsideration, post, productName, savedSession, settings, type Department, type Item, useChanges } from './api'
 import SerialPicker, { type SerialRow } from './SerialPicker'
 import { distinct, FilterBar, matches, useFilters } from './Filters'
 import Modal, { field, numberKeys, primaryButton, secondaryButton, Toast } from './Modal'
-import { inStock, missingSetup, qty } from './units'
+import { inStock, qty } from './units'
 
 // What central can release: one row per product and unit ("Faber-Castell Dust-Free Eraser · box"), the stock of every
 // item (product code) of that brand + type added up. A serial item stays a row of its own, since its serial numbers
@@ -11,9 +11,9 @@ import { inStock, missingSetup, qty } from './units'
 type Row = {
   key: string; groupKey: string; name: string; unit: string; brand: string; type: string
   codes: string[] // the product codes in it, oldest first (the order the stock is drawn in)
-  unit_ids: string[] // the units that can be released (items that aren't ready are left out)
+  unit_ids: string[] // the units that can be released (unpriced ones are left out)
   stock: number; decimals: boolean; tracked: boolean
-  skipped: number // items of it that aren't ready to release (missing a price or what a pack holds)
+  skipped: number // items of it whose unit has no price yet, so it can't be released
 }
 
 // A line on the list: its row, the quantity as typed (so a half-typed number isn't lost), and for a serial item the
@@ -30,14 +30,13 @@ const loadDraft = (): Draft => ({ ...empty, ...JSON.parse(localStorage.getItem(d
 function buildRows(items: Item[]): Row[] {
   const rows = new Map<string, Row>()
   for (const i of items.filter(inStock).sort((a, b) => a.created_at.localeCompare(b.created_at) || (a.product_code ?? '').localeCompare(b.product_code ?? ''))) {
-    const notReady = missingSetup(i).length > 0
     for (const u of i.units.filter((x) => x.stock > 0)) {
       const groupKey = `${i.brand}|${i.type}|${u.name}`.toLowerCase()
       const key = i.has_serials ? u.id : groupKey
-      const row = rows.get(key) ?? { key, groupKey, name: i.has_serials ? i.name : `${i.brand} ${i.type}`, unit: u.name, brand: i.brand, type: i.type, codes: [], unit_ids: [], stock: 0, decimals: u.decimals, tracked: i.has_serials, skipped: 0 }
+      const row = rows.get(key) ?? { key, groupKey, name: i.has_serials ? i.name : productName(i.brand, i.type), unit: u.name, brand: i.brand, type: i.type, codes: [], unit_ids: [], stock: 0, decimals: u.decimals, tracked: i.has_serials, skipped: 0 }
       rows.set(key, row)
       row.codes.push(i.product_code ?? i.name)
-      if (notReady) row.skipped++
+      if (u.price === null) row.skipped++
       else { row.unit_ids.push(u.id); row.stock += u.stock }
     }
   }
@@ -88,7 +87,12 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   useEffect(() => {
     api<Item[]>('/items').then(setItems, (e) => setError(e.message))
     api<SerialRow[]>('/serials').then(setSerials, (e) => setError(e.message))
-    api<Department[]>('/departments').then((d) => setDepartments(d.filter((x) => x.active)), (e) => setError(e.message))
+    api<Department[]>('/departments').then((d) => {
+      const active = d.filter((x) => x.active)
+      setDepartments(active)
+      // With only one department to release to, it's chosen already.
+      if (active.length === 1) setDraft((x) => (x.department_id ? x : { ...x, department_id: active[0].id }))
+    }, (e) => setError(e.message))
   }, [changes])
   useEffect(() => { localStorage.setItem(draftKey(), JSON.stringify(draft)) }, [draft])
   useEffect(() => {
@@ -183,7 +187,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
             fields={[
               { key: 'brand', label: 'Brand', options: distinct(stocked.map((r) => r.brand)) },
               { key: 'type', label: 'Type', options: distinct(stocked.map((r) => r.type)) },
-              { key: 'ready', label: 'Ready', options: [['ready', 'Ready to release'], ['not', 'Not ready']] },
+              { key: 'ready', label: 'Price', options: [['ready', 'Priced'], ['not', 'Needs price']] },
             ]}
           />
           <div className={panel}>
@@ -198,11 +202,11 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
                     <span className="font-bold">{r.name}</span>
                     <span className="ml-2 text-slate-500">{r.unit}</span>
                     <span className="block text-slate-500"><span className="font-mono text-[13px]">{codesText(r)}</span> · {r.stock > 0 ? `${qty(r.stock)} ${r.unit} in stock` : 'none ready'}</span>
-                    {r.skipped > 0 && <span className="block text-amber-800">{r.skipped.toLocaleString('en-US')} item{r.skipped === 1 ? '' : 's'} not ready, left out</span>}
+                    {r.skipped > 0 && <span className="block text-amber-800">{r.skipped.toLocaleString('en-US')} item{r.skipped === 1 ? '' : 's'} without a {r.unit} price, left out</span>}
                     {atDepartment(r)}
                   </div>
                   {r.stock <= 0
-                    ? <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Not ready</span>
+                    ? <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Needs price</span>
                     : picked.has(r.key)
                       ? <span className="px-3 text-sm font-semibold whitespace-nowrap text-green-700">Added ✓</span>
                       : <button onClick={() => add(r)} disabled={!department || (r.tracked && !serials)} className="rounded-sm border border-blue-700 px-3 py-1.5 text-sm font-bold whitespace-nowrap text-blue-700 hover:bg-blue-50 disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent">+ Add</button>}
@@ -213,7 +217,7 @@ export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
             </ul>
           </div>
           {isAdmin && rows.some((r) => r.stock <= 0 || r.skipped > 0) && (
-            <p className="mt-2 text-sm text-slate-500">Not ready items need every unit’s price and what each pack holds. <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Set them in Overall Inventory</a>.</p>
+            <p className="mt-2 text-sm text-slate-500">A unit is released once it has a price. <a href="#/inventory" className="font-semibold text-blue-700 hover:underline">Set prices in Overall Inventory</a>.</p>
           )}
         </div>
 

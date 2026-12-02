@@ -18,6 +18,10 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['POST', '/api/departments/d2/sales', false],
   ['POST', '/api/departments/d1/sales/many', true],
   ['POST', '/api/departments/d2/sales/many', false],
+  ['POST', '/api/departments/d1/count', true],
+  ['POST', '/api/departments/d2/count', false],
+  ['POST', '/api/departments/d1/undo', true],
+  ['POST', '/api/departments/d2/undo', false],
   ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],
   ['GET', '/api/items', false], // central inventory
