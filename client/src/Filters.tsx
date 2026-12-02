@@ -240,7 +240,7 @@ export function Tabs<K extends string>({ tabs, active, onChange }: { tabs: [K, s
 // The parent must be `relative`; the page shows them only where the right margin has room.
 export function BookmarkTabs<K extends string>({ tabs, active, onChange }: { tabs: [K, string][]; active: K; onChange: (k: K) => void }) {
   return (
-    <div className="absolute top-6 left-[calc(100%+2px)] h-[calc(100%-1.5rem)]">
+    <div className="absolute top-6 left-full h-[calc(100%-1.5rem)]">
       <div role="tablist" aria-orientation="vertical" className="sticky top-6 flex flex-col items-start gap-1.5">
         {tabs.map(([k, label]) => (
           <button
@@ -248,7 +248,7 @@ export function BookmarkTabs<K extends string>({ tabs, active, onChange }: { tab
             role="tab"
             aria-selected={k === active}
             onClick={() => onChange(k)}
-            className="rounded-r-md border-2 border-l-0 border-navy-900 bg-white px-1.5 py-4 font-display text-sm font-bold text-navy-900 [writing-mode:vertical-rl] transition-transform hover:translate-x-0.5 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-selected:-ml-0.5 aria-selected:bg-navy-900 aria-selected:px-2.5 aria-selected:text-white aria-selected:hover:translate-x-0"
+            className="rounded-r-md border-2 border-l-0 border-navy-900 bg-white px-1.5 py-4 font-display text-sm font-bold text-navy-900 [writing-mode:vertical-rl] transition-transform hover:translate-x-0.5 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none aria-selected:bg-navy-900 aria-selected:px-2.5 aria-selected:text-white aria-selected:hover:translate-x-0"
           >
             {label}
           </button>

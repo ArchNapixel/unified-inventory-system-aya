@@ -260,7 +260,7 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
   const name = department?.name ?? '…'
 
   return (
-    <section className="relative min-[1440px]:rounded-lg min-[1440px]:border-2 min-[1440px]:border-navy-900 min-[1440px]:p-5">
+    <section className="relative">
       <div className="mb-3">
         {!staff && <a href="#/departments" className="text-sm font-semibold text-blue-700 hover:underline">← Departments</a>}
         <h1 className="mt-1 font-display text-2xl font-bold">
