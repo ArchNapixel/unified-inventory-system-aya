@@ -23,6 +23,7 @@ export type Item = {
   brand: string // required, like type
   type: string
   low_stock_level: number | null // reorder level; null = use the low stock level in Settings
+  has_expiry: boolean // its stock comes with expiry dates (shared by the brand + type group)
   units: Unit[]
   created_at: string
   added_by: { username: string } | null
@@ -202,6 +203,7 @@ export type Settings = {
   health_watch_pct: number // % of a department's products that are LOW: the card turns amber at this,
   health_warn_pct: number // orange at this,
   health_critical_pct: number // and red at this
+  expiry_warn_days: number // departments that track expiry tag stock expiring within this many days
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.

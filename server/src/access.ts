@@ -16,5 +16,5 @@ export function departmentMayUse(method: string, path: string, departmentId: str
 export function encoderMayUse(method: string, path: string) {
   if (method === 'POST') return path === '/api/supply-in'
   if (method !== 'GET') return false
-  return path === '/api/settings' || path === '/api/items' || path === '/api/supply-in'
+  return path === '/api/settings' || path === '/api/items' || path === '/api/supply-in' || path === '/api/expiry-in-use'
 }

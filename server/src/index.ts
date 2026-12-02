@@ -1,7 +1,7 @@
 import express from 'express'
 import { createClient } from '@supabase/supabase-js'
 import { departmentMayUse, encoderMayUse } from './access.ts'
-import { amountError, considerationKeys, isoDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
+import { amountError, considerationKeys, isoDate, plainDate, maxListItems, maxLogin, maxPassword, num, text, tooLong, usernameError } from './validate.ts'
 
 const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 // Separate client for auth: signing in on `db` would swap its service-role key for the user's token.
@@ -62,11 +62,12 @@ type Settings = {
   health_watch_pct: number
   health_warn_pct: number
   health_critical_pct: number
+  expiry_warn_days: number
 }
 const settingsColumns = 'low_stock_level, units, default_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_department_name_length, max_department_code_length, max_search_length, login_max_attempts, login_lockout_minutes, '
-  + 'health_watch_pct, health_warn_pct, health_critical_pct'
+  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -276,7 +277,7 @@ const toItem = ({ units, ...item }: { units: UnitRow[] }) => ({
     ...u,
     price: u.price === null ? null : Number(u.price),
     contains: u.contains === null ? null : Number(u.contains),
-    stock: Number(stock.find((b) => b.department_id === null)?.quantity ?? 0),
+    stock: stock.filter((b) => b.department_id === null).reduce((sum, b) => sum + Number(b.quantity), 0),  // sum of its expiry batches
   })),
 })
 const item = async (id: string) => {
@@ -308,7 +309,8 @@ app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
   const limits = await getSettings()
-  const fields: { name?: string; product_code?: string; brand?: string; type?: string; low_stock_level?: number | null } = {}
+  const fields: { name?: string; product_code?: string; brand?: string; type?: string; low_stock_level?: number | null; has_expiry?: boolean } = {}
+  if ('has_expiry' in body) fields.has_expiry = body.has_expiry === true
   // Reorder level: blank = use the low stock level from Settings.
   if ('low_stock_level' in body) {
     const raw = typeof body.low_stock_level === 'number' ? String(body.low_stock_level) : text(body.low_stock_level) // text() drops numbers
@@ -434,7 +436,8 @@ type Movement = ReturnType<typeof toMovement> & { reversal: unknown }
 
 function toMovement({ lines, ...entry }: Entry) {
   const line = lines.find((l) => l.department_id === null) ?? lines[0]
-  const quantity = Number(line.quantity)
+  // A release or adjustment that spans expiry batches has one line per batch: add up this unit's lines at the place.
+  const quantity = lines.filter((l) => l.department_id === line.department_id && l.unit_id === line.unit_id).reduce((sum, l) => sum + Number(l.quantity), 0)
   return {
     ...entry,
     item_id: line.item_id,
@@ -524,7 +527,7 @@ app.get('/api/supply-in', async (_req, res) => {
 // holds ("1 box holds 20 pcs"), adding the smaller unit if new. Prices are never set here: admins set them in Edit item.
 // Returns { item, movement }.
 app.post('/api/supply-in', async (req, res) => {
-  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note } = req.body ?? {}
+  const { item_id, name, product_code, brand, type, unit, contains, inner_unit, quantity, supplier, note, has_expiry, expires_on } = req.body ?? {}
   const itemId = text(item_id)
   if (!itemId && !text(name)) return res.status(400).json({ error: 'Enter the item name.' })
   if (!itemId && !(text(brand) && text(type))) return res.status(400).json({ error: 'Enter the brand and type.' })
@@ -544,11 +547,14 @@ app.post('/api/supply-in', async (req, res) => {
   const holds = innerName ? num(contains) : null
   const badHolds = innerName && amountError(holds, limits.max_contents, { what: `how many ${innerName} are in 1 ${unitName}` })
   if (badHolds) return res.status(400).json({ error: badHolds })
+  const expiresOn = text(expires_on)
+  if (expiresOn && !plainDate(expiresOn)) return res.status(400).json({ error: 'Enter a valid expiry date.' })
   const decimalUnits = limits.decimal_units.map((u) => u.toLowerCase())
   const { data: entryId, error } = await db.rpc('receive_stock', {
     p_item_id: itemId, p_name: text(name), p_product_code: text(product_code), p_brand: text(brand), p_type: text(type), p_unit: unitName, p_decimals: decimalUnits.includes(unitName.toLowerCase()),
     p_contains: holds, p_inner_unit: innerName, p_inner_decimals: !!innerName && decimalUnits.includes(innerName.toLowerCase()),
     p_quantity: qty, p_supplier: text(supplier), p_note: text(note), p_user: res.locals.userId,
+    p_has_expiry: has_expiry === true, p_expires_on: expiresOn,
   }).setHeader(...actor(res))
   if (error) return send(res, { data: null, error })
   const m = await movement(entryId)
@@ -690,7 +696,7 @@ app.get('/api/departments', async (_req, res) => {
 // are the oldest one, which Open opens from.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, item:items(id, name, product_code, brand, type, low_stock_level, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, expires_on, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
@@ -700,21 +706,32 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   if (reversed.error) return send(res, reversed)
   const undone = new Set(reversed.data.map((r) => r.reverses))
   const deliveries = new Map<string, { deliveries: number; last_received_at: string | null }>()
+  const counted = new Set<string>() // a release spanning expiry batches has several lines for one unit: count it once
   for (const { unit_id, entry } of released.data as unknown as { unit_id: string; entry: { id: string; created_at: string } }[]) {
-    if (undone.has(entry.id)) continue
+    if (undone.has(entry.id) || counted.has(unit_id + entry.id)) continue
+    counted.add(unit_id + entry.id)
     const d = deliveries.get(unit_id) ?? { deliveries: 0, last_received_at: null }
     deliveries.set(unit_id, {
       deliveries: d.deliveries + 1,
       last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
     })
   }
+  type Batch = { expires_on: string | null; quantity: number }
   type Row = {
-    item_id: string; unit_id: string; quantity: number
-    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
+    item_id: string; unit_id: string; quantity: number; expires_on: string | null; batches: Batch[]
+    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
   const price = (p: number | null) => (p === null ? null : Number(p))
-  const rows = (stock.data as unknown as Row[]).sort((a, b) => (a.item?.created_at ?? '').localeCompare(b.item?.created_at ?? ''))
+  // One row per unit: its batches (one balance row each, by expiry date) added up.
+  const perUnit = new Map<string, Row>()
+  for (const b of stock.data as unknown as Row[]) {
+    const batch = { expires_on: b.expires_on, quantity: Number(b.quantity) }
+    const have = perUnit.get(b.unit_id)
+    if (!have) perUnit.set(b.unit_id, { ...b, quantity: batch.quantity, batches: [batch] })
+    else { have.quantity += batch.quantity; have.batches.push(batch) }
+  }
+  const rows = [...perUnit.values()].sort((a, b) => (a.item?.created_at ?? '').localeCompare(b.item?.created_at ?? ''))
   const merged = new Map<string, ReturnType<typeof toRow>>()
   function toRow({ unit, ...r }: Row) {
     const inner = r.item?.units.find((u) => u.id === unit.contains_unit_id)
@@ -738,13 +755,19 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     const into = merged.get(key)
     if (!into) { merged.set(key, row); continue }
     into.quantity += row.quantity
+    into.batches.push(...row.batches)
     into.deliveries += row.deliveries
     into.unit_ids.push(...row.unit_ids)
     into.codes.push(...row.codes)
     if (row.low_level !== null) into.low_level = into.low_level === null ? row.low_level : Math.min(into.low_level, row.low_level)
     if (row.last_received_at && (!into.last_received_at || row.last_received_at > into.last_received_at)) into.last_received_at = row.last_received_at
   }
-  res.json([...merged.entries()].map(([key, row]) => ({ key, ...row })))
+  // expires_on: the nearest date among the batches in stock (null = none has a date); has_expiry: the item's mark.
+  res.json([...merged.entries()].map(([key, row]) => ({
+    key, ...row,
+    expires_on: row.batches.map((b) => b.expires_on).filter((d): d is string => !!d).sort()[0] ?? null,
+    has_expiry: row.item?.has_expiry ?? false,
+  })))
 })
 
 // Everything that changed one department's stock, newest first: deliveries from central, openings, sales, uses and reversals,
@@ -939,8 +962,14 @@ app.get('/api/dashboard', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see the Master Dashboard.' })
   const { since } = req.query
   if (!isoDate(since)) return res.status(400).json({ error: 'Choose a valid period.' })
-  const { low_stock_level } = await getSettings()
-  send(res, await db.rpc('dashboard', { p_since: since, p_low: low_stock_level }))
+  const { low_stock_level, expiry_warn_days } = await getSettings()
+  send(res, await db.rpc('dashboard', { p_since: since, p_low: low_stock_level, p_expiry_days: expiry_warn_days }))
+})
+
+// Whether any active department tracks expiry dates: Supply In shows its expiry fields only then. Encoders may call it.
+app.get('/api/expiry-in-use', async (_req, res) => {
+  const { count, error } = await db.from('departments').select('id', { count: 'exact', head: true }).eq('active', true).contains('considerations', ['expiry'])
+  send(res, error ? { data: null, error } : { data: { in_use: (count ?? 0) > 0 }, error: null })
 })
 
 // Settings: every signed-in user reads them (their screens use them); only admins change them.
@@ -971,6 +1000,7 @@ const settingRanges = {
   health_watch_pct: ['Amber at', 1, 100],
   health_warn_pct: ['Orange at', 1, 100],
   health_critical_pct: ['Red at', 1, 100],
+  expiry_warn_days: ['Days before expiry to warn', 1, 365],
 } as const
 
 // Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.

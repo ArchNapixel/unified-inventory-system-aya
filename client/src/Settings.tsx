@@ -35,6 +35,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       },
       numberRow('max_quantity', 'Largest quantity per entry', 'The most one delivery, release, sale, use or opening can record, in any unit. Stops typos like 10000 for 100.', 1, 1_000_000_000),
       numberRow('max_contents', 'Most a pack can hold', 'The highest “1 box holds …” count.', 1, 1_000_000),
+      numberRow('expiry_warn_days', 'Days before expiry to warn', 'Departments that track expiry dates tag stock “Expires soon” this many days before its date, and count it on the dashboard.', 1, 365),
     ],
   },
   {

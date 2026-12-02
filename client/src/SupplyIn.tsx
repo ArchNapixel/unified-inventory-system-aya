@@ -134,6 +134,10 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
   const types = [...new Set((items ?? []).flatMap((i) => (i.type ? [i.type] : [])))].sort()
   const brandBox = useItemName('', brands)
   const typeBox = useItemName('', types)
+  // Expiry dates: asked only when the item is marked as having one, or (to mark it) while some department tracks them.
+  const [expiryInUse, setExpiryInUse] = useState(false)
+  const [markExpiry, setMarkExpiry] = useState(false)
+  useEffect(() => { api<{ in_use: boolean }>('/expiry-in-use').then((r) => setExpiryInUse(r.in_use), () => {}) }, [])
   const [typedUnit, setTypedUnit] = useState<string | null>(null) // null until the user types a unit; then the guess stops
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -160,6 +164,9 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     const held = u && i.units.find((x) => x.id === u.contains_unit_id)
     return u && held ? [{ contains: u.contains ?? 0, name: held.name }] : []
   })[0]
+  // Marked already: the item itself, or another item of its brand + type (the mark is shared by the group).
+  const marked = existing ? existing.has_expiry : (items ?? []).some((i) => i.has_expiry && inGroup(i))
+  const needsExpiry = marked || markExpiry
   const inline = field.replace('mt-1.5 w-full ', '')
   // A unit allows decimals (2.5 kg) when the item already says so, or for a new unit when Settings lists its name.
   const decimals = known ? known.decimals : settings.decimal_units.some((u) => u.toLowerCase() === unit.trim().toLowerCase())
@@ -180,7 +187,8 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
     setError('')
     const form = Object.fromEntries(new FormData(e.currentTarget))
     try {
-      onReceived(await post<Received>('/supply-in', existing ? { ...form, item_id: existing.id } : form), !existing)
+      const body = { ...form, has_expiry: markExpiry && !marked }
+      onReceived(await post<Received>('/supply-in', existing ? { ...body, item_id: existing.id } : body), !existing)
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -244,6 +252,18 @@ export function AddItemForm({ items, onReceived, onCancel }: FormProps) {
             />
           </div>
         </fieldset>
+      )}
+      {expiryInUse && !marked && (
+        <label className="mb-4 flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={markExpiry} onChange={(e) => setMarkExpiry(e.target.checked)} className="mt-0.5 size-4" />
+          <span><span className="font-semibold">This item has an expiry date</span><br /><span className="text-slate-500">Departments that track expiry will see it. Applies to every item of this brand and type.</span></span>
+        </label>
+      )}
+      {needsExpiry && (
+        <label className="mb-4 block text-sm font-semibold">
+          Expiry date
+          <input name="expires_on" type="date" required className={field} />
+        </label>
       )}
       <label className="mb-6 block text-sm font-semibold">
         Supplier <span className="font-normal text-slate-400">(optional)</span>

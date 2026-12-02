@@ -17,6 +17,9 @@ type DepartmentSummary = {
   sales: number
   uses: number
   last_delivery: string | null
+  tracks_expiry: boolean // the department has the 'expiry' consideration; only then are the next two shown
+  expiring: number // products with a batch expiring within Settings' days (expired ones included)
+  expired: number
 }
 type Overview = { central_value: number; departments: DepartmentSummary[] }
 
@@ -216,6 +219,15 @@ export default function Dashboard() {
                       <dt className="text-slate-500">Last delivery</dt>
                       <dd className="font-semibold tabular-nums">{d.last_delivery ? new Date(d.last_delivery).toLocaleDateString('en-CA') : 'None yet'}</dd>
                     </div>
+                    {d.tracks_expiry && (
+                      <div>
+                        <dt className="text-slate-500">Expiring soon</dt>
+                        <dd className="flex items-center gap-2 font-semibold tabular-nums">
+                          {count(d.expiring)}
+                          {d.expired > 0 && <span className="rounded-sm border border-red-700 bg-red-50 px-2 py-0.5 text-xs font-bold text-red-700">{count(d.expired)} expired</span>}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
                 </a>
               </li>

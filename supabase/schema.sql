@@ -23,6 +23,9 @@ create table items (
   -- Reorder level: the department LOW tag uses it; null = the low stock level in Settings. A product (brand + type)
   -- uses the lowest level among its items.
   low_stock_level integer check (low_stock_level >= 0),
+  -- Stock of this item carries an expiry date (batches, see stock_lines.expires_on). Shared by the brand + type group
+  -- (items_take_group_expiry, items_share_expiry). Departments with the 'expiry' consideration show it; others never do.
+  has_expiry boolean not null default false,
   created_by uuid references profiles(id),  -- set by the server
   created_at timestamptz not null default now(),
   constraint items_brand_type_check check (trim(brand) <> '' and trim(type) <> '')
@@ -253,6 +256,31 @@ end $$;
 create trigger items_join_group after update of brand, type on items
   for each row execute function item_joins_group();
 
+-- The expiry mark is shared by a brand + type group, like a price: an item that joins a group (new, or brand/type
+-- edited) takes the group's mark, and a direct change to the mark reaches the whole group. (Named so it fires after
+-- items_normalize, which tidies the brand and type this compares.)
+create function item_takes_group_expiry() returns trigger language plpgsql as $$
+declare
+  v_mark boolean;
+begin
+  select g.has_expiry into v_mark from items g
+    where g.id <> new.id and lower(g.brand) = lower(new.brand) and lower(g.type) = lower(new.type) limit 1;
+  if found then new.has_expiry := v_mark; end if;
+  return new;
+end $$;
+create trigger items_take_group_expiry before insert or update of brand, type on items
+  for each row execute function item_takes_group_expiry();
+
+create function item_shares_expiry() returns trigger language plpgsql as $$
+begin
+  if pg_trigger_depth() > 1 or old.has_expiry = new.has_expiry then return null; end if;
+  update items set has_expiry = new.has_expiry
+    where id <> new.id and lower(brand) = lower(new.brand) and lower(type) = lower(new.type);
+  return null;
+end $$;
+create trigger items_share_expiry after update of has_expiry on items
+  for each row execute function item_shares_expiry();
+
 -- Stock ledger. Every stock change is an entry (one action: a delivery, a release, a reversal) with lines
 -- (what it added to or took from each place). Entries and lines are never edited or deleted; mistakes are reversed.
 -- Items and departments with ledger lines can't be deleted (on delete restrict), so history stays complete.
@@ -287,6 +315,9 @@ create table stock_lines (
   department_id uuid references departments(id) on delete restrict,  -- the place; null = central inventory
   quantity numeric(14,3) not null check (quantity <> 0),             -- + adds stock at the place, − takes it away
   price numeric(12,2) check (price >= 0),  -- sales only: the price per unit when sold, so later price changes don't rewrite it
+  -- The batch the line belongs to: the expiry date its stock came in with; null = no date. Stock moves in batches,
+  -- earliest expiry first (take_stock); a unit's stock is the sum of its batches.
+  expires_on date,
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict
 );
 create index stock_lines_entry_idx on stock_lines (entry_id);
@@ -301,8 +332,9 @@ create table stock_balances (
   item_id uuid not null references items(id) on delete restrict,
   unit_id uuid not null,
   quantity numeric(14,3) not null default 0 check (quantity >= 0),
+  expires_on date,  -- one row per place, unit and batch (see stock_lines.expires_on)
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict,
-  unique nulls not distinct (department_id, unit_id)
+  unique nulls not distinct (department_id, unit_id, expires_on)
 );
 alter table stock_balances enable row level security;
 
@@ -323,7 +355,7 @@ begin
     raise exception '% can''t be split. Enter a whole number.', unit.name;
   end if;
   select quantity into v_current from stock_balances
-    where department_id is not distinct from new.department_id and unit_id = new.unit_id
+    where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on
     for update;
   if coalesce(v_current, 0) + new.quantity < 0 then
     raise exception 'Not enough stock: only % % of % at %.',
@@ -332,16 +364,46 @@ begin
   end if;
   -- Not an upsert: Postgres checks quantity >= 0 on the row an upsert proposes, so every decrease would fail.
   if v_current is null then
-    insert into stock_balances (department_id, item_id, unit_id, quantity) values (new.department_id, new.item_id, new.unit_id, new.quantity);
+    insert into stock_balances (department_id, item_id, unit_id, quantity, expires_on) values (new.department_id, new.item_id, new.unit_id, new.quantity, new.expires_on);
   else
     update stock_balances set quantity = quantity + new.quantity
-      where department_id is not distinct from new.department_id and unit_id = new.unit_id;
+      where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on;
   end if;
   return null;
 end $$;
 
 create trigger stock_lines_apply after insert on stock_lines
   for each row execute function apply_stock_line();
+
+-- Where p_quantity of a unit comes from at a place (null = central): its batches, earliest expiry first and stock
+-- with no date last, one row per batch used. Callers write a negative line per row, so stock with the nearest expiry
+-- always leaves first. Refuses when the place holds less, like apply_stock_line.
+create function take_stock(p_dept uuid, p_unit_id uuid, p_quantity numeric)
+returns table (batch_expires date, batch_qty numeric) language plpgsql as $$
+declare
+  b record;
+  v_left numeric := p_quantity;
+  v_have numeric;
+begin
+  for b in select s.expires_on, s.quantity from stock_balances s
+    where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id and s.quantity > 0
+    order by s.expires_on nulls last, s.id
+  loop
+    exit when v_left <= 0;
+    batch_expires := b.expires_on;
+    batch_qty := least(b.quantity, v_left);
+    v_left := v_left - batch_qty;
+    return next;
+  end loop;
+  if v_left > 0 then
+    select coalesce(sum(s.quantity), 0) into v_have from stock_balances s
+      where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id;
+    raise exception 'Not enough stock: only % % of % at %.',
+      fmt_qty(v_have), (select name from item_units where id = p_unit_id),
+      (select i.name from item_units u join items i on i.id = u.item_id where u.id = p_unit_id),
+      coalesce((select name from departments where id = p_dept), 'the central inventory');
+  end if;
+end $$;
 
 -- Ledger rows can never be changed or removed, even with the service role key, except by delete_item (below), which
 -- marks its own transaction to remove one item's whole history.
@@ -385,14 +447,19 @@ end $$;
 -- p_inner_unit + p_contains say what 1 of the unit holds ("1 box holds 20 pcs"), from whoever records the delivery;
 -- the smaller unit is added if new (p_inner_decimals, unpriced). Contents already set (on this item, or taken from its
 -- brand + type group) aren't changed here.
+-- p_has_expiry true marks the item (and its brand + type group) as one with expiry dates; the mark is never removed
+-- here (admins do it in Edit item). An item with the mark needs p_expires_on, which becomes the delivery's batch;
+-- for any other item the date is ignored.
 -- Everything saves together or not at all. Returns the entry id.
 create function receive_stock(
   p_item_id uuid, p_name text, p_product_code text, p_brand text, p_type text, p_unit text, p_decimals boolean,
   p_contains numeric, p_inner_unit text, p_inner_decimals boolean,
-  p_quantity numeric, p_supplier text, p_note text, p_user uuid
+  p_quantity numeric, p_supplier text, p_note text, p_user uuid,
+  p_has_expiry boolean default null, p_expires_on date default null
 ) returns uuid language plpgsql as $$
 declare
   v_item uuid := p_item_id;
+  v_expiry boolean;
   v_unit uuid;
   v_held uuid;
   v_inner uuid;
@@ -404,6 +471,9 @@ begin
     if coalesce(trim(p_brand), '') = '' or coalesce(trim(p_type), '') = '' then raise exception 'Enter the brand and type.'; end if;
     insert into items (name, product_code, brand, type, created_by) values (p_name, p_product_code, p_brand, p_type, p_user) returning id into v_item;
   end if;
+  if p_has_expiry then update items set has_expiry = true where id = v_item and not has_expiry; end if;
+  select has_expiry into v_expiry from items where id = v_item;
+  if v_expiry and p_expires_on is null then raise exception 'Enter the expiry date.'; end if;
   select id into v_unit from item_units where item_id = v_item and lower(name) = lower(trim(p_unit));
   if v_unit is null then
     insert into item_units (item_id, name, decimals) values (v_item, trim(p_unit), p_decimals) returning id into v_unit;
@@ -436,7 +506,8 @@ begin
   end if;
 
   insert into stock_entries (kind, supplier, note, created_by) values ('receive', p_supplier, p_note, p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, quantity) values (v_entry, v_item, v_unit, p_quantity);
+  insert into stock_lines (entry_id, item_id, unit_id, quantity, expires_on)
+    values (v_entry, v_item, v_unit, p_quantity, case when v_expiry then p_expires_on end);
   return v_entry;
 end $$;
 
@@ -462,6 +533,7 @@ declare
   dept departments;
   v_missing text;
   v_entry uuid;
+  b record;
 begin
   if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
   select * into unit from item_units where id = p_unit_id;
@@ -474,9 +546,12 @@ begin
     raise exception '% isn''t ready to release: set %.', (select name from items where id = unit.item_id), v_missing;
   end if;
   insert into stock_entries (kind, department_id, note, created_by) values ('release', p_department_id, p_note, p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity) values
-    (v_entry, unit.item_id, unit.id, null, -p_quantity),
-    (v_entry, unit.item_id, unit.id, p_department_id, p_quantity);
+  -- Earliest expiry first: a release spanning batches has a pair of lines per batch.
+  for b in select * from take_stock(null, unit.id, p_quantity) loop
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on) values
+      (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires),
+      (v_entry, unit.item_id, unit.id, p_department_id, b.batch_qty, b.batch_expires);
+  end loop;
   return v_entry;
 end $$;
 
@@ -515,8 +590,8 @@ begin
   end if;
   insert into stock_entries (kind, department_id, note, reverses, created_by)
     values ('reverse', original.department_id, trim(p_reason), original.id, p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-    select v_entry, item_id, unit_id, department_id, -quantity from stock_lines where entry_id = original.id order by id;
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
+    select v_entry, item_id, unit_id, department_id, -quantity, expires_on from stock_lines where entry_id = original.id order by id;
   return v_entry;
 end $$;
 
@@ -532,6 +607,9 @@ declare
   inner_unit item_units;
   v_actual numeric;
   v_entry uuid;
+  b record;
+  v_pieces numeric;
+  v_here numeric;
 begin
   if p_count is null or p_count <= 0 then raise exception 'Enter how many to open.'; end if;
   select * into unit from item_units where id = p_unit_id;
@@ -558,12 +636,19 @@ begin
 
   insert into stock_entries (kind, department_id, note, created_by)
     values ('open', p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-    values (v_entry, unit.item_id, unit.id, p_department_id, -p_count);
-  if v_actual > 0 then
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-      values (v_entry, unit.item_id, inner_unit.id, p_department_id, v_actual);
-  end if;
+  -- Packs come from the earliest-expiring batch first, and their pieces keep that batch's expiry date. A short count
+  -- (p_actual) comes off the later batches.
+  v_pieces := v_actual;
+  for b in select * from take_stock(p_department_id, unit.id, p_count) loop
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
+      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, b.batch_expires);
+    v_here := least(v_pieces, b.batch_qty * unit.contains);
+    if v_here > 0 then
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
+        values (v_entry, unit.item_id, inner_unit.id, p_department_id, v_here, b.batch_expires);
+      v_pieces := v_pieces - v_here;
+    end if;
+  end loop;
   return v_entry;
 end $$;
 
@@ -576,6 +661,7 @@ declare
   unit item_units;
   v_price numeric;
   v_entry uuid;
+  b record;
 begin
   if p_kind is null or p_kind not in ('sale', 'use') then raise exception 'Choose whether this was sold or used.'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
@@ -592,8 +678,10 @@ begin
   end if;
   insert into stock_entries (kind, department_id, note, created_by)
     values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price)
-    values (v_entry, unit.item_id, unit.id, p_department_id, -p_quantity, v_price);
+  for b in select * from take_stock(p_department_id, unit.id, p_quantity) loop
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on)
+      values (v_entry, unit.item_id, unit.id, p_department_id, -b.batch_qty, v_price, b.batch_expires);
+  end loop;
   return v_entry;
 end $$;
 
@@ -608,6 +696,7 @@ declare
   v_have numeric;
   v_take numeric;
   v_entry uuid;
+  b record;
 begin
   if p_kind is null or p_kind not in ('sale', 'use') then raise exception 'Choose whether this was sold or used.'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
@@ -626,8 +715,10 @@ begin
     if p_kind = 'sale' and v_unit.price is null then
       raise exception '% (%) has no price yet. Ask the owner to set one before selling it.', (select name from items where id = v_unit.item_id), v_unit.name;
     end if;
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price)
-      values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -v_take, case when p_kind = 'sale' then v_unit.price end);
+    for b in select * from take_stock(p_department_id, v_unit.id, v_take) loop
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, expires_on)
+        values (v_entry, v_unit.item_id, v_unit.id, p_department_id, -b.batch_qty, case when p_kind = 'sale' then v_unit.price end, b.batch_expires);
+    end loop;
     v_left := v_left - v_take;
   end loop;
   if v_left > 0 then
@@ -644,19 +735,28 @@ declare
   unit item_units;
   v_current numeric;
   v_entry uuid;
+  b record;
 begin
   if coalesce(trim(p_reason), '') = '' then raise exception 'Enter the reason for the adjustment.'; end if;
   if p_counted is null or p_counted < 0 then raise exception 'Enter the count found (0 or more).'; end if;
   select * into unit from item_units where id = p_unit_id;
   if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
-  select quantity into v_current from stock_balances where department_id is null and unit_id = p_unit_id for update;
-  v_current := coalesce(v_current, 0);
+  perform 1 from stock_balances where department_id is null and unit_id = p_unit_id for update;
+  select coalesce(sum(quantity), 0) into v_current from stock_balances where department_id is null and unit_id = p_unit_id;
   if p_counted = v_current then
     raise exception 'The count matches the % % on record. Nothing to adjust.', fmt_qty(v_current), unit.name;
   end if;
   insert into stock_entries (kind, note, created_by) values ('adjust', trim(p_reason), p_user) returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-    values (v_entry, unit.item_id, unit.id, null, p_counted - v_current);
+  -- More than on record: the extra has no known expiry date. Fewer: taken from the earliest-expiring batches.
+  if p_counted > v_current then
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
+      values (v_entry, unit.item_id, unit.id, null, p_counted - v_current);
+  else
+    for b in select * from take_stock(null, unit.id, v_current - p_counted) loop
+      insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on)
+        values (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires);
+    end loop;
+  end if;
   return v_entry;
 end $$;
 
@@ -665,11 +765,13 @@ end $$;
 -- the department page; it's low when its largest unit in stock (bulk units first, then by name) is at or under the
 -- lowest reorder level among its items, or p_low where none has one. Sales (₱ from the price saved on
 -- each line, and how many), uses and the last delivery leave out reversed entries; sales and uses count from p_since.
+-- A department with the 'expiry' consideration also gets how many of its products have a batch that is expired
+-- (expired) or expires within p_expiry_days (expiring, expired ones included).
 -- Only the server (service role) may call it.
-create function dashboard(p_since timestamptz, p_low numeric) returns json language sql stable set search_path = public as $$
+create function dashboard(p_since timestamptz, p_low numeric, p_expiry_days integer) returns json language sql stable set search_path = public as $$
   with stock as (
     select b.department_id, lower(i.brand || '|' || i.type) as product, b.quantity, b.quantity * coalesce(u.price, 0) as value,
-      i.low_stock_level as level, u.contains is null as loose, u.name as unit
+      i.low_stock_level as level, u.contains is null as loose, u.name as unit, b.expires_on
     from stock_balances b join items i on i.id = b.item_id join item_units u on u.id = b.unit_id
     where b.quantity > 0
   ),
@@ -691,6 +793,9 @@ create function dashboard(p_since timestamptz, p_low numeric) returns json langu
     'central_value', (select coalesce(sum(value), 0) from stock where department_id is null),
     'departments', coalesce((select json_agg(x order by x.name) from (
       select d.id, d.name, d.code,
+        'expiry' = any(d.considerations) as tracks_expiry,
+        (select count(distinct s.product) from stock s where s.department_id = d.id and s.expires_on <= current_date + p_expiry_days) as expiring,
+        (select count(distinct s.product) from stock s where s.department_id = d.id and s.expires_on < current_date) as expired,
         (select coalesce(sum(value), 0) from stock s where s.department_id = d.id) as stock_value,
         (select count(*) from products p where p.department_id = d.id) as products,
         (select count(*) from products p where p.department_id = d.id and p.low) as low,
@@ -703,8 +808,8 @@ create function dashboard(p_since timestamptz, p_low numeric) returns json langu
     ) x), '[]')
   )
 $$;
-revoke execute on function dashboard(timestamptz, numeric) from public, anon, authenticated;
-grant execute on function dashboard(timestamptz, numeric) to service_role;
+revoke execute on function dashboard(timestamptz, numeric, integer) from public, anon, authenticated;
+grant execute on function dashboard(timestamptz, numeric, integer) to service_role;
 
 -- App settings: business values (thresholds, limits, lists, defaults, currency) that admins change on the Settings page.
 -- Exactly one row. Changes are recorded in the audit log.
@@ -746,6 +851,8 @@ create table settings (
   health_watch_pct integer not null default 50 check (health_watch_pct between 1 and 100),
   health_warn_pct integer not null default 70 check (health_warn_pct between 1 and 100),
   health_critical_pct integer not null default 90 check (health_critical_pct between 1 and 100),
+  -- Departments that track expiry dates tag stock expiring within this many days "Expires soon".
+  expiry_warn_days integer not null default 30 check (expiry_warn_days between 1 and 365),
   constraint settings_health_order_check check (health_watch_pct < health_warn_pct and health_warn_pct < health_critical_pct)
 );
 alter table settings enable row level security;

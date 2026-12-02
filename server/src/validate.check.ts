@@ -1,6 +1,6 @@
 // Self-check for validate.ts: the stress-test inputs from the input audit. Run: node src/validate.check.ts (in server/)
 import assert from 'node:assert/strict'
-import { amountError, isoDate, num, text, tooLong, usernameError } from './validate.ts'
+import { amountError, isoDate, num, plainDate, text, tooLong, usernameError } from './validate.ts'
 
 // text: blanks become null; hidden characters go; what people type stays as plain text.
 for (const blank of ['', '   ', '\t\t', '\n\n', '​', null, undefined, 5, ['a'], { a: 1 }]) assert.equal(text(blank), null, String(blank))
@@ -48,5 +48,9 @@ assert.equal(isoDate('2026-03-01T16:00:00.000Z'), '2026-03-01T16:00:00.000Z')
 assert.equal(isoDate('2099-12-31T16:00:00.000Z'), '2099-12-31T16:00:00.000Z')
 for (const bad of ['2026-02-30T00:00:00.000Z', '0000-00-00', '2026-02-30', 'abc', '', ['2026-03-01T16:00:00.000Z'], null])
   assert.equal(isoDate(bad), null, String(bad))
+
+// plainDate: a real calendar date as <input type="date"> sends it.
+assert.equal(plainDate('2027-03-31'), true)
+for (const bad of ['2027-02-30', '2027-13-01', '27-03-31', '2027-3-1', '', 'tomorrow', '2027-03-31T00:00:00Z']) assert.equal(plainDate(bad), false, bad)
 
 console.log('validate.ts: all checks passed')

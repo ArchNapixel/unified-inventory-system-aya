@@ -252,6 +252,51 @@ begin
     end;
   end;
 
+  -- Expiry dates: stock moves in batches, earliest expiry first; the mark is shared by the brand + type group.
+  declare
+    tin uuid;
+    tin_box uuid;
+    tin_pc uuid;
+    tin2 uuid;
+    r uuid;
+  begin
+    received := receive_stock(null, '__ledger check tin', null, '__Check', 'Ledger Tin', 'box', false, 10, 'pc', false, 5, null, null, null, true, current_date + 60);
+    select item_id, unit_id into tin, tin_box from stock_lines where entry_id = received;
+    select id into tin_pc from item_units where item_id = tin and name = 'pc';
+    assert (select has_expiry from items where id = tin), 'the delivery marked the item as having an expiry date';
+    begin
+      perform receive_stock(tin, null, null, null, null, 'box', false, null, null, null, 1, null, null, null);
+      raise exception 'a marked item without an expiry date should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Enter the expiry date.' then raise; end if;
+    end;
+    perform receive_stock(tin, null, null, null, null, 'box', false, null, null, null, 4, null, null, null, null, current_date + 10);
+    assert (select count(*) from stock_balances where unit_id = tin_box and department_id is null) = 2, 'two deliveries with different dates are two batches';
+    update item_units set price = 5 where item_id = tin;
+
+    -- A release takes the nearest date first and spans batches: 6 box = 4 (in 10 days) + 2 (in 60 days).
+    r := release_stock(tin_box, 6, dept, null, null);
+    assert (select quantity from stock_balances where unit_id = tin_box and department_id = dept and expires_on = current_date + 10) = 4
+      and (select quantity from stock_balances where unit_id = tin_box and department_id = dept and expires_on = current_date + 60) = 2
+      and (select quantity from stock_balances where unit_id = tin_box and department_id is null) = 3, 'a release takes the earliest batch first, then the next';
+
+    -- Opening a box takes the earliest batch's box, and its pieces keep that date.
+    perform open_pack(dept, tin_box, 5, null, null, null);
+    assert (select quantity from stock_balances where unit_id = tin_pc and department_id = dept and expires_on = current_date + 10) = 40
+      and (select quantity from stock_balances where unit_id = tin_pc and department_id = dept and expires_on = current_date + 60) = 10, 'pieces keep the expiry date of the box they came from';
+
+    -- Reversing the release puts each batch back under its own date.
+    reversal := reverse_entry(r, 'check', null);
+    assert (select quantity from stock_balances where unit_id = tin_box and department_id is null and expires_on = current_date + 10) = 4, 'a reversal returns each batch under its date';
+
+    -- A second item of the same brand + type takes the group's mark.
+    received := receive_stock(null, '__ledger check tin 2', null, '__check', 'ledger tin', 'box', false, null, null, null, 1, null, null, null, null, current_date + 5);
+    select item_id into tin2 from stock_lines where entry_id = received;
+    assert (select has_expiry from items where id = tin2), 'a new item joining a marked group is marked';
+    update items set has_expiry = false where id = tin;
+    assert not (select has_expiry from items where id = tin2), 'unmarking one item reaches the group';
+  end;
+
   -- Deleting the item removes its whole history and its stock everywhere; other ledger rows stay locked.
   perform delete_item(pen);
   assert not exists (select 1 from stock_lines where item_id = pen) and not exists (select 1 from stock_balances where item_id = pen)

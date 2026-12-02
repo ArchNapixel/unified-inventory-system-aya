@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, money, post, settings, type Department, useChanges } from './api'
+import { api, hasConsideration, money, post, settings, type Department, useChanges } from './api'
 import { Price } from './ItemTable'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from './Reversal'
 import { qty } from './units'
@@ -21,6 +21,7 @@ type StockRow = {
   quantity: number
   deliveries: number
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
+  expires_on: string | null // the nearest expiry date among its batches in stock; null = none has a date
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
   // The smaller unit this one opens into and its price here; null until the admin sets what 1 holds.
   opens_into: { name: string; price: number | null } | null
@@ -109,15 +110,28 @@ const statusStyle: Record<Status, { label: string; badge: string; bar: string }>
 const lastReceived = (p: Product) =>
   p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
 
+// Expiry dates, shown only by departments with the 'expiry' consideration. A product's date is the nearest of its
+// batches' (the stock that goes first); "soon" is within Settings' days.
+const dayOffset = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA')
+type Expiry = 'expired' | 'soon'
+const expiryOf = (date: string | null): Expiry | null =>
+  !date ? null : date < dayOffset(0) ? 'expired' : date <= dayOffset(settings.expiry_warn_days) ? 'soon' : null
+const productExpiry = (p: Product) => p.rows.map((r) => r.expires_on).filter((d): d is string => !!d).sort()[0] ?? null
+const expiryStyle: Record<Expiry, { label: string; badge: string }> = {
+  expired: { label: 'Expired', badge: `${pill} border-red-700 bg-red-50 text-red-700` },
+  soon: { label: 'Expires soon', badge: `${pill} border-amber-700 bg-amber-50 text-amber-800` },
+}
+
 // Sortable columns. Qty sorts by the product's smallest unit count, so the emptiest come first; Status puts
 // No Stock, then Low, then Available.
-type SortKey = 'product' | 'status' | 'qty' | 'last'
+type SortKey = 'product' | 'status' | 'qty' | 'last' | 'expiry'
 const statusRank: Record<Status, number> = { out: 0, low: 1, ok: 2 }
 const sortValue: Record<SortKey, (p: Product) => string | number> = {
   product: (p) => `${p.type} ${p.brand}`,
   status: (p) => statusRank[statusOf(p)],
   qty: (p) => Math.min(...p.rows.map((r) => r.quantity)),
   last: (p) => lastReceived(p) ?? '',
+  expiry: (p) => productExpiry(p) ?? '9999-12-31', // no date sorts last
 }
 function sortProducts(products: Product[], { key, desc }: { key: SortKey; desc: boolean }) {
   return products.sort((a, b) => {
@@ -146,13 +160,14 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
-  const filter = useFilters({ q: '', stock: '', price: '', brand: '', type: '', from: '', to: '' })
+  const filter = useFilters({ q: '', stock: '', price: '', expiry: '', brand: '', type: '', from: '', to: '' })
   const historyFilter = useFilters({ q: '', kind: '', from: '', to: '' })
   const hf = historyFilter.filters
   const { filters: f, clear } = filter
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
 
+  const track = hasConsideration(department, 'expiry')
   // Stock and history change together (an opening touches both), so they're always reloaded together.
   function load() {
     const fail = (e: Error) => setError(e.message)
@@ -186,7 +201,12 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
     && inDateRange(r.last_received_at ?? '', f.from, f.to))
   const allProducts = stock ? toProducts(stock) : []
   const productCount = allProducts.length
-  const products = sortProducts(toProducts(shownRows ?? []).filter((p) => !f.stock || statusOf(p) === f.stock), sort)
+  const expiryView = (p: Product, view: string) => {
+    const e = expiryOf(productExpiry(p))
+    return view === 'expiring' ? !!e : e === view
+  }
+  const products = sortProducts(toProducts(shownRows ?? []).filter((p) => (!f.stock || statusOf(p) === f.stock) && (!track || !f.expiry || expiryView(p, f.expiry))), sort)
+  const expiringCount = allProducts.filter((p) => expiryOf(productExpiry(p))).length
   const lowCount = allProducts.filter((p) => statusOf(p) === 'low').length
   // Quick views above the table: each sets the Stock and Price filters, so they show as chips like any filter.
   const showView = (stockView: string, price: string) => filter.setFilters((x) => ({ ...x, stock: stockView, price }))
@@ -236,12 +256,17 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         </h1>
       </div>
 
-      <div className="mb-3 grid gap-3 sm:grid-cols-3">
+      <div className={`mb-3 grid gap-3 ${track ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
         <div className={card}>{stat('Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…')}</div>
         {/* Clicking it shows just the low products in the Stock tab. */}
         <button onClick={() => { setTab('stock'); showView('low', '') }} title="Show low stock" className={`${card} hover:border-slate-400 ${focus}`}>
           {stat('Low stock',stock ? lowCount.toLocaleString('en-US') : '…')}
         </button>
+        {track && (
+          <button onClick={() => { setTab('stock'); filter.setFilters((x) => ({ ...x, stock: '', price: '', expiry: 'expiring' })) }} title="Show expired and expiring products" className={`${card} hover:border-slate-400 ${focus}`}>
+            {stat('Expiring soon', stock ? expiringCount.toLocaleString('en-US') : '…')}
+          </button>
+        )}
         <div className={card}>{stat('Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…')}</div>
       </div>
 
@@ -273,6 +298,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
           { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
+          ...(track ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon']] as [string, string][] }] : []),
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
       />
@@ -287,6 +313,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               {sortHead('qty', 'Qty', true)}
               <th className={`${cell} text-right font-bold`}>Price</th>
               {sortHead('last', 'Last received')}
+              {track && sortHead('expiry', 'Expires')}
               <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -295,6 +322,8 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
               const status = statusStyle[statusOf(p)]
               const openable = p.rows.some(canOpen)
               const last = lastReceived(p)
+              const expires = productExpiry(p)
+              const expiry = expiryOf(expires)
               return (
                 <tr key={p.key} className="border-t border-navy-100 align-top hover:bg-navy-50/40">
                   {/* A coloured edge marks low and empty products while scanning. */}
@@ -315,6 +344,11 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   <td className={`${cell} whitespace-nowrap tabular-nums`}>
                     {last ? day(last) : '—'}
                   </td>
+                  {track && (
+                    <td className={`${cell} whitespace-nowrap tabular-nums`}>
+                      {expires ?? '—'} {expiry && <span className={expiryStyle[expiry].badge}>{expiryStyle[expiry].label}</span>}
+                    </td>
+                  )}
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     {/* Sell and Use are switched off for now: SaleForm and kinds 'sale'/'use' stay, so either can come back as one button:
                         <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button> */}
@@ -332,7 +366,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
             })}
             {stock && products.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={track ? 7 : 6} className="px-4 py-6 text-center text-slate-500">
                   {stock.length
                     ? <NoMatches onClear={clear} />
                     : staff ? `No stock has been released to ${name} yet.`
@@ -340,7 +374,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                 </td>
               </tr>
             )}
-            {!stock && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
+            {!stock && !error && <tr><td colSpan={track ? 7 : 6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>

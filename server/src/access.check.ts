@@ -20,6 +20,7 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/supply-in', false],
   ['GET', '/api/items/x/movements', false],
   ['GET', '/api/audit-log', false],
+  ['GET', '/api/expiry-in-use', false],
   ['GET', '/api/accounts', false],
   ['POST', '/api/supply-out', false], // read-only
   ['PATCH', '/api/settings', false],
@@ -40,6 +41,7 @@ const encoderCases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/settings', true],
   ['GET', '/api/items', true], // the Add item form looks items up
   ['GET', '/api/supply-in', true],
+  ['GET', '/api/expiry-in-use', true], // Add item shows its expiry fields only when a department tracks expiry
   ['POST', '/api/supply-in', true],
   ['GET', '/api/movements', false],
   ['GET', '/api/items/x/movements', false], // Item Record
