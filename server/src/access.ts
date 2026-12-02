@@ -6,7 +6,7 @@ export function departmentMayUse(method: string, path: string, departmentId: str
   // Its product catalog: categories and items, added, changed and deleted by id.
   const catalogRow = new RegExp(`^${own}/catalog/(categories|items)/[^/]+$`)
   if (method === 'PATCH' || method === 'DELETE') return catalogRow.test(path)
-  if (method === 'POST') return path === `${own}/open` || path === `${own}/sales` // opening packs, sales and use
+  if (method === 'POST') return path === `${own}/open` || path === `${own}/sales` || path === `${own}/sales/many` // opening packs, sales and use
     || path === `${own}/catalog/categories` || path === `${own}/catalog/items`
   if (method !== 'GET') return false
   return path === '/api/settings'

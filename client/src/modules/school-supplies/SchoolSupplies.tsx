@@ -6,12 +6,13 @@ import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../.
 import { qty } from '../../units'
 import { BookmarkTabs, distinct, FilterBar, type FilterField, inDateRange, matches, NoMatches, Pager, Tabs, useFilters, usePage } from '../../Filters'
 import Catalog from './Catalog'
+import Sell from './Sell'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 
 // One row per product and unit: items with the same brand + type are merged ("Faber-Castell Dust-Free Eraser · pcs",
 // stock summed), so boxes from different deliveries don't stack up as separate rows. Boxes and loose pieces of the same
 // product stay separate rows.
-type StockRow = {
+export type StockRow = {
   key: string
   name: string // brand + type, or the item's name when it has none
   codes: string[] // product codes of the merged items
@@ -39,7 +40,7 @@ type StockRow = {
 }
 
 // Something that changed this department's stock, with only its lines here.
-type HistoryEntry = {
+export type HistoryEntry = {
   id: string
   kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use'
   note: string | null
@@ -235,8 +236,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  const [tab, setTab] = useState<'stock' | 'catalog' | 'history'>('stock')
-  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['history', 'History']]
+  const [tab, setTab] = useState<'stock' | 'catalog' | 'sell' | 'history'>('stock')
+  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -377,12 +378,6 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
                   })()}
                   <td className={`${cell} text-right whitespace-nowrap`}>
                     <div className="-my-1 flex justify-end gap-1">
-                      <button
-                        onClick={() => setSelling({ product: p, kind: 'sale' })}
-                        disabled={!p.rows.some((r) => r.unit.price !== null && r.quantity > 0)}
-                        title={p.rows.some((r) => r.unit.price !== null && r.quantity > 0) ? undefined : 'Nothing here has a price yet'}
-                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
-                      >Sell</button>
                       <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
                       <button
                         onClick={() => setOpening(p)}
@@ -417,6 +412,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       </>)}
 
       {tab === 'catalog' && <Catalog departmentId={id} products={stock ? allProducts : null} />}
+
+      {tab === 'sell' && <Sell departmentId={id} departmentName={name} stock={stock} history={history} onDone={changed} />}
 
       {tab === 'history' && (<>
       {history?.length === 0 ? (

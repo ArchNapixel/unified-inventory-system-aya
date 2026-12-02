@@ -670,6 +670,30 @@ app.post('/api/departments/:id/sales', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
+// The Sell tab's list: several products sold or used at once, a line { unit_ids, quantity } per merged row. One entry
+// per line, all saved together or none (record_sales_many). Same access as a single sale. Returns { count }.
+app.post('/api/departments/:id/sales/many', async (req, res) => {
+  const { role, department } = res.locals
+  if (role !== 'admin' && !(role === 'department' && department === req.params.id))
+    return res.status(403).json({ error: 'Only admins and the department’s own staff can record sales.' })
+  const { lines, kind, note } = req.body ?? {}
+  if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to the list.' })
+  if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Record up to ${n(maxReleaseLines)} lines at a time. Split the list and record the rest after.` })
+  const clean = lines.map((l) => ({ unit_ids: Array.isArray(l?.unit_ids) ? (l.unit_ids as unknown[]).map(text) : [], quantity: num(l?.quantity) }))
+  if (clean.some((l) => !l.unit_ids.length || l.unit_ids.length > maxReleaseLines || l.unit_ids.some((id) => !id)))
+    return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
+  const unitIds = clean.flatMap((l) => l.unit_ids)
+  if (new Set(unitIds).size < unitIds.length) return res.status(400).json({ error: 'An item is on the list twice. Refresh the page and try again.' })
+  const limits = await getSettings()
+  const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean) ?? tooLong(['the note', text(note), limits.max_note_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('record_sales_many', {
+    p_department_id: req.params.id, p_lines: clean, p_kind: kind, p_note: text(note), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { count: (data as string[]).length }, error })
+})
+
 // The in-stock serial numbers of a place (null = central), all of them: read in pages of 1,000, the most the database returns.
 async function serialsAt(department: string | null) {
   const rows: { id: string; serial: string; unit_id: string; item_id: string }[] = []
