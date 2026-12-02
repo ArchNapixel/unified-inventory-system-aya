@@ -20,6 +20,9 @@ create table items (
   -- there) and share each unit's price and pack contents (see share_with_group). Required.
   brand text not null,
   type text not null,
+  -- Reorder level: the department LOW tag uses it; null = the low stock level in Settings. A product (brand + type)
+  -- uses the lowest level among its items.
+  low_stock_level integer check (low_stock_level >= 0),
   created_by uuid references profiles(id),  -- set by the server
   created_at timestamptz not null default now(),
   constraint items_brand_type_check check (trim(brand) <> '' and trim(type) <> '')
@@ -631,17 +634,25 @@ end $$;
 
 -- Master Dashboard: central stock value and one summary per active department, the same for every department.
 -- Stock value is on hand × the unit's current price (unpriced units count as 0). A product is a brand + type, as on
--- the department page; it's low when any unit it has in stock is at or under p_low. Sales (₱ from the price saved on
+-- the department page; it's low when its largest unit in stock (bulk units first, then by name) is at or under the
+-- lowest reorder level among its items, or p_low where none has one. Sales (₱ from the price saved on
 -- each line, and how many), uses and the last delivery leave out reversed entries; sales and uses count from p_since.
 -- Only the server (service role) may call it.
 create function dashboard(p_since timestamptz, p_low numeric) returns json language sql stable set search_path = public as $$
   with stock as (
-    select b.department_id, lower(i.brand || '|' || i.type) as product, b.quantity, b.quantity * coalesce(u.price, 0) as value
+    select b.department_id, lower(i.brand || '|' || i.type) as product, b.quantity, b.quantity * coalesce(u.price, 0) as value,
+      i.low_stock_level as level, u.contains is null as loose, u.name as unit
     from stock_balances b join items i on i.id = b.item_id join item_units u on u.id = b.unit_id
     where b.quantity > 0
   ),
   products as (
-    select department_id, product, bool_or(quantity <= p_low) as low from stock where department_id is not null group by 1, 2
+    select department_id, product,
+      -- Units of the same name at different items add up, as on the department page.
+      (array_agg(total order by loose, unit))[1] <= coalesce(min(level), p_low) as low
+    from (
+      select department_id, product, unit, loose, sum(quantity) as total, min(level) as level
+      from stock where department_id is not null group by 1, 2, 3, 4
+    ) s group by 1, 2
   ),
   live as (
     select e.* from stock_entries e

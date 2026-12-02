@@ -304,7 +304,20 @@ app.patch('/api/items/:id', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can edit items and set prices.' })
   const body = req.body ?? {}
   const limits = await getSettings()
-  const fields: { name?: string; product_code?: string; brand?: string; type?: string } = {}
+  const fields: { name?: string; product_code?: string; brand?: string; type?: string; low_stock_level?: number | null } = {}
+  // Reorder level: blank = use the low stock level from Settings.
+  if ('low_stock_level' in body) {
+    const raw = typeof body.low_stock_level === 'number' ? String(body.low_stock_level) : text(body.low_stock_level) // text() drops numbers
+    const [label, min, max] = settingRanges.low_stock_level
+    if (!raw) fields.low_stock_level = null
+    else {
+      const level = Number(raw)
+      if (!Number.isInteger(level) || level < min || level > max) {
+        return res.status(400).json({ error: `Reorder level must be a whole number from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}, or blank to use the ${label.toLowerCase()} in Settings.` })
+      }
+      fields.low_stock_level = level
+    }
+  }
   if ('name' in body) {
     const name = text(body.name)
     if (!name) return res.status(400).json({ error: 'Enter the item name.' })
@@ -630,7 +643,7 @@ app.get('/api/departments', async (_req, res) => {
 // are the oldest one, which Open opens from.
 app.get('/api/departments/:id/stock', async (req, res) => {
   const stock = await db.from('stock_balances')
-    .select('item_id, unit_id, quantity, item:items(id, name, product_code, brand, type, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
+    .select('item_id, unit_id, quantity, item:items(id, name, product_code, brand, type, low_stock_level, created_at, units:item_units(id, name, decimals, price)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
     .eq('department_id', req.params.id).gt('quantity', 0)
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
@@ -650,7 +663,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   }
   type Row = {
     item_id: string; unit_id: string; quantity: number
-    item: { name: string; product_code: string | null; brand: string | null; type: string | null; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
+    item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; created_at: string; units: { id: string; name: string; price: number | null }[] } | null
     unit: { name: string; price: number | null; contains: number | null; contains_unit_id: string | null; decimals: boolean }
   }
   const price = (p: number | null) => (p === null ? null : Number(p))
@@ -664,6 +677,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
       name: grouped ? `${r.item!.brand} ${r.item!.type}` : r.item?.name ?? '—',
       codes: r.item?.product_code ? [r.item.product_code] : [] as string[],
       unit_ids: [r.unit_id],
+      low_level: r.item?.low_stock_level ?? null, // the lowest of the merged items' reorder levels
       open_max: Number(r.quantity),
       opens_into: inner ? { name: inner.name, price: price(inner.price) } : null,
       quantity: Number(r.quantity),
@@ -680,6 +694,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
     into.deliveries += row.deliveries
     into.unit_ids.push(...row.unit_ids)
     into.codes.push(...row.codes)
+    if (row.low_level !== null) into.low_level = into.low_level === null ? row.low_level : Math.min(into.low_level, row.low_level)
     if (row.last_received_at && (!into.last_received_at || row.last_received_at > into.last_received_at)) into.last_received_at = row.last_received_at
   }
   res.json([...merged.entries()].map(([key, row]) => ({ key, ...row })))

@@ -273,6 +273,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
       product_code: form.get('product_code'),
       brand: form.get('brand'),
       type: form.get('type'),
+      low_stock_level: form.get('low_stock_level'), // blank = use Settings' level
       units: units.map((u) => ({
         id: u.id,
         price: form.get(`price-${u.id}`),
@@ -310,6 +311,11 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
           Type
           <Suggest name="type" required maxLength={settings.max_name_length} options={types} value={typeBox.name} onChange={(v) => typeBox.onChange({ target: { value: v } })} onBlur={typeBox.onBlur} placeholder="e.g. Dust-Free Eraser" className={field} />
           {typeBox.note}
+        </label>
+        <label className="block text-sm font-semibold">
+          Reorder level
+          <input name="low_stock_level" type="number" inputMode="numeric" min={0} max={1_000_000} step={1} defaultValue={item.low_stock_level ?? ''} placeholder={`Default: ${settings.low_stock_level.toLocaleString('en-US')}`} className={field} />
+          <span className="mt-1 block text-xs font-normal text-slate-500">Departments see LOW when the largest unit is at or below this. Blank uses the default from Settings.</span>
         </label>
         {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}
       </div>

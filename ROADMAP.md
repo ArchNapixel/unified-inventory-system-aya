@@ -41,35 +41,24 @@ What's built, what's next, and the open decisions. Update this as phases land.
 
 From a business-owner review of the app. These are optional jobs, not commitments: pick them up in any order, but this is the order that unblocks day-to-day use soonest.
 
-### 3. Per-item reorder levels
+### 1. Per-item reorder levels
 
-- Each item has its own low-stock level; the LOW tag uses it instead of the one low stock level in Settings.
+- Each item has its own low-stock level; the LOW tag uses it instead of the one low stock level in Settings. A product (brand + type) uses the lowest level among its items, and is LOW when its largest unit is at or below it.
 
-### 4. User management (admin)
+### 2. Stock-count adjustments
 
-- Change your own password while signed in (admins can already set anyone's password on the Accounts page).
+- Admin-only adjustment movement with a required reason, so differences found in a physical count are on record.
 
-### 5. Printable release slip
-
-- A printable release slip the receiving business signs.
-
-### 6. Department reports and CSV export
+### 3. Department reports and CSV export
 
 - Per-department release reports (what each department received, by date range).
 - Export to CSV.
 
-### 7. What department staff do (logins are done)
-
-The departments are the client's businesses, each running its own minor inventory inside this app. Their staff can sign in and view their department; next they act on it.
-
-- Confirm receipt of a release, so stock lost in transit shows up.
-
-### 8. Stock-count adjustments
-
-- Admin-only adjustment movement with a required reason, so differences found in a physical count are on record.
-
 ## Later
 
+- Change your own password while signed in (admins can already set anyone's password on the Accounts page).
+- A printable release slip the receiving business signs.
+- Department staff confirm receipt of a release, so stock lost in transit shows up.
 - Dashboard sorting (e.g. by quantity) and a summary: low-stock items first, this week's ins and outs.
 - Audit log item filter that also matches stock movements (it searches item names, which movement entries don't store).
 - Audit log paging past the newest 500 entries.

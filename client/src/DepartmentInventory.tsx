@@ -15,6 +15,7 @@ type StockRow = {
   codes: string[] // product codes of the merged items
   unit_ids: string[] // the merged units, oldest item first: Sell and Use take from them in this order
   item_id: string
+  low_level: number | null // the lowest reorder level among the merged items; null = none set
   unit_id: string // the oldest merged unit: Open opens from it
   open_max: number // how many of it are here
   quantity: number
@@ -89,10 +90,16 @@ function toProducts(rows: StockRow[]): Product[] {
   return [...products.values()]
 }
 
-// Out: nothing left in any unit. Low: some unit at or under the low-stock level from Settings.
+// A product's reorder level: the lowest among its items', else the low stock level from Settings.
+const levelOf = (p: Product) => {
+  const own = p.rows.map((r) => r.low_level).filter((n): n is number => n !== null)
+  return own.length ? Math.min(...own) : settings.low_stock_level
+}
+// Out: nothing left in any unit. Low: its largest unit (the first row) is at or under its reorder level.
+// Same rule as dashboard() in supabase/schema.sql.
 type Status = 'out' | 'low' | 'ok'
 const statusOf = (p: Product): Status =>
-  p.rows.every((r) => r.quantity <= 0) ? 'out' : p.rows.some((r) => r.quantity <= settings.low_stock_level) ? 'low' : 'ok'
+  p.rows.every((r) => r.quantity <= 0) ? 'out' : p.rows[0].quantity <= levelOf(p) ? 'low' : 'ok'
 const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold'
 const statusStyle: Record<Status, { label: string; badge: string; bar: string }> = {
   ok: { label: 'Available', badge: `${pill} border-green-700 bg-green-50 text-green-800`, bar: 'border-l-transparent' },
@@ -170,7 +177,6 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
     load()
   }
 
-  const low = settings.low_stock_level
   // Units are filtered first, then grouped into products; the Stock filter is about the whole product.
   const shownRows = stock?.filter((r) =>
     matches(f.q, r.name, r.item?.name, ...r.codes)
@@ -234,7 +240,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         <div className={card}>{stat('Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…')}</div>
         {/* Clicking it shows just the low products in the Stock tab. */}
         <button onClick={() => { setTab('stock'); showView('low', '') }} title="Show low stock" className={`${card} hover:border-slate-400 ${focus}`}>
-          {stat(`Low stock (${low.toLocaleString('en-US')} or fewer)`, stock ? lowCount.toLocaleString('en-US') : '…')}
+          {stat('Low stock',stock ? lowCount.toLocaleString('en-US') : '…')}
         </button>
         <div className={card}>{stat('Last delivery', stock ? (lastDelivery ? day(lastDelivery) : '—') : '…')}</div>
       </div>
@@ -263,7 +269,7 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
         filter={filter}
         search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
         fields={[
-          { key: 'stock', label: 'Stock', options: [['low', `Low (${low.toLocaleString('en-US')} or fewer)`], ['out', 'No Stock'], ['ok', 'Available']] },
+          { key: 'stock', label: 'Stock', options: [['low', 'Low'],['out', 'No Stock'], ['ok', 'Available']] },
           { key: 'brand', label: 'Brand', options: distinct(stock?.map((r) => r.item?.brand) ?? []) },
           { key: 'type', label: 'Type', options: distinct(stock?.map((r) => r.item?.type) ?? []) },
           { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
@@ -298,9 +304,9 @@ export default function DepartmentInventory({ id, staff = false }: { id: string;
                   </td>
                   <td className={`${cell} whitespace-nowrap`}><span className={status.badge}>{status.label}</span></td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    {p.rows.map((r) => (
+                    {p.rows.map((r, i) => (
                       <div key={r.key}>
-                        <span className={`font-bold tabular-nums ${r.quantity <= low ? 'text-red-700' : ''}`}>{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
+                        <span className={`font-bold tabular-nums ${i === 0 && statusOf(p) === 'low' ? 'text-red-700' : ''}`}>{qty(r.quantity)}</span> <span className="text-slate-500">{r.unit.name}</span>
                       </div>
                     ))}
                   </td>

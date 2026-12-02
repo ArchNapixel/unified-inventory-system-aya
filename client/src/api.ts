@@ -22,6 +22,7 @@ export type Item = {
   // Items with the same brand + type are one product to departments and share unit prices and pack contents.
   brand: string // required, like type
   type: string
+  low_stock_level: number | null // reorder level; null = use the low stock level in Settings
   units: Unit[]
   created_at: string
   added_by: { username: string } | null
