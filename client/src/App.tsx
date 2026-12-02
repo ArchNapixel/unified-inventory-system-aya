@@ -236,7 +236,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-8">
+      <main className="min-w-0 flex-1 px-4 py-5 sm:px-8 2xl:pr-48">
         <div className="mx-auto max-w-5xl">
           {settingsState === 'loading' ? <p className="text-sm text-slate-500">Loading…</p>
             : settingsState !== 'ready' ? <p role="alert" className="text-sm text-red-600">Settings couldn’t be loaded: {settingsState}. Refresh the page to try again.</p>

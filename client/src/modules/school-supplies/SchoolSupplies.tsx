@@ -285,10 +285,10 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
       </div>
 
       {/* Wide screens: bookmarks in the right margin. Narrower: the usual tab row. */}
-      <div className="hidden min-[1440px]:block">
+      <div className="hidden 2xl:block">
         <BookmarkTabs tabs={pageTabs} active={tab} onChange={setTab} />
       </div>
-      <div className="mb-3 min-[1440px]:hidden">
+      <div className="mb-3 2xl:hidden">
         <Tabs tabs={pageTabs} active={tab} onChange={setTab} />
       </div>
 

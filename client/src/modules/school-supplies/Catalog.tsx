@@ -213,11 +213,39 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
 
 // A type's card: each brand in stock with its quantity, price and a tag when it's low or out.
 function ItemCard({ card, onEdit, onDelete, canFile }: { card: Card; onEdit: () => void; onDelete?: () => void; canFile: boolean }) {
+  const [menu, setMenu] = useState(false)
+  const menuItem = 'block w-full px-3 py-1.5 text-left text-sm font-semibold hover:bg-navy-50 focus-visible:bg-navy-50 focus-visible:outline-none'
   return (
     <li className="flex flex-col rounded-lg border border-navy-100 bg-white p-4">
       <div className="flex items-start justify-between gap-2">
         <h3 className="font-bold">{card.name}</h3>
-        <span className="shrink-0 text-xs text-slate-500">{card.products.length ? count(card.products.length, 'brand') : ''}</span>
+        <span className="flex shrink-0 items-start gap-1">
+          <span className="text-xs text-slate-500">{card.products.length ? count(card.products.length, 'brand') : ''}</span>
+          {onDelete && (
+            // Closes when focus leaves the menu (click outside, Tab away) or on Escape.
+            <span
+              className="relative -mt-1 -mr-2"
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }}
+              onKeyDown={(e) => { if (e.key === 'Escape') setMenu(false) }}
+            >
+              <button
+                onClick={() => setMenu((m) => !m)}
+                aria-haspopup="menu"
+                aria-expanded={menu}
+                aria-label={`Actions for ${card.name}`}
+                className="rounded-sm px-2 py-0.5 text-lg leading-none font-bold text-slate-600 hover:bg-navy-50 hover:text-navy-900 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
+              >
+                ⋮
+              </button>
+              {menu && (
+                <span role="menu" className="absolute top-full right-0 z-20 mt-1 w-28 overflow-hidden rounded-md border border-navy-100 bg-white py-1 shadow-md">
+                  <button role="menuitem" onClick={() => { setMenu(false); onEdit() }} className={`${menuItem} text-blue-700`}>Edit</button>
+                  <button role="menuitem" onClick={() => { setMenu(false); onDelete() }} className={`${menuItem} text-red-700`}>Remove</button>
+                </span>
+              )}
+            </span>
+          )}
+        </span>
       </div>
       {card.products.length === 0
         ? <p className="mt-2"><span className={`${pill} border-slate-400 bg-slate-50 text-slate-600`}>Not stocked</span></p>
@@ -238,14 +266,11 @@ function ItemCard({ card, onEdit, onDelete, canFile }: { card: Card; onEdit: () 
             })}
           </ul>
         )}
-      <div className="mt-auto flex justify-end gap-1 pt-3 text-sm">
-        {onDelete ? (<>
-          <button onClick={onEdit} className={`${rowButton} py-1 text-blue-700`}>Edit</button>
-          <button onClick={onDelete} className={`${rowButton} py-1 text-red-700`}>Remove</button>
-        </>) : (
+      {!onDelete && (
+        <div className="mt-auto flex justify-end gap-1 pt-3 text-sm">
           <button onClick={onEdit} disabled={!canFile} title={canFile ? undefined : 'Add a category first'} className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}>File under a category</button>
-        )}
-      </div>
+        </div>
+      )}
     </li>
   )
 }
