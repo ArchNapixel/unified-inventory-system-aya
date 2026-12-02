@@ -21,18 +21,20 @@ if (hash.has('access_token') || hash.has('error')) history.replaceState(null, ''
 
 const departmentIcon = 'M4 20V6l6-3v17M10 20h10V9l-6-2M7 8h.01M7 12h.01M7 16h.01M14 12h2M14 16h2'
 
+// The sidebar, in order; `group` is the heading a link sits under ('' = none, at the top).
 const pages = [
-  { href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
-  { href: '#/inventory', label: 'Overall Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
-  { href: '#/item-record', label: 'Item Record', icon: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4' },
-  { href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
-  { href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
-  { href: '#/departments', label: 'Departments', icon: departmentIcon },
-  { href: '#/brands-types', label: 'Brands & Types', icon: 'M20 12l-8 8-9-9V3h8l9 9zM7.5 7.5h.01' },
-  { href: '#/reports', label: 'Reports', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
-  { href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
-  { href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75' },
-  { href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
+  { group: '', href: '#/', label: 'Master Dashboard', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+  { group: 'Central', href: '#/inventory', label: 'Central Inventory', icon: 'M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4' },
+  { group: 'Central', href: '#/item-record', label: 'Item Record', icon: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 12h6M9 16h4' },
+  { group: 'Central', href: '#/supply-in', label: 'Supply In', icon: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' },
+  { group: 'Central', href: '#/supply-out', label: 'Supply Out', icon: 'M12 15V4m0 0L8 8m4-4 4 4M5 20h14' },
+  { group: 'Central', href: '#/brands-types', label: 'Brands & Types', icon: 'M20 12l-8 8-9-9V3h8l9 9zM7.5 7.5h.01' },
+  // Each active department's own link follows this one (see Shell).
+  { group: 'Departments', href: '#/departments', label: 'All departments', icon: departmentIcon },
+  { group: 'Reports', href: '#/reports', label: 'Reports', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
+  { group: 'Reports', href: '#/audit-log', label: 'Audit Log', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z' },
+  { group: 'System', href: '#/accounts', label: 'Accounts', icon: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 19v-1a4 4 0 0 0-3-3.87M15 3.13a3.5 3.5 0 0 1 0 6.75' },
+  { group: 'System', href: '#/settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
 ]
 
 const subscribe = (cb: () => void) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb))
@@ -134,7 +136,7 @@ function SignInAgain({ username, onLogout }: { username: string; onLogout: () =>
 }
 
 const linkClass =
-  'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
+  'flex items-center gap-3 border-b-3 border-transparent px-6 py-3 text-sm md:py-2 whitespace-nowrap text-navy-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white aria-[current=page]:border-white aria-[current=page]:bg-navy-700 aria-[current=page]:font-bold aria-[current=page]:text-white md:border-b-0 md:border-l-4'
 
 // Active departments for the sidebar dropdown, reloaded after any change (useChanges).
 function useActiveDepartments(enabled: boolean) {
@@ -166,69 +168,49 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const route = isAdmin ? hashRoute : '#/supply-in'
   const departments = useActiveDepartments(isAdmin)
   const inDepartment = route.startsWith('#/departments/')
-  // null = follow the route (open while viewing a department); the toggle overrides it.
-  const [deptOpen, setDeptOpen] = useState<boolean | null>(null)
-  const expanded = deptOpen ?? inDepartment
+  const visible = pages.filter((p) => isAdmin || p.href === '#/supply-in')
+  const groups = [...new Set(visible.map((p) => p.group))]
 
   return (
     <div className="min-h-screen bg-navy-50 text-navy-900 md:flex">
       {/* Sidebar on desktop; a compact top bar on phones. */}
       <aside className="flex flex-wrap items-center bg-navy-900 text-white md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:flex-col md:flex-nowrap md:items-stretch">
         <div className="px-6 py-4 font-display text-2xl font-bold md:border-b md:border-white/10 md:py-7 md:text-3xl">Inventory</div>
-        <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-4 md:flex-col">
+        <nav className="order-last flex w-full overflow-x-auto md:order-none md:mt-2 md:min-h-0 md:flex-col md:overflow-y-auto">
           {staff && own && (
             <a href={`#/departments/${own.id}`} aria-current="page" className={linkClass}>
               <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={departmentIcon} strokeLinecap="round" strokeLinejoin="round" /></svg>
               <span className="truncate">{own.name}</span>
             </a>
           )}
-          {!staff && pages.filter((p) => isAdmin || p.href === '#/supply-in').map((p) => {
-            const isDepartments = p.href === '#/departments'
-            const link = (
-              <a
-                href={p.href}
-                // Departments highlights only on its own page; a department's page highlights its sub-link instead.
-                aria-current={route === p.href || (!isDepartments && route.startsWith(`${p.href}/`)) ? 'page' : undefined}
-                className={`${linkClass} ${isDepartments ? 'flex-1 md:pr-2' : ''}`}
-              >
-                <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
-                {p.label}
-              </a>
-            )
-            if (!isDepartments) return <div key={p.href}>{link}</div>
-            return (
-              <div key={p.href} className="flex md:block">
-                <div className="flex">
-                  {link}
-                  <button
-                    onClick={() => setDeptOpen(!expanded)}
-                    aria-expanded={expanded}
-                    aria-controls="department-links"
-                    aria-label={expanded ? 'Hide departments' : 'Show departments'}
-                    className="px-4 text-navy-100 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
-                  >
-                    <svg aria-hidden viewBox="0 0 24 24" className={`size-4 fill-none stroke-current stroke-2 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`}><path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                  </button>
-                </div>
-                {expanded && (
-                  <ul id="department-links" className="flex md:block md:pb-2">
-                    {departments.map((d) => (
-                      <li key={d.id}>
-                        <a
-                          href={`#/departments/${d.id}`}
-                          aria-current={route === `#/departments/${d.id}` ? 'page' : undefined}
-                          className={`${linkClass} py-2 md:pl-14`}
-                        >
-                          <span className="truncate">{d.name}</span>
-                        </a>
-                      </li>
-                    ))}
-                    {departments.length === 0 && <li className="px-6 py-2 text-sm whitespace-nowrap text-navy-100/70 md:pl-14">No active departments</li>}
-                  </ul>
-                )}
-              </div>
-            )
-          })}
+          {/* Headings only in the desktop sidebar; on phones the links scroll in one row. */}
+          {!staff && groups.map((g) => (
+            <div key={g} className="flex md:block">
+              {g && <p className="hidden px-6 pt-4 pb-1 text-xs font-semibold tracking-wider text-navy-100/60 uppercase md:block">{g}</p>}
+              {visible.filter((p) => p.group === g).map((p) => (
+                <a
+                  key={p.href}
+                  href={p.href}
+                  // All departments highlights only on its own page; a department's page highlights its own link.
+                  aria-current={route === p.href || (p.href !== '#/departments' && route.startsWith(`${p.href}/`)) ? 'page' : undefined}
+                  className={linkClass}
+                >
+                  <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0 fill-none stroke-current stroke-[1.6]"><path d={p.icon} strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  {p.label}
+                </a>
+              ))}
+              {g === 'Departments' && departments.map((d) => (
+                <a
+                  key={d.id}
+                  href={`#/departments/${d.id}`}
+                  aria-current={route === `#/departments/${d.id}` ? 'page' : undefined}
+                  className={`${linkClass} md:pl-14`}
+                >
+                  <span className="truncate">{d.name}</span>
+                </a>
+              ))}
+            </div>
+          ))}
         </nav>
         <div className="ml-auto flex items-center gap-4 px-6 py-4 text-sm md:mt-auto md:ml-0 md:block md:border-t md:border-white/10 md:py-6">
           <p className="text-navy-100">{session.username} · {staff ? `${own?.name ?? 'Department'} staff` : <span className="capitalize">{session.role}</span>}</p>

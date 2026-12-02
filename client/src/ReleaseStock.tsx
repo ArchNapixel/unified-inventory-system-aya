@@ -62,7 +62,7 @@ const smallButton = 'rounded-sm border px-3 py-1.5 text-sm font-bold whitespace-
 // level (Add all low does it for every product it's low on). Products that still need a price wait in their own folded
 // section. On the right, each line has a stepper and says what the department will have after. Lines central can't
 // send (a product it has run out of since the line was added) wait aside and don't block the rest. The whole list saves together or
-// nothing does (stock is drawn from the oldest product code first). Shown in a popup on Overall Inventory and Supply
+// nothing does (stock is drawn from the oldest product code first). Shown in a popup on Central Inventory and Supply
 // Out; the list is kept in the browser (releaseDraft.ts), and the server checks it all again.
 export default function ReleaseStock({ isAdmin }: { isAdmin: boolean }) {
   const [items, setItems] = useState<Item[] | null>(null)

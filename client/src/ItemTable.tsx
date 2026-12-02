@@ -12,7 +12,7 @@ export function ActionLink({ href, icon, children }: { href: string; icon: strin
   )
 }
 
-// The Needs price tag; with `onClick` (admins on Overall Inventory) it's a button that opens the price to set.
+// The Needs price tag; with `onClick` (admins on Central Inventory) it's a button that opens the price to set.
 export function NeedsPrice({ onClick }: { onClick?: () => void }) {
   const style = 'rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800'
   return onClick

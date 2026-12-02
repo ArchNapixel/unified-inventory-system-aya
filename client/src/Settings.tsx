@@ -82,7 +82,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
     title: 'Lists and history',
     rows: [
       { name: 'page_size', label: 'Rows per page', hint: `How many rows each table shows before the pager. ${range(5, 50)}`, input: numberInput('page_size', 5, 50) },
-      { name: 'history_limit', label: 'Rows in history lists', hint: `The newest entries shown on Supply In, Supply Out, Overall Inventory and the Audit Log. ${range(50, 5_000)}`, input: numberInput('history_limit', 50, 5_000) },
+      { name: 'history_limit', label: 'Rows in history lists', hint: `The newest entries shown on Supply In, Supply Out, Central Inventory and the Audit Log. ${range(50, 5_000)}`, input: numberInput('history_limit', 50, 5_000) },
       { name: 'recent_deliveries', label: 'Recent deliveries on department pages', hint: `How many of the latest deliveries each department page lists. ${range(1, 500)}`, input: numberInput('recent_deliveries', 1, 500) },
     ],
   },

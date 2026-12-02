@@ -82,7 +82,7 @@ const card = 'rounded-lg border border-navy-100 bg-white'
 const link = 'font-semibold text-blue-700 hover:underline'
 const toggle = 'px-4 py-2 font-semibold not-first:border-l not-first:border-slate-400 hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
 
-// Admin-only overview; the full item list and stock movements live on Overall Inventory.
+// Admin-only overview; the full item list and stock movements live on Central Inventory.
 export default function Dashboard() {
   const [items, setItems] = useState<Item[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -301,7 +301,7 @@ function Notifications({ requests, notReady, departments, onError }: {
         {notReady > 0 && (
           <li className={row}>
             <p className="min-w-0 flex-1"><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup.</span> A unit without a price can’t be released, and a pack without its contents can’t be opened or sold by the piece.</p>
-            <a href="#/inventory" className={link}>Go to Overall Inventory</a>
+            <a href="#/inventory" className={link}>Go to Central Inventory</a>
           </li>
         )}
         {expiring.map((d) => (

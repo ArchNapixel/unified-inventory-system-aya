@@ -479,7 +479,7 @@ const movement = async (id: string) => {
 // changes inside a department show on that department's History instead.
 const centralEntries = () => entries().is('lines.department_id', null)
 
-// Every central entry, reversals included, for Overall Inventory.
+// Every central entry, reversals included, for Central Inventory.
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/movements', async (_req, res) => {
   send(res, await movements(await centralEntries().order('created_at', { ascending: false }).limit(await historyLimit())))

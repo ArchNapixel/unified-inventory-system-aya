@@ -88,7 +88,7 @@ export default function OverallInventory({ isAdmin, open }: { isAdmin: boolean; 
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold">Overall Inventory</h1>
+        <h1 className="font-display text-2xl font-bold">Central Inventory</h1>
         <div className="flex flex-wrap gap-3">
           <ActionLink href="#/inventory/release" icon="M5 12h14">Release stock</ActionLink>
           <AddItemButton />

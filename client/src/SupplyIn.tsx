@@ -127,7 +127,7 @@ const loadDraft = (): Draft => ({ supplier: '', note: '', lines: [], ...JSON.par
 type ReceiveProps = { items: Item[] | null; onReceived: (message: string) => void; onCancel: () => void }
 
 // A delivery arriving at central: add each item with the form, then save the whole list at once (all or nothing).
-// Used by Supply In's and Overall Inventory's Add item button.
+// Used by Supply In's and Central Inventory's Add item button.
 export function ReceiveDelivery({ items, onReceived, onCancel }: ReceiveProps) {
   const [draft, setDraft] = useState(loadDraft)
   const [formKey, setFormKey] = useState(0) // a new key gives the line form a fresh start (Clear)
