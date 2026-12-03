@@ -68,7 +68,9 @@ export default function Queue({ departmentId }: { departmentId: string }) {
 
   const filter = useFilters({ q: '', status: '' })
   const { filters: f, clear } = filter
-  const shown = tickets?.filter((t) => matches(f.q, String(t.number), t.customer) && (!f.status || t.status === f.status))
+  // Done tickets leave the table; Status → Done shows them again.
+  const inQueue = tickets?.filter((t) => t.status !== 'done')
+  const shown = tickets?.filter((t) => matches(f.q, String(t.number), t.customer) && (f.status ? t.status === f.status : t.status !== 'done'))
   const page = usePage(shown, f)
   const serving = tickets?.find((t) => t.status === 'serving')
   const waiting = tickets?.filter((t) => t.status === 'waiting') ?? []
@@ -141,13 +143,13 @@ export default function Queue({ departmentId }: { departmentId: string }) {
               )
             })}
             {shown?.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{tickets?.length ? <NoMatches onClear={clear} /> : 'No tickets yet today. Issue one when a customer arrives.'}</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">{filter.active ? <NoMatches onClear={clear} /> : tickets?.length ? 'No one in the queue.' : 'No tickets yet today. Issue one when a customer arrives.'}</td></tr>
             )}
             {!tickets && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
-      {tickets && <Pager pager={page} total={tickets.length} noun={['ticket', 'tickets']} />}
+      {tickets && <Pager pager={page} total={f.status === 'done' ? tickets.length : inQueue!.length} noun={['ticket', 'tickets']} />}
     </>
   )
 }
