@@ -426,6 +426,58 @@ begin
     assert (select state from unit_serials where id = s1) = 'stock' and (select count(*) from unit_serials where item_id = phone) = 3, 'receiving a voided serial again revives it';
   end;
 
+  -- Receiving: a department with 'receiving' gets releases held until it accepts them in dated batches.
+  declare
+    rdept uuid;
+    vial uuid;
+    vial_box uuid;
+    rel uuid;
+    acc uuid;
+  begin
+    insert into departments (name, considerations) values ('__ledger check receiving', array['expiry', 'lots', 'receiving']) returning id into rdept;
+    received := receive_stock(null, '__ledger check vial', '__LC-VI', '__Check', 'Ledger Vial', 'box', false, null, null, null, 10, null, null, null);
+    select item_id, unit_id into vial, vial_box from stock_lines where entry_id = received;
+    update item_units set price = 20 where id = vial_box;
+    rel := release_stock(vial_box, 10, rdept, null, null);
+    assert (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and held) = 10, 'a release to a receiving department is held';
+    begin
+      perform record_sale(rdept, vial_box, 1, 'sale', null, null);
+      raise exception 'selling held stock should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Not enough stock%' then raise; end if;
+    end;
+    begin
+      perform accept_stock(rdept, vial_box, '[{"quantity": 4}]', null);
+      raise exception 'accepting without a date should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Enter the expiry date%' then raise; end if;
+    end;
+    begin
+      perform accept_stock(rdept, vial_box, '[{"quantity": 11, "no_expiry": true}]', null);
+      raise exception 'accepting more than waits should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Only 10 box%' then raise; end if;
+    end;
+    acc := accept_stock(rdept, vial_box, jsonb_build_array(
+      jsonb_build_object('quantity', 6, 'expires_on', current_date + 90, 'lot_no', ' a1 '),
+      jsonb_build_object('quantity', 3, 'expires_on', current_date + 30)), null);
+    assert (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and held) = 1
+      and (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and not held and lot_no = 'A1') = 6
+      and (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and not held and expires_on = current_date + 30) = 3,
+      'accepting 9 in two batches leaves 1 waiting and dates the rest, lot uppercase';
+    perform record_sale(rdept, vial_box, 4, 'sale', null, null);
+    assert (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and not held and expires_on = current_date + 30) = 0,
+      'a sale takes the batch expiring first, never the held box';
+    perform record_return(rdept, array[vial_box], 2, null, null);
+    assert (select quantity from stock_balances where unit_id = vial_box and department_id = rdept and held) = 3, 'a return waits in Receiving';
+    begin
+      perform reverse_entry(acc, 'check', null);
+      raise exception 'reversing an acceptance whose stock was sold should fail';
+    exception when raise_exception then
+      if sqlerrm not like 'Not enough stock%' then raise; end if;
+    end;
+  end;
+
   -- Deleting the item removes its whole history and its stock everywhere; other ledger rows stay locked.
   perform delete_item(pen);
   assert not exists (select 1 from stock_lines where item_id = pen) and not exists (select 1 from stock_balances where item_id = pen)

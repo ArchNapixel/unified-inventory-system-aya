@@ -54,7 +54,7 @@ export type Movement = {
 }
 
 // What a department module can opt into (departments.considerations, set by migration). Keep in step with schema.sql.
-export type Consideration = 'expiry' | 'lots' | 'serials' | 'restricted'
+export type Consideration = 'expiry' | 'lots' | 'serials' | 'restricted' | 'receiving'
 // The considerations some active department has switched on. Add item and Edit item offer a consideration's fields only
 // while it is in use somewhere.
 export function useConsiderationsInUse() {

@@ -715,7 +715,7 @@ app.post('/api/departments/:id/sales/many', async (req, res) => {
 // Undo: reverses entries of one department, last first, all or none (reverse_entries), with a required `reason`.
 // Admins undo any. Staff undo only their own sales, uses, returns and openings, within Settings' staff_undo_minutes of
 // typing them in (a backdated tally counts from when it was typed).
-const staffUndoable = ['sale', 'use', 'return', 'open', 'date']
+const staffUndoable = ['sale', 'use', 'return', 'open', 'date', 'accept']
 app.post('/api/departments/:id/undo', async (req, res) => {
   const { role, department, userId } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
@@ -902,6 +902,30 @@ app.post('/api/departments/:id/expiry', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
+// Accepts stock waiting in Receiving into the shelf (staff and admins): `unit_id` and `batches` [{ quantity,
+// expires_on, lot_no, no_expiry }], each its own batch. accept_stock checks the rest.
+app.post('/api/departments/:id/receive', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can receive its stock.' })
+  const { unit_id, batches } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose the stock to receive.' })
+  if (!Array.isArray(batches) || !batches.length || batches.length > maxReleaseLines) return res.status(400).json({ error: 'Add at least one batch.' })
+  const limits = await getSettings()
+  const clean = []
+  for (const b of batches as { quantity?: unknown; expires_on?: unknown; lot_no?: unknown; no_expiry?: unknown }[]) {
+    const quantity = num(b?.quantity)
+    const noExpiry = b?.no_expiry === true
+    const date = noExpiry || b?.expires_on == null || b.expires_on === '' ? null : b.expires_on
+    if (date !== null && (typeof date !== 'string' || !plainDate(date))) return res.status(400).json({ error: 'Enter a valid expiry date on every batch.' })
+    const bad = amountError(quantity, limits.max_quantity, { what: 'the quantity' }) ?? tooLong(['the lot number', text(b?.lot_no), limits.max_code_length])
+    if (bad) return res.status(400).json({ error: bad })
+    clean.push({ quantity, expires_on: date, lot_no: text(b?.lot_no), no_expiry: noExpiry })
+  }
+  const { data, error } = await db.rpc('accept_stock', {
+    p_department_id: req.params.id, p_unit_id: text(unit_id), p_batches: clean, p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
 // The in-stock serial numbers of a place (null = central), all of them: read in pages of 1,000, the most the database returns.
 async function serialsAt(department: string | null) {
   const rows: { id: string; serial: string; unit_id: string; item_id: string }[] = []
@@ -941,10 +965,11 @@ app.get('/api/departments', async (_req, res) => {
 // A department's in-stock serial numbers, for Sell and Use. Department staff reach only their own (access.ts).
 app.get('/api/departments/:id/serials', async (req, res) => send(res, await serialsAt(req.params.id)))
 
-app.get('/api/departments/:id/stock', async (req, res) => {
+// /stock is what's on the shelf; /receiving (same rows) is what waits in Receiving, held until accepted.
+app.get(['/api/departments/:id/stock', '/api/departments/:id/receiving'], async (req, res) => {
   const stock = await db.from('stock_balances')
     .select('item_id, unit_id, quantity, expires_on, lot_no, item:items(id, name, product_code, brand, type, low_stock_level, has_expiry, restricted, has_serials, created_at, units:item_units(id, name, decimals, price, contains, contains_unit_id)), unit:item_units(name, price, contains, contains_unit_id, decimals)')
-    .eq('department_id', req.params.id).gt('quantity', 0)
+    .eq('department_id', req.params.id).gt('quantity', 0).eq('held', req.path.endsWith('/receiving'))
   if (stock.error) return send(res, stock)
   const released = await db.from('stock_lines').select('unit_id, entry:stock_entries!inner(id, kind, created_at)')
     .eq('department_id', req.params.id).eq('entry.kind', 'release')
@@ -1220,7 +1245,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
-  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'return' || action === 'adjust' || action === 'date') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
+  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'return' || action === 'adjust' || action === 'date' || action === 'accept') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''

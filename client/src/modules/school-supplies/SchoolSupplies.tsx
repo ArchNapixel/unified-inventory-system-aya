@@ -48,7 +48,7 @@ export type StockRow = {
 // Something that changed this department's stock, with only its lines here.
 export type HistoryEntry = {
   id: string
-  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date'
+  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date' | 'accept'
   note: string | null
   reverses: string | null
   created_at: string
@@ -59,9 +59,9 @@ export type HistoryEntry = {
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set' }
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set', accept: 'Received into stock' }
 // What the Reverse dialog calls each kind, and what reversing it does (anything else goes back to central).
-const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date' }
+const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date', accept: 'receipt' }
 const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   open: 'The packs come back and the pieces are taken away, if they’re all still here.',
   sale: 'The stock comes back to this department.',
@@ -69,9 +69,10 @@ const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   return: 'The returned stock comes off this department again.',
   adjust: 'The stock goes back to what it was before the count.',
   date: 'The stock goes back to the expiry date and lot it had before.',
+  accept: 'The stock goes back to Receiving, if it’s all still here.',
 }
 // Staff undo their own sales, uses, returns and openings for Settings' minutes after typing them in (the server checks too).
-const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date']
+const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date', 'accept']
 const canUndo = (e: HistoryEntry) => !e.reverses && !e.reversal && staffUndoable.includes(e.kind)
   && e.recorded_by?.username === savedSession()?.username
   && Date.now() - new Date(e.recorded_at ?? e.created_at).getTime() < settings.staff_undo_minutes * 60_000
@@ -82,7 +83,11 @@ const productName = (e: HistoryEntry) => {
 }
 // "−1 box · +50 pc"; a sale adds its amount: "−3 pc · ₱30.00". Lines of the same unit and direction are added up, so a
 // sale taken from two merged items reads as one. A re-dating (or its reversal) reads "40 box: no date → 2027-03-01 · lot X".
+// A receipt reads as its batches: "+60 box · exp 2027-03-01 · lot A · +40 box · no expiry".
 function changes(e: HistoryEntry) {
+  if (e.kind === 'accept') {
+    return e.lines.filter((l) => l.quantity > 0).map((l) => `+${qty(l.quantity)} ${l.unit?.name ?? ''} · ${l.expires_on ? `exp ${l.expires_on}` : 'no expiry'}${l.lot_no ? ` · lot ${l.lot_no}` : ''}`).join(' · ')
+  }
   const [from, to] = e.lines
   if (e.lines.length === 2 && from.unit_id === to.unit_id && from.quantity < 0 && from.quantity === -to.quantity) {
     return `${qty(to.quantity)} ${to.unit?.name ?? ''}: ${from.expires_on ?? 'no date'} → ${to.expires_on ?? 'no date'}${to.lot_no ? ` · lot ${to.lot_no}` : ''}`
@@ -177,9 +182,9 @@ function unitTotals(rows: StockRow[]) {
 export const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
-// can both open packs and record sales and use; only admins reverse entries. `extraTab`: a module's own tab, shown
-// first and open by default (Pharmacy's Queue).
-export default function SchoolSupplies({ id, staff = false, extraTab }: { id: string; staff?: boolean; extraTab?: [label: string, content: ReactNode] }) {
+// can both open packs and record sales and use; only admins reverse entries. `extraTabs`: a module's own tabs, shown
+// first, the first open by default (Pharmacy's Queue and Receiving).
+export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { id: string; staff?: boolean; extraTabs?: [label: string, content: ReactNode][] }) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
@@ -200,9 +205,13 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   const [done, setDone] = useState('')
 
   const track = hasConsideration(department, 'expiry')
+  const receives = hasConsideration(department, 'receiving')
+  // With Receiving, stock is dated before it reaches the shelf, so stock here without a date doesn't expire: no
+  // "No expiry date" tag or view.
+  const askDates = track && !receives
   // Typed on its own so the spread below keeps each key exact (an inline spread widens it to string).
   const expiryField: FilterField<typeof f>[] = track
-    ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon'], ['undated', 'No expiry date']] }]
+    ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon'], ...(askDates ? [['undated', 'No expiry date'] as [string, string]] : [])] }]
     : []
   const lotsOn = hasConsideration(department, 'lots')
   const restricts = hasConsideration(department, 'restricted')
@@ -276,7 +285,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
     ['Low', lowCount, 'low', '', ''],
     ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', '', ''],
     ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none', ''],
-    ...(track ? [['Needs expiry date', allProducts.filter(undated).length, '', '', 'undated'] as [string, number, string, string, string]] : []),
+    ...(askDates ? [['Needs expiry date', allProducts.filter(undated).length, '', '', 'undated'] as [string, number, string, string, string]] : []),
   ]
   const lastDelivery = shelf?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const historyShown = history?.filter((e) =>
@@ -284,8 +293,9 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  const [tab, setTab] = useState<'extra' | 'stock' | 'catalog' | 'sell' | 'requests' | 'history'>(extraTab ? 'extra' : 'stock')
-  const pageTabs: [typeof tab, string][] = [...(extraTab ? [['extra', extraTab[0]] as [typeof tab, string]] : []), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
+  // A module tab's key is its label.
+  const [tab, setTab] = useState<string>(extraTabs[0]?.[0] ?? 'stock')
+  const pageTabs: [string, string][] = [...extraTabs.map(([label]): [string, string] => [label, label]), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -344,7 +354,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
       <Toast message={done} onClose={() => { setDone(''); setUndoIds(null) }} action={undoIds ? { label: 'Undo', onClick: () => void undo() } : undefined} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
-      {tab === 'extra' && extraTab?.[1]}
+      {extraTabs.find(([label]) => label === tab)?.[1]}
 
       {tab === 'stock' && (<>
       <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
@@ -423,7 +433,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
                   {track && (
                     <td className={`${cell} whitespace-nowrap tabular-nums`}>
                       {expires ?? '—'} {expiry && <span className={expiryStyle[expiry].badge}>{expiryStyle[expiry].label}</span>}
-                      {undated(p) && <span className={`${pill} mt-1 block w-fit border-slate-500 bg-slate-50 text-slate-700`}>No expiry date</span>}
+                      {askDates && undated(p) && <span className={`${pill} mt-1 block w-fit border-slate-500 bg-slate-50 text-slate-700`}>No expiry date</span>}
                     </td>
                   )}
                   <td className={`${cell} text-right whitespace-nowrap`}>
@@ -474,7 +484,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ...(receives ? [['accept', 'Received into stock'] as [string, string]] : []), ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />

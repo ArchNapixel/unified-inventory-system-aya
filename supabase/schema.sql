@@ -127,7 +127,9 @@ create table departments (
   --   lots        lot numbers on stock (stock_lines.lot_no)
   --   restricted  restricted items (items.restricted, such as prescription-only medicines) carry a Restricted tag
   --   serials     items tracked by serial number (items.has_serials, unit_serials): serials are picked on release and sale
-  considerations text[] not null default '{}' check (considerations <@ array['expiry', 'lots', 'restricted', 'serials']),
+  --   receiving   stock from central, customer returns and count surpluses wait in Receiving (stock_lines.held) until
+  --               the department accepts them with their batches (accept_stock); held stock can't be sold, used or opened
+  considerations text[] not null default '{}' check (considerations <@ array['expiry', 'lots', 'restricted', 'serials', 'receiving']),
   created_by uuid references profiles(id),
   created_at timestamptz not null default now()
 );
@@ -138,7 +140,7 @@ create trigger departments_audit after insert or update or delete on departments
 
 -- Departments are fixed, coded modules (client/src/modules), not added in the app: seed one row per module here.
 insert into departments (name, code, considerations) values ('School Supplies', 'school-supplies', '{}');
-insert into departments (name, code, considerations) values ('Pharmacy', 'pharmacy', '{expiry,lots,restricted}');
+insert into departments (name, code, considerations) values ('Pharmacy', 'pharmacy', '{expiry,lots,restricted,receiving}');
 
 -- Department staff belong to exactly one department; admins and encoders to none.
 -- (Added here because profiles is created before departments.)
@@ -660,7 +662,8 @@ create table stock_entries (
   -- (count_department_stock); note is the reason.
   -- return: a customer brought stock back to a department, see record_return below.
   -- date: a department set or corrected the expiry date of stock it holds (set_expiry)
-  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust', 'return', 'date')),
+  -- accept: a department took stock waiting in Receiving into its sellable stock, in batches (accept_stock)
+  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust', 'return', 'date', 'accept')),
   department_id uuid references departments(id) on delete restrict,  -- the department a release (or its reversal) went to
   supplier text,  -- deliveries only
   note text,      -- on a reversal: the reason
@@ -671,7 +674,7 @@ create table stock_entries (
   check ((kind = 'reverse') = (reverses is not null)),
   check (kind <> 'reverse' or coalesce(trim(note), '') <> ''),
   check (kind <> 'release' or department_id is not null),
-  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use', 'return') or department_id is not null)
+  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use', 'return', 'accept') or department_id is not null)
 );
 create index stock_entries_created_at_idx on stock_entries (created_at desc);
 create index stock_entries_department_idx on stock_entries (department_id);
@@ -691,6 +694,9 @@ create table stock_lines (
   -- earliest expiry first (take_stock); a unit's stock is the sum of its batches.
   expires_on date,
   lot_no text,  -- and the lot number it was delivered under (null = none); the batch is date + lot
+  -- Waiting in Receiving at a department with the 'receiving' consideration: there, but not for sale until accepted
+  -- (accept_stock). take_stock never takes held stock.
+  held boolean not null default false,
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict
 );
 create index stock_lines_entry_idx on stock_lines (entry_id);
@@ -707,8 +713,9 @@ create table stock_balances (
   quantity numeric(14,3) not null default 0 check (quantity >= 0),
   expires_on date,  -- one row per place, unit and batch: expiry date and lot number (see stock_lines)
   lot_no text,
+  held boolean not null default false,  -- waiting in Receiving (see stock_lines)
   foreign key (item_id, unit_id) references item_units (item_id, id) on delete restrict,
-  unique nulls not distinct (department_id, unit_id, expires_on, lot_no)
+  unique nulls not distinct (department_id, unit_id, expires_on, lot_no, held)
 );
 alter table stock_balances enable row level security;
 
@@ -729,19 +736,19 @@ begin
     raise exception '% can''t be split. Enter a whole number.', unit.name;
   end if;
   select quantity into v_current from stock_balances
-    where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no
+    where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no and held = new.held
     for update;
   if coalesce(v_current, 0) + new.quantity < 0 then
-    raise exception 'Not enough stock: only % % of % at %.',
-      fmt_qty(coalesce(v_current, 0)), unit.name, (select name from items where id = new.item_id),
+    raise exception 'Not enough stock%: only % % of % at %.',
+      case when new.held then ' in Receiving' else '' end, fmt_qty(coalesce(v_current, 0)), unit.name, (select name from items where id = new.item_id),
       coalesce((select name from departments where id = new.department_id), 'the central inventory');
   end if;
   -- Not an upsert: Postgres checks quantity >= 0 on the row an upsert proposes, so every decrease would fail.
   if v_current is null then
-    insert into stock_balances (department_id, item_id, unit_id, quantity, expires_on, lot_no) values (new.department_id, new.item_id, new.unit_id, new.quantity, new.expires_on, new.lot_no);
+    insert into stock_balances (department_id, item_id, unit_id, quantity, expires_on, lot_no, held) values (new.department_id, new.item_id, new.unit_id, new.quantity, new.expires_on, new.lot_no, new.held);
   else
     update stock_balances set quantity = quantity + new.quantity
-      where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no;
+      where department_id is not distinct from new.department_id and unit_id = new.unit_id and expires_on is not distinct from new.expires_on and lot_no is not distinct from new.lot_no and held = new.held;
   end if;
   return null;
 end $$;
@@ -751,7 +758,9 @@ create trigger stock_lines_apply after insert on stock_lines
 
 -- Where p_quantity of a unit comes from at a place (null = central): its batches (expiry date + lot), earliest expiry
 -- first and stock with no date last, one row per batch used. Callers write a negative line per row, so stock with the nearest expiry
--- always leaves first. Refuses when the place holds less, like apply_stock_line.
+-- always leaves first. Stock waiting in Receiving (held) is never taken: every sale, use, opening, count and release
+-- goes through here, so this is the one place that keeps it off the shelf. Refuses when the place holds less, like
+-- apply_stock_line.
 create function take_stock(p_dept uuid, p_unit_id uuid, p_quantity numeric)
 returns table (batch_expires date, batch_lot text, batch_qty numeric) language plpgsql as $$
 declare
@@ -760,7 +769,7 @@ declare
   v_have numeric;
 begin
   for b in select s.expires_on, s.lot_no, s.quantity from stock_balances s
-    where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id and s.quantity > 0
+    where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id and s.quantity > 0 and not s.held
     order by s.expires_on nulls last, s.lot_no nulls last, s.id
   loop
     exit when v_left <= 0;
@@ -772,7 +781,7 @@ begin
   end loop;
   if v_left > 0 then
     select coalesce(sum(s.quantity), 0) into v_have from stock_balances s
-      where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id;
+      where s.department_id is not distinct from p_dept and s.unit_id = p_unit_id and not s.held;
     raise exception 'Not enough stock: only % % of % at %.',
       fmt_qty(v_have), (select name from item_units where id = p_unit_id),
       (select i.name from item_units u join items i on i.id = u.item_id where u.id = p_unit_id),
@@ -1029,11 +1038,12 @@ begin
     raise exception '% (%) has no price yet. Set it in Edit item before releasing it.', (select name from items where id = unit.item_id), unit.name;
   end if;
   insert into stock_entries (kind, department_id, note, created_by) values ('release', p_department_id, p_note, p_user) returning id into v_entry;
-  -- Earliest expiry first: a release spanning batches has a pair of lines per batch.
+  -- Earliest expiry first: a release spanning batches has a pair of lines per batch. A department with 'receiving' gets
+  -- it held in Receiving until it accepts it.
   for b in select * from take_stock(null, unit.id, p_quantity) loop
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no) values
-      (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires, b.batch_lot),
-      (v_entry, unit.item_id, unit.id, p_department_id, b.batch_qty, b.batch_expires, b.batch_lot);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no, held) values
+      (v_entry, unit.item_id, unit.id, null, -b.batch_qty, b.batch_expires, b.batch_lot, false),
+      (v_entry, unit.item_id, unit.id, p_department_id, b.batch_qty, b.batch_expires, b.batch_lot, department_has(p_department_id, 'receiving'));
   end loop;
   return v_entry;
 end $$;
@@ -1154,8 +1164,8 @@ begin
     end if;
     perform serial_move(v_entry, m.serial_id, m.from_state, m.from_dept);
   end loop;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
-    select v_entry, item_id, unit_id, department_id, -quantity, expires_on, lot_no from stock_lines where entry_id = original.id order by id;
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no, held)
+    select v_entry, item_id, unit_id, department_id, -quantity, expires_on, lot_no, held from stock_lines where entry_id = original.id order by id;
   return v_entry;
 end $$;
 
@@ -1278,13 +1288,13 @@ begin
   if not exists (select 1 from departments where id = p_department_id) then
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
-  select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids);
+  select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids) and not held;
   for v_pack in
     select iu.* from item_units iu join items i on i.id = iu.item_id
     where iu.contains_unit_id = any(p_unit_ids) and iu.contains > 0 order by i.created_at, iu.created_at
   loop
     exit when v_have >= p_quantity;
-    select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_pack.id;
+    select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_pack.id and not held;
     v_take := least(v_take, ceil((p_quantity - v_have) / v_pack.contains));
     continue when v_take <= 0;
     v_ids := v_ids || open_pack(p_department_id, v_pack.id, v_take, null, 'Opened for a ' || p_kind, p_user);
@@ -1297,7 +1307,7 @@ begin
     exit when v_left <= 0;
     select * into v_unit from item_units where id = p_unit_ids[i];
     if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
-    select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = v_unit.id;
+    select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = v_unit.id and not held;
     v_take := least(v_have, v_left);
     continue when v_take <= 0;
     perform check_not_serial(v_unit.item_id);
@@ -1317,8 +1327,8 @@ begin
 end $$;
 
 -- A customer brings p_quantity back: one 'return' entry adding it to the first of p_unit_ids (the oldest item) at the
--- unit's current price, so the dashboard takes it off the sales.
--- ponytail: returned stock joins the batch with no expiry date or lot; pass them in when a department with expiry needs it.
+-- unit's current price, so the dashboard takes it off the sales. With no expiry date or lot: a department with
+-- 'receiving' gets it held in Receiving, where it is checked and dated before it can be sold again.
 create function record_return(p_department_id uuid, p_unit_ids uuid[], p_quantity numeric, p_note text, p_user uuid, p_at timestamptz default null)
 returns uuid language plpgsql as $$
 declare
@@ -1336,8 +1346,8 @@ begin
   insert into stock_entries (kind, department_id, note, created_by, created_at, recorded_at)
     values ('return', p_department_id, nullif(trim(p_note), ''), p_user, coalesce(p_at, now()), case when p_at is not null then now() end)
     returning id into v_entry;
-  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price)
-    values (v_entry, v_unit.item_id, v_unit.id, p_department_id, p_quantity, v_unit.price);
+  insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, price, held)
+    values (v_entry, v_unit.item_id, v_unit.id, p_department_id, p_quantity, v_unit.price, department_has(p_department_id, 'receiving'));
   return v_entry;
 end $$;
 
@@ -1392,10 +1402,10 @@ begin
     raise exception 'That stock already has this expiry date. Nothing to change.';
   end if;
   perform 1 from stock_balances
-    where department_id = p_department_id and unit_id = p_unit_id and expires_on is not distinct from p_from_expires and lot_no is not distinct from p_from_lot
+    where department_id = p_department_id and unit_id = p_unit_id and expires_on is not distinct from p_from_expires and lot_no is not distinct from p_from_lot and not held
     for update;
   select coalesce(sum(quantity), 0) into v_have from stock_balances
-    where department_id = p_department_id and unit_id = p_unit_id and expires_on is not distinct from p_from_expires and lot_no is not distinct from p_from_lot;
+    where department_id = p_department_id and unit_id = p_unit_id and expires_on is not distinct from p_from_expires and lot_no is not distinct from p_from_lot and not held;
   if p_quantity > v_have then
     raise exception 'Only % % of that stock here. Refresh the page and try again.', fmt_qty(v_have), unit.name;
   end if;
@@ -1406,9 +1416,67 @@ begin
   return v_entry;
 end $$;
 
+-- A department with 'receiving' accepts stock waiting in Receiving (from central, a customer return or a count surplus)
+-- into its sellable stock: p_batches [{ "quantity", "expires_on", "lot_no", "no_expiry" }] of one unit, each its own
+-- batch. With 'expiry' a batch needs a date unless no_expiry is true (thermometers); the lot is kept only with 'lots'.
+-- Part of what waits may be accepted; the rest keeps waiting. The held stock is taken earliest date first. One 'accept'
+-- entry; undone with reverse_entry (staff: their own, for Settings' minutes). Returns the entry id.
+create function accept_stock(p_department_id uuid, p_unit_id uuid, p_batches jsonb, p_user uuid)
+returns uuid language plpgsql as $$
+declare
+  unit item_units;
+  v_lots boolean := department_has(p_department_id, 'lots');
+  v_batch jsonb;
+  v_qty numeric;
+  v_total numeric := 0;
+  v_have numeric;
+  v_left numeric;
+  v_take numeric;
+  v_entry uuid;
+  b record;
+begin
+  if not department_has(p_department_id, 'receiving') then raise exception 'This department doesn''t receive stock through Receiving.'; end if;
+  if jsonb_typeof(p_batches) is distinct from 'array' or jsonb_array_length(p_batches) = 0 then raise exception 'Add at least one batch.'; end if;
+  select * into unit from item_units where id = p_unit_id;
+  if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
+  for v_batch in select value from jsonb_array_elements(p_batches) loop
+    v_qty := (v_batch ->> 'quantity')::numeric;
+    if v_qty is null or v_qty <= 0 then raise exception 'Enter a quantity above 0 on every batch.'; end if;
+    if department_has(p_department_id, 'expiry') and v_batch ->> 'expires_on' is null and not coalesce((v_batch ->> 'no_expiry')::boolean, false) then
+      raise exception 'Enter the expiry date of every batch, or tick "Doesn''t expire".';
+    end if;
+    v_total := v_total + v_qty;
+  end loop;
+  perform 1 from stock_balances where department_id = p_department_id and unit_id = p_unit_id and held for update;
+  select coalesce(sum(quantity), 0) into v_have from stock_balances where department_id = p_department_id and unit_id = p_unit_id and held;
+  if v_total > v_have then
+    raise exception 'Only % % of % are waiting in Receiving. Refresh the page and try again.', fmt_qty(v_have), unit.name, (select name from items where id = unit.item_id);
+  end if;
+  insert into stock_entries (kind, department_id, created_by) values ('accept', p_department_id, p_user) returning id into v_entry;
+  v_left := v_total;
+  for b in select expires_on, lot_no, quantity from stock_balances
+    where department_id = p_department_id and unit_id = p_unit_id and held and quantity > 0
+    order by expires_on nulls last, lot_no nulls last, id
+  loop
+    exit when v_left <= 0;
+    v_take := least(b.quantity, v_left);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no, held)
+      values (v_entry, unit.item_id, unit.id, p_department_id, -v_take, b.expires_on, b.lot_no, true);
+    v_left := v_left - v_take;
+  end loop;
+  for v_batch in select value from jsonb_array_elements(p_batches) loop
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
+      values (v_entry, unit.item_id, unit.id, p_department_id, (v_batch ->> 'quantity')::numeric,
+        case when not coalesce((v_batch ->> 'no_expiry')::boolean, false) then (v_batch ->> 'expires_on')::date end,
+        case when v_lots then nullif(upper(trim(v_batch ->> 'lot_no')), '') end);
+  end loop;
+  return v_entry;
+end $$;
+
 -- A physical count at a department of one merged row (p_unit_ids, oldest item first): the difference from the stock on
 -- record is saved as an 'adjust' entry with a required p_reason. More than on record goes to the first unit; fewer is
--- taken from the units in order, earliest expiry first. Staff and admins; admins undo it with reverse_entry.
+-- taken from the units in order, earliest expiry first. Staff and admins; admins undo it with reverse_entry. Only
+-- sellable stock is counted; at a department with 'receiving' the extra waits in Receiving to be dated.
 create function count_department_stock(p_department_id uuid, p_unit_ids uuid[], p_counted numeric, p_reason text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
@@ -1430,21 +1498,21 @@ begin
   if exists (select 1 from item_units u join items i on i.id = u.item_id where u.id = any(p_unit_ids) and i.has_serials) then
     raise exception '% is tracked by serial number: its stock changes only with its serial numbers.', (select name from items where id = v_first.item_id);
   end if;
-  perform 1 from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids) for update;
-  select coalesce(sum(quantity), 0) into v_current from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids);
+  perform 1 from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids) and not held for update;
+  select coalesce(sum(quantity), 0) into v_current from stock_balances where department_id = p_department_id and unit_id = any(p_unit_ids) and not held;
   if p_counted = v_current then
     raise exception 'The count matches the % % on record. Nothing to change.', fmt_qty(v_current), v_first.name;
   end if;
   insert into stock_entries (kind, department_id, note, created_by) values ('adjust', p_department_id, trim(p_reason), p_user) returning id into v_entry;
   if p_counted > v_current then
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity)
-      values (v_entry, v_first.item_id, v_first.id, p_department_id, p_counted - v_current);
+    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, held)
+      values (v_entry, v_first.item_id, v_first.id, p_department_id, p_counted - v_current, department_has(p_department_id, 'receiving'));
   else
     v_left := v_current - p_counted;
     for i in 1..array_length(p_unit_ids, 1) loop
       exit when v_left <= 0;
       select * into v_unit from item_units where id = p_unit_ids[i];
-      select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_unit.id;
+      select coalesce(sum(quantity), 0) into v_take from stock_balances where department_id = p_department_id and unit_id = v_unit.id and not held;
       v_take := least(v_take, v_left);
       continue when v_take <= 0;
       for b in select * from take_stock(p_department_id, v_unit.id, v_take) loop
