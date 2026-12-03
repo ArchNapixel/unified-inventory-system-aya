@@ -234,20 +234,21 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   const restricts = hasConsideration(department, 'restricted')
   const serialsOn = hasConsideration(department, 'serials')
   const cols = 6 + (track ? 1 : 0)
-  // Stock and history change together (an opening touches both), so they're always reloaded together.
-  function load() {
-    const fail = (e: Error) => setError(e.message)
-    api<StockRow[]>(`/departments/${id}/stock`).then(
-      (rows) => setStock(rows.sort((a, b) => a.name.localeCompare(b.name) || a.unit.name.localeCompare(b.unit.name))),
-      fail,
-    )
-    api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, fail)
-  }
+  // A module tab's key is its label.
+  const [tab, setTab] = useState<string>(extraTabs[0]?.[0] ?? 'stock')
+  // Every save in the app and every return to the window reload these (useChanges): a save's own onDone needn't.
   const refresh = useChanges()
   useEffect(() => {
     api<Department[]>('/departments').then((list) => setDepartment(list.find((d) => d.id === id) ?? null), (e) => setError(e.message))
-    load()
-  }, [id, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
+    api<StockRow[]>(`/departments/${id}/stock`).then(
+      (rows) => setStock(rows.sort((a, b) => a.name.localeCompare(b.name) || a.unit.name.localeCompare(b.unit.name))),
+      (e) => setError(e.message),
+    )
+  }, [id, refresh])
+  // History is the heaviest read, so it loads only while its tab is open (the last list stays up while it reloads).
+  useEffect(() => {
+    if (tab === 'history') api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, (e) => setError(e.message))
+  }, [id, refresh, tab])
 
   function changed(message: string, undo: string[] | null = null) {
     setOpening(null)
@@ -259,7 +260,6 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
     setReversing(null)
     setError('')
     setDone(message)
-    load()
   }
 
   // The message's Undo: reverses what was just recorded, the sale before any box it opened.
@@ -310,8 +310,6 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  // A module tab's key is its label.
-  const [tab, setTab] = useState<string>(extraTabs[0]?.[0] ?? 'stock')
   const expiryTabOn = !!ExpiryTab && track
   // The status Expiry tracking opens with ('' = all); n remounts it when the card is clicked again.
   const [expiryStart, setExpiryStart] = useState({ status: '', n: 0 })
@@ -552,6 +550,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
               {historyShown?.length === 0 && (
                 <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500"><NoMatches onClear={historyFilter.clear} /></td></tr>
               )}
+              {!history && !error && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading…</td></tr>}
             </tbody>
           </table>
         </div>

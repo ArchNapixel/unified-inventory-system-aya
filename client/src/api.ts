@@ -122,7 +122,8 @@ export function signedInAgain(s: Session) {
   w?.resolve()
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+// `notify` false: a save no other page shows (the pharmacy queue), so pages don't reload for it (see useChanges).
+export async function api<T>(path: string, init?: RequestInit, notify = true): Promise<T> {
   // null = no answer from the API: it's stopped or restarting, or the connection dropped (the dev proxy then sends an empty reply).
   const send = async () => {
     const token = savedSession()?.token
@@ -154,7 +155,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!r.res.ok) throw new Error(r.body.error ?? 'Request failed')
   // A save can change more than the page shows (a price shared by a brand + type group, stock on other pages),
   // so every page reloads its data (see useChanges).
-  if (!read) dispatchEvent(new Event('data-changed'))
+  if (!read && notify) dispatchEvent(new Event('data-changed'))
   return r.body
 }
 
@@ -174,7 +175,7 @@ export function useChanges() {
   return n
 }
 
-export const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
+export const post = <T,>(path: string, body: object, notify = true) => api<T>(path, { method: 'POST', body: JSON.stringify(body) }, notify)
 
 // The managed brand and type lists (Brands & Types page). `items` counts the items using the name.
 // `category`: types only, the catalog category the type is filed under (null = in no catalog).
@@ -277,7 +278,14 @@ export const maxLogin = 254
 export const settings = {} as Settings
 
 // "2026-12-03": the business's date (Settings' time zone, the one the database uses for expiry), `days` from today.
-export const businessDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA', { timeZone: settings.time_zone })
+// One formatter per time zone: building one each call cost ~0.1 ms, and expiry checks call this per batch per render.
+const dayFormats = new Map<string, Intl.DateTimeFormat>()
+export function businessDay(days = 0) {
+  const tz = settings.time_zone
+  let format = dayFormats.get(tz)
+  if (!format) dayFormats.set(tz, format = new Intl.DateTimeFormat('en-CA', { timeZone: tz }))
+  return format.format(Date.now() + days * 86_400_000)
+}
 
 // "₱1,250.00": en-US grouping (commas) and the currency's own symbol.
 export const money = (n: number, currency = settings.currency) =>

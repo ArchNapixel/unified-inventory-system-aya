@@ -43,16 +43,17 @@ export default function Queue({ departmentId }: { departmentId: string }) {
   }
   useEffect(() => {
     load()
-    const t = setInterval(load, 5000) // ponytail: polling; switch to Supabase Realtime if many counters share it
+    // Not while the tab is hidden: coming back focuses the window, which reloads it (useChanges).
+    const t = setInterval(() => { if (!document.hidden) load() }, 5000) // ponytail: polling; switch to Supabase Realtime if many counters share it
     return () => clearInterval(t)
   }, [departmentId, changes]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Every action: one request, a message, a reload.
+  // Every action: one request, a message, a reload of the queue only (the rest of the page doesn't show tickets).
   async function act(path: string, body: object, message: (data: { number?: number | null }) => string) {
     setBusy(true)
     setError('')
     try {
-      setDone(message(await post<{ number?: number | null }>(path, body)))
+      setDone(message(await post<{ number?: number | null }>(path, body, false)))
       load()
     } catch (err) {
       setError((err as Error).message)

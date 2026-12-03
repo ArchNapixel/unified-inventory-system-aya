@@ -457,17 +457,22 @@ function toMovement({ lines, ...entry }: Entry) {
   }
 }
 
-// Who undid each entry, when and why, by the id of the entry undone.
-// ponytail: loads every reversal, since they're rare corrections; filter by id if they ever number in the thousands.
-async function reversalsById() {
-  const reversals = await db.from('stock_entries').select('reverses, note, created_at, recorded_by:profiles(username)').not('reverses', 'is', null)
-  return reversals.error ? reversals : { data: new Map(reversals.data.map(({ reverses, ...r }) => [reverses, r])), error: null }
+// Who undid each of `ids`, when and why, by the id of the entry undone. Only those entries' reversals are read, so the
+// database's 1,000-row cap never cuts the list short: 150 ids a request keeps each URL short.
+// ponytail: one request per 150 ids, all at once; a long release report sends dozens. Move it to SQL if that's slow.
+async function reversalsById(ids: string[]) {
+  const chunks = Array.from({ length: Math.ceil(ids.length / 150) }, (_, i) => ids.slice(i * 150, i * 150 + 150))
+  const results = await Promise.all(chunks.map((chunk) =>
+    db.from('stock_entries').select('reverses, note, created_at, recorded_by:profiles(username)').in('reverses', chunk)))
+  const failed = results.find((r) => r.error)
+  if (failed) return { data: null, error: failed.error! }
+  return { data: new Map(results.flatMap((r) => r.data!.map(({ reverses, ...rest }) => [reverses, rest] as const))), error: null }
 }
 
 // Shapes entries as movements and adds `reversal` to each (null = not reversed).
 async function movements(result: { data: unknown; error: DbError | null }): Promise<{ data: Movement[] | null; error: DbError | null }> {
   if (result.error) return { data: null, error: result.error }
-  const byId = await reversalsById()
+  const byId = await reversalsById((result.data as Entry[]).map((e) => e.id))
   if (byId.error) return { data: null, error: byId.error }
   return { data: (result.data as Entry[]).map((e) => ({ ...toMovement(e), reversal: byId.data.get(e.id) ?? null })), error: null }
 }
@@ -1094,9 +1099,9 @@ app.get('/api/departments/:id/history', async (req, res) => {
     .eq('lines.department_id', req.params.id)
     .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
   if (result.error) return send(res, result)
-  const byId = await reversalsById()
+  const byId = await reversalsById(result.data.map((e) => e.id))
   if (byId.error) return send(res, byId)
-  res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data.get(e.id) ?? null })))
+  res.json(result.data.map((e) => ({ ...e, lines: e.lines.map((l) => ({ ...l, quantity: Number(l.quantity), price: l.price === null ? null : Number(l.price) })), reversal: byId.data!.get(e.id) ?? null })))
 })
 
 // A department's product catalog: its categories, the types filed under them (a catalog item is a central type), and
