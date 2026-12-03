@@ -836,6 +836,16 @@ const closeTicket = (done: boolean) => async (req: express.Request<{ id: string;
 app.post('/api/departments/:id/queue/:tid/done', closeTicket(true))
 app.post('/api/departments/:id/queue/:tid/skip', closeTicket(false))
 
+// A skipped customer came back: the ticket waits again. Call next takes the lowest number, so it's usually called next.
+app.post('/api/departments/:id/queue/:tid/return', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: queueOnly })
+  const result = await db.from('queue_tickets').update({ status: 'waiting', called_at: null, closed_at: null })
+    .eq('id', req.params.tid).eq('department_id', req.params.id).eq('status', 'skipped').select('id')
+  if (result.error) return send(res, result)
+  if (!result.data.length) return res.status(400).json({ error: 'That ticket has already moved on. Refresh the page to see it.' })
+  send(res, { data: { id: req.params.tid }, error: null })
+})
+
 // Admins: every open request, oldest first (the first asked is filled first).
 app.get('/api/requests', async (_req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see stock requests.' })

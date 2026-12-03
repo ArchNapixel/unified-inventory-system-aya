@@ -135,6 +135,7 @@ export default function Queue({ departmentId }: { departmentId: string }) {
                   <td className={`${cell} whitespace-nowrap tabular-nums`}>{t.status === 'skipped' && !t.called_at ? '—' : `${mins.toLocaleString('en-US')} min`}</td>
                   <td className={`${cell} text-right`}>
                     {t.status === 'waiting' && <button disabled={busy} onClick={() => void act(`${base}/${t.id}/skip`, {}, () => `Skipped ${label(t)}.`)} className={`${rowButton} -my-2`}>Skip</button>}
+                    {t.status === 'skipped' && <button disabled={busy} onClick={() => void act(`${base}/${t.id}/return`, {}, () => `${label(t)} is back in the queue.`)} className={`${rowButton} -my-2 whitespace-nowrap`}>Return to queue</button>}
                   </td>
                 </tr>
               )
