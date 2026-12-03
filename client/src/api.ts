@@ -265,6 +265,7 @@ export type Settings = {
   max_backdate_days: number // a department's sale, use or return can be dated this many days back (0 = today only)
   cover_days: number // Master Dashboard: days of sales and uses that estimate how long a LOW product lasts
   queue_wait_minutes: number // Pharmacy queue: a ticket waiting longer than this is tagged "Waiting long"
+  time_zone: string // the business's time zone (IANA): its day decides when stock expires
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.
@@ -274,6 +275,9 @@ export const maxLogin = 254
 // Business values from the Settings page. App loads them right after sign-in, before any page renders,
 // and the Settings page updates this object when an admin saves.
 export const settings = {} as Settings
+
+// "2026-12-03": the business's date (Settings' time zone, the one the database uses for expiry), `days` from today.
+export const businessDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA', { timeZone: settings.time_zone })
 
 // "₱1,250.00": en-US grouping (commas) and the currency's own symbol.
 export const money = (n: number, currency = settings.currency) =>

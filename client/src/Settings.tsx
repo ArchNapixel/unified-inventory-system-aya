@@ -15,6 +15,12 @@ const numberRow = (name: keyof SettingsType, label: string, hint: string, min: n
   ({ name, label, hint: `${hint} ${range(min, max)}`, input: numberInput(name, min, max) })
 const lengthRow = (name: keyof SettingsType, label: string, min: number, max: number) =>
   numberRow(name, label, 'Characters.', min, max)
+// Every time zone the browser knows, with the saved one kept even if it isn't listed.
+const zoneInput = ({ defaultValue }: { defaultValue: string }) => (
+  <select id="time_zone" name="time_zone" defaultValue={defaultValue} className={`${field} sm:mt-0`}>
+    {[...new Set([defaultValue, ...Intl.supportedValuesOf('timeZone')])].sort().map((z) => <option key={z}>{z}</option>)}
+  </select>
+)
 // Settings that are lists, typed as comma-separated text.
 const lists = ['units', 'decimal_units']
 
@@ -37,6 +43,7 @@ const categories: { id: string; title: string; rows: Row[] }[] = [
       numberRow('max_quantity', 'Largest quantity per entry', 'The most one delivery, release, sale, use or opening can record, in any unit. Stops typos like 10000 for 100.', 1, 1_000_000_000),
       numberRow('max_contents', 'Most a pack can hold', 'The highest “1 box holds …” count.', 1, 1_000_000),
       numberRow('expiry_warn_days', 'Days before expiry to warn', 'Departments that track expiry dates tag stock “Expires soon” this many days before its date, and count it on the dashboard.', 1, 365),
+      { name: 'time_zone', label: 'Time zone', hint: 'Where the business is: stock expires at midnight here, so expired stock stops selling then, whatever the device’s clock says.', input: zoneInput },
     ],
   },
   {

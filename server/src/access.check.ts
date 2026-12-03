@@ -27,6 +27,8 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['GET', '/api/departments/d2/receiving', false],
   ['POST', '/api/departments/d1/receive', true],
   ['POST', '/api/departments/d2/receive', false],
+  ['POST', '/api/departments/d1/expired', true],
+  ['POST', '/api/departments/d2/expired', false],
   ['POST', '/api/departments/d2/undo', false],
   ['GET', '/api/departments/d1/requests', true],
   ['POST', '/api/departments/d1/requests', true],

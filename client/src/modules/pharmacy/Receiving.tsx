@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, hasConsideration, post, settings, type Department, useChanges } from '../../api'
+import { api, businessDay, hasConsideration, post, settings, type Department, useChanges } from '../../api'
 import { distinct, FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from '../../Filters'
 import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
 import { qty } from '../../units'
@@ -19,7 +19,6 @@ type Waiting = {
 }
 type Batch = { quantity: string; expires_on: string; lot_no: string; no_expiry: boolean }
 const newBatch = (quantity = ''): Batch => ({ quantity, expires_on: '', lot_no: '', no_expiry: false })
-const today = () => new Date().toLocaleDateString('en-CA')
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
 
 // The stock route merges a brand + type's items into one row; stock is accepted per unit, so it's split back here.
@@ -197,7 +196,7 @@ function ReceiveForm({ departmentId, row, lots, onDone, onCancel }: {
                 <input type="checkbox" checked={b.no_expiry} onChange={(e) => set(i, { no_expiry: e.target.checked })} className="size-4 accent-blue-700" />
                 Doesn’t expire
               </label>
-              {!b.no_expiry && b.expires_on && b.expires_on < today() && <span role="alert" className="font-semibold text-red-700">This date has passed: the stock is already expired.</span>}
+              {!b.no_expiry && b.expires_on && b.expires_on < businessDay() && <span role="alert" className="font-semibold text-red-700">This date has passed: the stock is already expired.</span>}
               {batches.length > 1 && <button type="button" onClick={() => setBatches((all) => all.filter((_, j) => j !== i))} className="ml-auto font-semibold text-red-700 hover:underline">Remove batch</button>}
             </div>
           </fieldset>

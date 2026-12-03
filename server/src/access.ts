@@ -9,6 +9,7 @@ export function departmentMayUse(method: string, path: string, departmentId: str
   if (method === 'POST') return path === `${own}/open` || path === `${own}/sales` || path === `${own}/sales/many` // opening packs, sales, use, returns
     || path === `${own}/count` || path === `${own}/undo` // counting stock; undoing their own recent entries (index.ts checks which)
     || path === `${own}/expiry` || path === `${own}/receive` // dating stock; accepting what waits in Receiving
+    || path === `${own}/expired` // Expiry tracking's Remove expired
     || path === `${own}/requests` || new RegExp(`^${own}/requests/[^/]+/cancel$`).test(path) // asking central for stock
     || path === `${own}/catalog/categories` || path === `${own}/catalog/items`
   if (method !== 'GET') return false

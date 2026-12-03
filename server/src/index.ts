@@ -64,11 +64,12 @@ type Settings = {
   max_backdate_days: number
   cover_days: number
   queue_wait_minutes: number
+  time_zone: string
 }
 const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_search_length, login_max_attempts, login_lockout_minutes, '
-  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days, queue_wait_minutes'
+  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days, queue_wait_minutes, time_zone'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -902,6 +903,21 @@ app.post('/api/departments/:id/expiry', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
+// Expiry tracking's Remove expired (staff and admins): everything left of the expired batch `expires_on` + `lot_no` in
+// `unit_ids` (a product code's units) leaves as a use. remove_expired checks the rest.
+app.post('/api/departments/:id/expired', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can remove its expired stock.' })
+  const { unit_ids, expires_on, lot_no } = req.body ?? {}
+  const units = Array.isArray(unit_ids) ? (unit_ids as unknown[]).map(text) : []
+  // At most 1,000 units: a technical cap on the request, far above one product code's units.
+  if (!units.length || units.length > 1000 || units.some((u) => !u) || typeof expires_on !== 'string' || !plainDate(expires_on))
+    return res.status(400).json({ error: 'Choose the expired stock to remove.' })
+  const { data, error } = await db.rpc('remove_expired', {
+    p_department_id: req.params.id, p_unit_ids: units, p_expires_on: expires_on, p_lot_no: text(lot_no), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
 // Accepts stock waiting in Receiving into the shelf (staff and admins): `unit_id` and `batches` [{ quantity,
 // expires_on, lot_no, no_expiry }], each its own batch. accept_stock checks the rest.
 app.post('/api/departments/:id/receive', async (req, res) => {
@@ -988,7 +1004,7 @@ app.get(['/api/departments/:id/stock', '/api/departments/:id/receiving'], async 
       last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
     })
   }
-  type Batch = { unit_id: string; expires_on: string | null; lot_no: string | null; quantity: number }
+  type Batch = { unit_id: string; code: string | null; expires_on: string | null; lot_no: string | null; quantity: number }
   type Row = {
     item_id: string; unit_id: string; quantity: number; expires_on: string | null; lot_no: string | null; batches: Batch[]
     item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; restricted: boolean; has_serials: boolean; created_at: string; units: { id: string; name: string; price: number | null; decimals: boolean; contains: number | null; contains_unit_id: string | null }[] } | null
@@ -998,7 +1014,8 @@ app.get(['/api/departments/:id/stock', '/api/departments/:id/receiving'], async 
   // One row per unit: its batches (one balance row each, by expiry date) added up.
   const perUnit = new Map<string, Row>()
   for (const b of stock.data as unknown as Row[]) {
-    const batch = { unit_id: b.unit_id, expires_on: b.expires_on, lot_no: b.lot_no, quantity: Number(b.quantity) }
+    // code: its item's product code, so Expiry tracking tells apart the items a merged row holds
+    const batch = { unit_id: b.unit_id, code: b.item?.product_code ?? null, expires_on: b.expires_on, lot_no: b.lot_no, quantity: Number(b.quantity) }
     const have = perUnit.get(b.unit_id)
     if (!have) perUnit.set(b.unit_id, { ...b, quantity: batch.quantity, batches: [batch] })
     else { have.quantity += batch.quantity; have.batches.push(batch) }
@@ -1444,6 +1461,11 @@ function settingsFields(body: Record<string, unknown>, current: Settings) {
     const currency = text(body.currency)?.toUpperCase()
     if (!currency || !Intl.supportedValuesOf('currency').includes(currency)) return 'Enter a 3-letter currency code, such as PHP or USD.'
     fields.currency = currency
+  }
+  if ('time_zone' in body) {
+    const zone = text(body.time_zone)
+    if (!validZone(zone)) return 'Choose a time zone from the list.'
+    fields.time_zone = zone
   }
   return fields
 }

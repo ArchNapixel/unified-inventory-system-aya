@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { api, hasConsideration, money, post, savedSession, settings, type Department, useChanges } from '../../api'
+import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
+import { api, businessDay, hasConsideration, money, post, savedSession, settings, type Department, useChanges } from '../../api'
 import { Price } from '../../ItemTable'
 import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { canReverse, ReversalTag, ReverseButton, ReverseEntryDialog } from '../../Reversal'
@@ -27,7 +27,7 @@ export type StockRow = {
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
   expires_on: string | null // the nearest expiry date among its batches in stock; null = none has a date
   lots: string[] // lot numbers in stock, nearest expiry first
-  batches: { unit_id: string; expires_on: string | null; lot_no: string | null; quantity: number }[] // one per unit, date and lot
+  batches: { unit_id: string; code: string | null; expires_on: string | null; lot_no: string | null; quantity: number }[] // one per unit, date and lot; code: its item's
   restricted: boolean // shown as a Restricted tag (when the department has that consideration)
   has_serials: boolean // tracked by serial number: sold and used by choosing serials; packs can't be opened
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
@@ -141,15 +141,26 @@ const lastReceived = (p: Product) =>
   p.rows.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
 
 // Expiry dates, shown only by departments with the 'expiry' consideration. A product's date is the nearest of its
-// batches' (the stock that goes first); "soon" is within Settings' days.
-const dayOffset = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA')
-type Expiry = 'expired' | 'soon'
-const expiryOf = (date: string | null): Expiry | null =>
-  !date ? null : date < dayOffset(0) ? 'expired' : date <= dayOffset(settings.expiry_warn_days) ? 'soon' : null
+// batches' (the stock that goes first); "soon" is within Settings' days. Today is the business's (Settings' time zone).
+export type Expiry = 'expired' | 'soon'
+export const expiryOf = (date: string | null): Expiry | null =>
+  !date ? null : date < businessDay() ? 'expired' : date <= businessDay(settings.expiry_warn_days) ? 'soon' : null
 // Some of its stock here has no expiry date yet (Set expiry).
 const undated = (p: Product) => p.rows.some((r) => r.batches.some((b) => !b.expires_on))
 const productExpiry = (p: Product) => p.rows.map((r) => r.expires_on).filter((d): d is string => !!d).sort()[0] ?? null
-const expiryStyle: Record<Expiry, { label: string; badge: string }> = {
+// Its stock by unit and expiry date, nearest first (no date last): batches with other lots or of other merged items add up.
+function productBatches(p: Product) {
+  const sums = new Map<string, { unit: string; expires_on: string | null; quantity: number }>()
+  for (const r of p.rows) for (const b of r.batches) {
+    if (b.quantity <= 0) continue
+    const key = `${r.unit.name}|${b.expires_on}`
+    const s = sums.get(key) ?? { unit: r.unit.name, expires_on: b.expires_on, quantity: 0 }
+    s.quantity += b.quantity
+    sums.set(key, s)
+  }
+  return [...sums.values()].sort((a, b) => (a.expires_on ?? '9999-12-31').localeCompare(b.expires_on ?? '9999-12-31') || a.unit.localeCompare(b.unit))
+}
+export const expiryStyle: Record<Expiry, { label: string; badge: string }> = {
   expired: { label: 'Expired', badge: `${pill} border-red-700 bg-red-50 text-red-700` },
   soon: { label: 'Expires soon', badge: `${pill} border-amber-700 bg-amber-50 text-amber-800` },
 }
@@ -183,8 +194,14 @@ export const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries. `extraTabs`: a module's own tabs, shown
-// first, the first open by default (Pharmacy's Queue and Receiving).
-export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { id: string; staff?: boolean; extraTabs?: [label: string, content: ReactNode][] }) {
+// first, the first open by default (Pharmacy's Queue and Receiving). `expiryTab`: a module's Expiry tracking tab, shown after
+// them when the department tracks expiry; the Expiring soon card opens it on expired and expiring stock.
+export default function SchoolSupplies({ id, staff = false, extraTabs = [], expiryTab: ExpiryTab }: {
+  id: string
+  staff?: boolean
+  extraTabs?: [label: string, content: ReactNode][]
+  expiryTab?: ComponentType<{ departmentId: string; status: string }>
+}) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
@@ -263,7 +280,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
   // Rows of pieces with none loose (only in unopened packs) are for the Sell tab.
   const shelf = stock?.filter((r) => r.quantity > 0) ?? null
   const shownRows = shelf?.filter((r) =>
-    matches(f.q, r.name, r.item?.name, ...r.codes, ...r.lots)
+    matches(f.q, r.name, r.item?.name, ...r.codes)
     && (!f.brand || r.item?.brand === f.brand)
     && (!f.type || r.item?.type === f.type)
     && (!f.price || (f.price === 'none') === (r.unit.price === null))
@@ -295,7 +312,11 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
   const historyPage = usePage(historyShown, hf)
   // A module tab's key is its label.
   const [tab, setTab] = useState<string>(extraTabs[0]?.[0] ?? 'stock')
-  const pageTabs: [string, string][] = [...extraTabs.map(([label]): [string, string] => [label, label]), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
+  const expiryTabOn = !!ExpiryTab && track
+  // The status Expiry tracking opens with ('' = all); n remounts it when the card is clicked again.
+  const [expiryStart, setExpiryStart] = useState({ status: '', n: 0 })
+  const openTab = (t: string) => { setTab(t); setExpiryStart((x) => ({ ...x, status: '' })) }
+  const pageTabs: [string, string][] = [...extraTabs.map(([label]): [string, string] => [label, label]), ...(expiryTabOn ? [['expiry', 'Expiry tracking'] as [string, string]] : []), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -336,7 +357,13 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
           {stat('Low stock',stock ? lowCount.toLocaleString('en-US') : '…')}
         </button>
         {track && (
-          <button onClick={() => { setTab('stock'); filter.setFilters((x) => ({ ...x, stock: '', price: '', expiry: 'expiring' })) }} title="Show expired and expiring products" className={`${card} hover:border-slate-400 ${focus}`}>
+          <button
+            onClick={() => {
+              if (expiryTabOn) { setTab('expiry'); setExpiryStart((x) => ({ status: 'expiring', n: x.n + 1 })) }
+              else { setTab('stock'); filter.setFilters((x) => ({ ...x, stock: '', price: '', expiry: 'expiring' })) }
+            }}
+            title="Show expired and expiring stock"
+            className={`${card} hover:border-slate-400 ${focus}`}>
             {stat('Expiring soon', stock ? expiringCount.toLocaleString('en-US') : '…')}
           </button>
         )}
@@ -345,16 +372,17 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
 
       {/* Wide screens: bookmarks in the right margin. Narrower: the usual tab row. */}
       <div className="hidden 2xl:block">
-        <BookmarkTabs tabs={pageTabs} active={tab} onChange={setTab} />
+        <BookmarkTabs tabs={pageTabs} active={tab} onChange={openTab} />
       </div>
       <div className="mb-3 2xl:hidden">
-        <Tabs tabs={pageTabs} active={tab} onChange={setTab} />
+        <Tabs tabs={pageTabs} active={tab} onChange={openTab} />
       </div>
 
       <Toast message={done} onClose={() => { setDone(''); setUndoIds(null) }} action={undoIds ? { label: 'Undo', onClick: () => void undo() } : undefined} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
 
       {extraTabs.find(([label]) => label === tab)?.[1]}
+      {tab === 'expiry' && ExpiryTab && <ExpiryTab key={expiryStart.n} departmentId={id} status={expiryStart.status} />}
 
       {tab === 'stock' && (<>
       <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
@@ -375,7 +403,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
       </div>
       <FilterBar
         filter={filter}
-        search={{ key: 'q', label: 'Search this department’s items', placeholder: lotsOn ? 'Name, brand, type, code or lot' : 'Name, brand, type or code' }}
+        search={{ key: 'q', label: 'Search this department’s items', placeholder: 'Name, brand, type or code' }}
         fields={[
           { key: 'stock', label: 'Stock', options: [['low', 'Low'],['out', 'No Stock'], ['ok', 'Available']] },
           { key: 'brand', label: 'Brand', options: distinct(shelf?.map((r) => r.item?.brand) ?? []) },
@@ -407,13 +435,14 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
               const serial = p.rows.some((r) => r.has_serials)
               const last = lastReceived(p)
               const expires = productExpiry(p)
-              const expiry = expiryOf(expires)
               return (
                 <tr key={p.key} className="border-t border-navy-100 align-top hover:bg-navy-50/40">
                   {/* A coloured edge marks low and empty products while scanning. */}
                   <td className={`${cell} border-l-4 ${status.bar}`}>
                     <div className="font-bold">{p.type}</div>
                     {p.brand && <div className="text-slate-500">{p.brand}</div>}
+                    {/* The merged items' own codes, to match a box on the shelf to this row. */}
+                    <div className="font-mono text-xs text-slate-500">{distinct(p.rows.flatMap((r) => r.codes)).join(', ')}</div>
                     {serialsOn && serial && <span className={`${pill} mt-1 mr-1 inline-block border-slate-500 bg-slate-50 text-slate-700`}>Serial numbers</span>}
                     {restricts && p.rows.some((r) => r.restricted) && <span className={`${pill} mt-1 inline-block border-violet-700 bg-violet-50 text-violet-800`}>Restricted</span>}
                   </td>
@@ -432,7 +461,17 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [] }: { 
                   </td>
                   {track && (
                     <td className={`${cell} whitespace-nowrap tabular-nums`}>
-                      {expires ?? '—'} {expiry && <span className={expiryStyle[expiry].badge}>{expiryStyle[expiry].label}</span>}
+                      {/* Every batch on its own line, so staff see how much expires when, not just the nearest date. */}
+                      {productBatches(p).map((b) => {
+                        const e = expiryOf(b.expires_on)
+                        return (
+                          <div key={`${b.unit}|${b.expires_on}`}>
+                            <span className="font-bold">{qty(b.quantity)}</span> <span className="text-slate-500">{b.unit}</span> · {b.expires_on ?? 'no date'}
+                            {e && <span className={`${expiryStyle[e].badge} ml-1`}>{expiryStyle[e].label}</span>}
+                          </div>
+                        )
+                      })}
+                      {!expires && !undated(p) && '—'}
                       {askDates && undated(p) && <span className={`${pill} mt-1 block w-fit border-slate-500 bg-slate-50 text-slate-700`}>No expiry date</span>}
                     </td>
                   )}
@@ -733,10 +772,16 @@ function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }
 }
 
 // Set expiry: moves some or all of one batch (a unit with its date and lot) to a new expiry date and lot, saved as an
-// Expiry set entry. Starts on the first stock with no date. `lots`: the department tracks lot numbers.
-function ExpiryForm({ departmentId, departmentName, rows, lots, onDone, onCancel }: FormProps & { lots: boolean }) {
+// Expiry set entry. Starts on `start` (Expiry tracking's row), else the first stock with no date. `lots`: the department
+// tracks lot numbers.
+export function ExpiryForm({ departmentId, departmentName, rows, lots, start: chosen, onDone, onCancel }: FormProps & {
+  lots: boolean
+  start?: { unit_id: string; expires_on: string | null; lot_no: string | null }
+}) {
   const batches = rows.flatMap((r) => r.batches.map((b) => ({ ...b, row: r })))
-  const start = Math.max(0, batches.findIndex((b) => !b.expires_on))
+  const start = Math.max(0, batches.findIndex((b) => chosen
+    ? b.unit_id === chosen.unit_id && b.expires_on === chosen.expires_on && b.lot_no === chosen.lot_no
+    : !b.expires_on))
   const [index, setIndex] = useState(start)
   const batch = batches[index]
   const [quantity, setQuantity] = useState(String(batch.quantity))

@@ -40,7 +40,7 @@ begin
   if v_user is null then raise exception 'No active admin account to record the sample data as.'; end if;
   if v_dept is null then raise exception 'The Pharmacy department is missing: run migrate-pharmacy.sql first.'; end if;
   if exists (select 1 from items where product_code = 'BIO-PAR500') or exists (select 1 from stock_entries where department_id = v_dept) then
-    raise exception 'Pharmacy already has data: run cleanup-test-data.sql first.';
+    raise exception 'Pharmacy already has data: run cleanup-pharmacy-data.sql (or cleanup-test-data.sql) first.';
   end if;
   v_staff := coalesce((select id from profiles where department_id = v_dept and active order by username limit 1), v_user);
 
@@ -136,6 +136,14 @@ begin
     jsonb_build_object('unit_ids', pg_temp.u('No Brand', 'Surgical Face Mask', 'box'), 'quantity', 4)
   ), 'Opening stock', v_user);
 
+  -- ---- Pharmacy accepts the release from Receiving, keeping each batch's expiry date and lot ----
+  for c in select unit_id, jsonb_agg(jsonb_build_object('quantity', quantity, 'expires_on', expires_on,
+      'lot_no', lot_no, 'no_expiry', expires_on is null) order by expires_on, lot_no) as batches
+    from stock_balances where department_id = v_dept and held and quantity > 0 group by unit_id
+  loop
+    perform accept_stock(v_dept, c.unit_id, c.batches, v_staff);
+  end loop;
+
   -- ---- Sales and use: two counters a day for 14 days (d = days ago), boxes opened as tablets run out ----
   for d in reverse 13..0 loop
     -- Morning counter
@@ -163,7 +171,7 @@ begin
     ) || case when d % 2 = 0  -- Ceelin sells every other day until 1 bottle is left (LOW)
       then jsonb_build_array(jsonb_build_object('unit_ids', pg_temp.u('Ceelin', 'Vitamin C Syrup 120mL', 'bottle'), 'quantity', 1))
       else '[]'::jsonb end
-      || case when d % 7 = 0  -- Betadine sells twice: the expired batch goes first, 2 expired bottles stay
+      || case when d % 7 = 0  -- Betadine sells twice from the fresh bottles: expired stock is never sold, so the 4 expired ones stay for Expiry tracking
       then jsonb_build_array(jsonb_build_object('unit_ids', pg_temp.u('Betadine', 'Povidone-Iodine Solution 60mL', 'bottle'), 'quantity', 1))
       else '[]'::jsonb end, 'sale', null, v_staff, v_at);
 
