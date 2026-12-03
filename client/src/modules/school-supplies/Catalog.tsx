@@ -1,8 +1,8 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { api, money, post, settings, useChanges } from '../../api'
+import { api, post, settings, useChanges } from '../../api'
 import { distinct, FilterBar, matches, useFilters } from '../../Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
-import { type Product, type Status, statusOf, statusStyle, totalText } from './SchoolSupplies'
+import { type Product } from './SchoolSupplies'
 
 // The product catalog: what the business sells, as categories ("Erasers") holding types ("Dust-Free Eraser"). A
 // catalog item is a central type, so its card shows every brand of that type in this department's stock. Types in
@@ -15,7 +15,6 @@ type Data = { categories: Category[]; items: CatalogItem[]; types: { id: string;
 type Card = { id: string | null; category_id: string | null; name: string; products: Product[] }
 
 const NONE = 'none' // the Category filter's "Not in catalog"
-const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold'
 const toolButton = 'inline-flex shrink-0 items-center rounded-sm border border-slate-400 bg-white px-4 py-2 text-sm font-bold hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
@@ -28,7 +27,7 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
   const [editingCategory, setEditingCategory] = useState<{ id?: string; name: string } | null>(null)
   const [editingItem, setEditingItem] = useState<{ id?: string; category_id: string; type: string } | null>(null)
   const [deleting, setDeleting] = useState<{ kind: 'category' | 'item'; id: string; name: string; items?: number } | null>(null)
-  const filter = useFilters({ q: '', category: '', brand: '', stock: '' })
+  const filter = useFilters({ q: '', category: '', brand: '' })
   const { filters: f, clear } = filter
 
   const changes = useChanges()
@@ -49,11 +48,10 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
   const shown = cards.filter((c) =>
     matches(f.q, c.name, categoryName(c.category_id), ...c.products.map((p) => p.brand))
     && (!f.category || (f.category === NONE ? c.id === null : c.category_id === f.category))
-    && (!f.brand || c.products.some((p) => p.brand === f.brand))
-    && (!f.stock || (f.stock === NONE ? c.products.length === 0 : c.products.some((p) => statusOf(p) === f.stock))))
+    && (!f.brand || c.products.some((p) => p.brand === f.brand)))
   const unfiled = cards.filter((c) => c.id === null)
   // With only the Category filter on, empty categories still show (so items can be added to them); other filters hide them.
-  const narrowing = !!(f.q || f.brand || f.stock)
+  const narrowing = !!(f.q || f.brand)
   const sections = [
     ...(data?.categories ?? []).filter((c) => !f.category || f.category === c.id).map((c) => ({ category: c, cards: shown.filter((x) => x.category_id === c.id) })),
     ...(!f.category || f.category === NONE ? [{ category: null, cards: shown.filter((x) => x.id === null) }] : []),
@@ -91,7 +89,6 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
         fields={[
           { key: 'category', label: 'Category', options: [...(data?.categories ?? []).map((c): [string, string] => [c.id, c.name]), [NONE, 'Not in catalog']] },
           { key: 'brand', label: 'Brand', options: distinct(products?.map((p) => p.brand) ?? []) },
-          { key: 'stock', label: 'Stock', options: [['ok', 'Available'], ['low', 'Low'], ['out', 'No Stock'], [NONE, 'Not stocked']] },
         ]}
         extra={<>
           <button onClick={() => setEditingCategory({ name: '' })} className={toolButton}>Add category</button>
@@ -211,7 +208,7 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
   )
 }
 
-// A type's card: each brand in stock with its quantity, price and a tag when it's low or out.
+// A type's card: its name and the brands of it in stock here, names only.
 function ItemCard({ card, onEdit, onDelete, canFile }: { card: Card; onEdit: () => void; onDelete?: () => void; canFile: boolean }) {
   const [menu, setMenu] = useState(false)
   const menuItem = 'block w-full px-3 py-1.5 text-left text-sm font-semibold hover:bg-navy-50 focus-visible:bg-navy-50 focus-visible:outline-none'
@@ -247,25 +244,11 @@ function ItemCard({ card, onEdit, onDelete, canFile }: { card: Card; onEdit: () 
           )}
         </span>
       </div>
-      {card.products.length === 0
-        ? <p className="mt-2"><span className={`${pill} border-slate-400 bg-slate-50 text-slate-600`}>Not stocked</span></p>
-        : (
-          <ul className="mt-2 space-y-1.5 text-sm">
-            {card.products.map((p) => {
-              const status: Status = statusOf(p)
-              const prices = p.rows.filter((r) => r.unit.price !== null).map((r) => `${money(r.unit.price!)}/${r.unit.name}`)
-              return (
-                <li key={p.key} className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0">
-                    <span className="font-semibold">{p.brand}</span>
-                    <span className="block text-xs text-slate-500 tabular-nums">{totalText(p.rows)}{prices.length ? ` · ${prices.join(' · ')}` : ''}</span>
-                  </span>
-                  {status !== 'ok' && <span className={`shrink-0 ${statusStyle[status].badge}`}>{statusStyle[status].label}</span>}
-                </li>
-              )
-            })}
-          </ul>
-        )}
+      {card.products.length > 0 && (
+        <ul className="mt-2 space-y-1 text-sm">
+          {card.products.map((p) => <li key={p.key} className="font-semibold">{p.brand}</li>)}
+        </ul>
+      )}
       {!onDelete && (
         <div className="mt-auto flex justify-end gap-1 pt-3 text-sm">
           <button onClick={onEdit} disabled={!canFile} title={canFile ? undefined : 'Add a category first'} className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400`}>File under a category</button>
