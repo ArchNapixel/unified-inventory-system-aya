@@ -12,6 +12,10 @@ export function departmentMayUse(method: string, path: string, departmentId: str
     || path === `${own}/expired` // Expiry tracking's Remove expired
     || path === `${own}/requests` || new RegExp(`^${own}/requests/[^/]+/cancel$`).test(path) // asking central for stock
     || path === `${own}/catalog/categories` || path === `${own}/catalog/items`
+    // Hardware's own (index.ts refuses them for any other department): its sell list, lots, Defects and For pick-up
+    || path === `${own}/hw/sell` || path === `${own}/hw/lot` || path === `${own}/hw/defects`
+    || new RegExp(`^${own}/hw/defects/[^/]+/(close|reopen)$`).test(path)
+    || path === `${own}/hw/pickups/pick` || path === `${own}/hw/pickups/undo`
   if (method !== 'GET') return false
   return path === '/api/settings'
     || path === '/api/departments' // narrowed to their own department
@@ -21,6 +25,7 @@ export function departmentMayUse(method: string, path: string, departmentId: str
     || path === `${own}/history`
     || path === `${own}/requests`
     || path === `${own}/catalog`
+    || path === `${own}/hw/defects` || path === `${own}/hw/pickups`
 }
 
 // What encoders may call: the Supply In page only (its list, the items its Add item form looks up, and recording a

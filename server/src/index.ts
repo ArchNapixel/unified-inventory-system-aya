@@ -70,11 +70,19 @@ const settingsColumns = 'low_stock_level, units, default_unit, default_inner_uni
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_search_length, login_max_attempts, login_lockout_minutes, '
   + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days, queue_wait_minutes, time_zone'
-// Read per request so a change on the Settings page applies right away.
-async function getSettings() {
+// The Settings a department can set for itself (department_settings; null = the global value).
+const departmentOverrides = ['low_stock_level', 'max_quantity', 'staff_undo_minutes', 'max_backdate_days'] as const
+// Read per request so a change on the Settings page applies right away. With `departmentId`: that department's own
+// values replace the global ones (a department's routes pass it).
+async function getSettings(departmentId?: string) {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
   if (error) throw new Error(`Settings could not be loaded: ${error.message}`)
-  return data as unknown as Settings // the column list is built from pieces, which supabase-js can't type
+  const global = data as unknown as Settings // the column list is built from pieces, which supabase-js can't type
+  if (!departmentId) return global
+  // An unknown or malformed id has no row: the global values, and the route's own query then reports the bad id.
+  const own = await db.from('department_settings').select(departmentOverrides.join(', ')).eq('department_id', departmentId).maybeSingle()
+  const set = Object.entries((own.data ?? {}) as Record<string, number | null>).filter(([, v]) => v !== null)
+  return { ...global, ...Object.fromEntries(set) } as Settings
 }
 const historyLimit = async () => (await getSettings()).history_limit
 const n = (x: number) => x.toLocaleString('en-US')
@@ -636,7 +644,7 @@ app.post('/api/departments/:id/open', async (req, res) => {
     return res.status(403).json({ error: 'Only admins and the department’s own staff can open packs.' })
   const { unit_id, count, actual, note } = req.body ?? {}
   if (!text(unit_id)) return res.status(400).json({ error: 'Choose what to open.' })
-  const limits = await getSettings()
+  const limits = await getSettings(req.params.id)
   const n = num(count)
   const bad = amountError(n, limits.max_quantity, { what: 'how many to open' })
   if (bad) return res.status(400).json({ error: bad })
@@ -667,7 +675,7 @@ app.post('/api/departments/:id/sales', async (req, res) => {
     const ids = serial_ids.map(text)
     if (!ids.length || ids.length > 1000 || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose the serial numbers that were sold or used.' })
     if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
-    const tooLongNote = tooLong(['the note', text(note), (await getSettings()).max_note_length])
+    const tooLongNote = tooLong(['the note', text(note), (await getSettings(req.params.id)).max_note_length])
     if (tooLongNote) return res.status(400).json({ error: tooLongNote })
     const sold = await db.rpc('record_sale_serials', { p_department_id: req.params.id, p_serial_ids: ids, p_kind: kind, p_note: text(note), p_user: res.locals.userId }).setHeader(...actor(res))
     return send(res, { data: sold.error ? null : { id: sold.data }, error: sold.error })
@@ -675,7 +683,7 @@ app.post('/api/departments/:id/sales', async (req, res) => {
   // At most 1,000 units: a technical cap on the request, far above any brand + type group's size.
   if (!Array.isArray(unit_ids) || !unit_ids.length || unit_ids.length > 1000 || !unit_ids.every((u) => text(u))) return res.status(400).json({ error: 'Choose what was sold or used.' })
   if (kind !== 'sale' && kind !== 'use') return res.status(400).json({ error: 'Choose whether this was sold or used.' })
-  const limits = await getSettings()
+  const limits = await getSettings(req.params.id)
   const n = num(quantity)
   const bad = amountError(n, limits.max_quantity, { what: 'a quantity' }) ?? tooLong(['the note', text(note), limits.max_note_length])
   if (bad) return res.status(400).json({ error: bad })
@@ -695,15 +703,9 @@ app.post('/api/departments/:id/sales/many', async (req, res) => {
   const { lines, kind, note } = req.body ?? {}
   if (kind !== 'sale' && kind !== 'use' && kind !== 'return') return res.status(400).json({ error: 'Choose whether this was sold, used or returned.' })
   if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to the list.' })
-  const limits = await getSettings()
-  let at: string | null = null
-  if (req.body.at) {
-    const when = new Date(String(req.body.at)).getTime()
-    const oldest = Date.now() - (limits.max_backdate_days + 1) * 86_400_000
-    if (!Number.isFinite(when) || when > Date.now() + 60_000 || when < oldest)
-      return res.status(400).json({ error: limits.max_backdate_days ? `Choose a date from the last ${n(limits.max_backdate_days)} day${limits.max_backdate_days === 1 ? '' : 's'}, not in the future.` : 'Dating a sale back is off (Settings).' })
-    at = new Date(when).toISOString()
-  }
+  const limits = await getSettings(req.params.id)
+  const at = backdated(req.body.at, limits)
+  if (at && typeof at === 'object') return res.status(400).json(at)
   if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Record up to ${n(maxReleaseLines)} lines at a time. Split the list and record the rest after.` })
   const clean = lines.map((l) => ({ unit_ids: Array.isArray(l?.unit_ids) ? (l.unit_ids as unknown[]).map(text) : [], quantity: num(l?.quantity) }))
   if (clean.some((l) => !l.unit_ids.length || l.unit_ids.length > maxReleaseLines || l.unit_ids.some((id) => !id)))
@@ -718,17 +720,28 @@ app.post('/api/departments/:id/sales/many', async (req, res) => {
   send(res, { data: error ? null : { count: clean.length, ids: data }, error })
 })
 
+// A sell list's optional `at` (it's dated earlier): an ISO time within Settings' max_backdate_days, null when not sent,
+// or { error } to send back.
+function backdated(raw: unknown, limits: Settings): string | null | { error: string } {
+  if (!raw) return null
+  const when = new Date(String(raw)).getTime()
+  const oldest = Date.now() - (limits.max_backdate_days + 1) * 86_400_000
+  if (!Number.isFinite(when) || when > Date.now() + 60_000 || when < oldest)
+    return { error: limits.max_backdate_days ? `Choose a date from the last ${n(limits.max_backdate_days)} day${limits.max_backdate_days === 1 ? '' : 's'}, not in the future.` : 'Dating a sale back is off (Settings).' }
+  return new Date(when).toISOString()
+}
+
 // Undo: reverses entries of one department, last first, all or none (reverse_entries), with a required `reason`.
 // Admins undo any. Staff undo only their own sales, uses, returns and openings, within Settings' staff_undo_minutes of
 // typing them in (a backdated tally counts from when it was typed).
-const staffUndoable = ['sale', 'use', 'return', 'open', 'date', 'accept']
+const staffUndoable = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair', 'lot']
 app.post('/api/departments/:id/undo', async (req, res) => {
   const { role, department, userId } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
     return res.status(403).json({ error: 'Only admins and the department’s own staff can undo entries.' })
   const ids = Array.isArray(req.body?.entry_ids) ? (req.body.entry_ids as unknown[]).map(text) : []
   if (!ids.length || ids.length > maxReleaseLines * 2 || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose what to undo.' })
-  const limits = await getSettings()
+  const limits = await getSettings(req.params.id)
   const reason = text(req.body?.reason)
   if (!reason) return res.status(400).json({ error: 'Enter the reason for undoing it.' })
   const long = tooLong(['the reason', reason, limits.max_note_length])
@@ -885,7 +898,7 @@ app.post('/api/departments/:id/count', async (req, res) => {
   if (!Array.isArray(unit_ids) || !unit_ids.length || unit_ids.length > maxReleaseLines || !unit_ids.every((u) => text(u)))
     return res.status(400).json({ error: 'Choose what was counted.' })
   if (!text(reason)) return res.status(400).json({ error: 'Enter the reason for the count.' })
-  const limits = await getSettings()
+  const limits = await getSettings(req.params.id)
   const found = num(counted)
   const bad = amountError(found, limits.max_quantity, { what: 'the count found', zero: true }) ?? tooLong(['the reason', text(reason), limits.max_note_length])
   if (bad) return res.status(400).json({ error: bad })
@@ -937,7 +950,7 @@ app.post('/api/departments/:id/receive', async (req, res) => {
   const { unit_id, batches } = req.body ?? {}
   if (!text(unit_id)) return res.status(400).json({ error: 'Choose the stock to receive.' })
   if (!Array.isArray(batches) || !batches.length || batches.length > maxReleaseLines) return res.status(400).json({ error: 'Add at least one batch.' })
-  const limits = await getSettings()
+  const limits = await getSettings(req.params.id)
   const clean = []
   for (const b of batches as { quantity?: unknown; expires_on?: unknown; lot_no?: unknown; no_expiry?: unknown }[]) {
     const quantity = num(b?.quantity)
@@ -973,7 +986,7 @@ app.get('/api/serials', async (_req, res) => {
 })
 
 // `releases` counts releases only (every query adds `releasesOnly`), not openings, sales or use.
-const departmentColumns = '*, releases:stock_entries(count)'
+const departmentColumns = '*, releases:stock_entries(count), settings:department_settings(low_stock_level, max_quantity, staff_undo_minutes, max_backdate_days, defect_reasons, pickup_wait_days)'
 const releasesOnly = ['releases.kind', 'release'] as const
 
 // Departments are fixed modules (client/src/modules): read-only here. Encoders pick from the list.
@@ -1487,6 +1500,213 @@ app.patch('/api/settings', async (req, res) => {
   const fields = settingsFields(req.body ?? {}, await getSettings())
   if (typeof fields === 'string') return res.status(400).json({ error: fields })
   send(res, await db.from('settings').update(fields).setHeader(...actor(res)).eq('singleton', true).select(settingsColumns).single())
+})
+
+// A department's own settings (admins): any of departmentOverrides (a whole number in the global setting's range, or
+// '' / null to use the global value again), and Hardware's defect_reasons (a list) and pickup_wait_days.
+app.patch('/api/departments/:id/settings', async (req, res) => {
+  if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can change settings.' })
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const limits = await getSettings()
+  const fields: Record<string, number | string[] | null> = {}
+  const ranges: Record<string, readonly [string, number, number]> = {
+    ...Object.fromEntries(departmentOverrides.map((k) => [k, settingRanges[k]])),
+    pickup_wait_days: ['Days before a pick-up is waiting long', 1, 365],
+  }
+  for (const [key, [label, min, max]] of Object.entries(ranges)) {
+    if (!(key in body)) continue
+    if (body[key] === '' || body[key] === null) { fields[key] = null; continue }
+    const value = num(body[key])
+    if (value === null || !Number.isInteger(value) || value < min || value > max) return res.status(400).json({ error: `${label} must be a whole number from ${n(min)} to ${n(max)}, or empty.` })
+    fields[key] = value
+  }
+  if ('defect_reasons' in body) {
+    const reasons = Array.isArray(body.defect_reasons) ? [...new Set((body.defect_reasons as unknown[]).map(text).filter((r): r is string => !!r))] : []
+    if (reasons.length > maxListItems) return res.status(400).json({ error: `List up to ${n(maxListItems)} defect reasons.` })
+    const long = tooLong(...reasons.map((r) => ['each reason', r, limits.max_name_length] as [string, string, number]))
+    if (long) return res.status(400).json({ error: long })
+    fields.defect_reasons = reasons
+  }
+  send(res, await db.from('department_settings').upsert({ department_id: req.params.id, ...fields }, { onConflict: 'department_id' })
+    .setHeader(...actor(res)).select('low_stock_level, max_quantity, staff_undo_minutes, max_backdate_days, defect_reasons, pickup_wait_days').single())
+})
+
+// Hardware (client/src/modules/hardware, HARDWAREMODULEROADMAP.md): its sell list, lots, Defects and For pick-up. Admins
+// and Hardware's own staff, on the Hardware department only.
+async function hardwareOnly(req: express.Request<{ id: string }>, res: express.Response) {
+  if (!ownDepartment(res, req.params.id)) { res.status(403).json({ error: 'Only admins and the department’s own staff can do this.' }); return false }
+  const { data } = await db.from('departments').select('code').eq('id', req.params.id).maybeSingle()
+  if (data?.code !== 'hardware') { res.status(404).json({ error: 'This is only for the Hardware department.' }); return false }
+  return true
+}
+const textList = (v: unknown) => (Array.isArray(v) ? (v as unknown[]).map(text) : [])
+
+// The sell list: `kind` sale, use or return; `lines` [{ unit_ids, quantity, lot? or no_lot?, serial_ids?, serials?, defective?,
+// reason? }]; `customer` (+ `phone`) on a sale the customer picks up later; `at` dates it back. hw_sell checks the
+// stock. Returns { count, ids } (ids for Undo).
+app.post('/api/departments/:id/hw/sell', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const { lines, kind, note, customer, phone } = req.body ?? {}
+  if (kind !== 'sale' && kind !== 'use' && kind !== 'return') return res.status(400).json({ error: 'Choose whether this was sold, used or returned.' })
+  if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one item to the list.' })
+  if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Record up to ${n(maxReleaseLines)} lines at a time. Split the list and record the rest after.` })
+  const limits = await getSettings(req.params.id)
+  const at = backdated(req.body.at, limits)
+  if (at && typeof at === 'object') return res.status(400).json(at)
+  const clean = []
+  for (const l of lines as Record<string, unknown>[]) {
+    const line = {
+      unit_ids: textList(l?.unit_ids), quantity: num(l?.quantity), lot: text(l?.lot), no_lot: l?.no_lot === true, serial_ids: textList(l?.serial_ids),
+      serials: textList(l?.serials).filter(Boolean), defective: kind === 'return' && l?.defective === true, reason: text(l?.reason),
+    }
+    if (!line.unit_ids.length || line.unit_ids.length > maxReleaseLines || line.unit_ids.some((id) => !id) || line.serial_ids.some((id) => !id) || line.serial_ids.length > maxReleaseLines || line.serials.length > maxReleaseLines)
+      return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
+    const bySerial = line.serial_ids.length > 0 || line.serials.length > 0
+    const bad = (bySerial ? null : amountError(line.quantity, limits.max_quantity, { what: 'a quantity' }))
+      ?? tooLong(['the lot', line.lot, limits.max_code_length], ['the reason', line.reason, limits.max_note_length], ...line.serials.map((s) => ['a serial number', s, limits.max_code_length] as [string, string | null, number]))
+    if (bad) return res.status(400).json({ error: bad })
+    if (line.defective && !line.reason) return res.status(400).json({ error: 'Choose the reason each defective return is defective.' })
+    clean.push(line)
+  }
+  const bad = tooLong(['the note', text(note), limits.max_note_length], ['the customer’s name', text(customer), limits.max_name_length], ['the phone number', text(phone), limits.max_code_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('hw_sell', {
+    p_dept: req.params.id, p_kind: kind, p_lines: clean, p_note: text(note), p_customer: text(customer), p_phone: text(phone), p_user: res.locals.userId, p_at: at,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { count: clean.length, ids: data }, error })
+})
+
+// Set lot: `quantity` of `unit_id` in lot `from_lot` (null = none) gets lot `lot` (empty = none). hw_set_lot checks the stock.
+app.post('/api/departments/:id/hw/lot', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const { unit_id, from_lot, quantity, lot } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose the stock to set a lot on.' })
+  const limits = await getSettings(req.params.id)
+  // No Settings cap: it's stock already here, and hw_set_lot refuses more than there is.
+  const bad = amountError(num(quantity), Number.MAX_SAFE_INTEGER, { what: 'the quantity' }) ?? tooLong(['the lot', text(lot), limits.max_code_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('hw_set_lot', {
+    p_dept: req.params.id, p_unit_id: text(unit_id), p_from_lot: text(from_lot), p_quantity: num(quantity), p_lot: text(lot), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
+// Defects: newest first, without undone ones. Each with what was taken (its defect entry's lines and serial numbers).
+type DefectRow = {
+  entry: { lines: { quantity: number; unit_id: string; lot_no: string | null; item: { name: string; brand: string; type: string; product_code: string | null } | null; unit: { name: string; price: number | null } | null }[]; moves: { serial: { serial: string } | null }[] } | null
+}
+app.get('/api/departments/:id/hw/defects', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const result = await db.from('hw_defects')
+    .select('id, source, reason, status, closed_note, closed_at, created_at, repair_entry_id, '
+      + 'recorded_by:profiles!hw_defects_created_by_fkey(username), closed_by_user:profiles!hw_defects_closed_by_fkey(username), '
+      + 'entry:stock_entries!hw_defects_entry_id_fkey(lines:stock_lines(quantity, unit_id, lot_no, item:items(name, brand, type, product_code), unit:item_units(name, price)), moves:serial_moves(serial:unit_serials(serial)))')
+    .eq('department_id', req.params.id).neq('status', 'undone').order('created_at', { ascending: false }).limit(await historyLimit())
+  if (result.error) return send(res, result)
+  res.json((result.data as unknown as DefectRow[]).map(({ entry, ...d }) => {
+    const lines = entry?.lines ?? []
+    const first = lines[0]
+    return {
+      ...d,
+      name: first?.item ? productName(first.item.brand, first.item.type) : '—',
+      code: first?.item?.product_code ?? null,
+      unit: first?.unit?.name ?? '',
+      unit_ids: [...new Set(lines.map((l) => l.unit_id))],
+      quantity: lines.reduce((sum, l) => sum - Number(l.quantity), 0),
+      value: lines.reduce((sum, l) => sum - Number(l.quantity) * Number(l.unit?.price ?? 0), 0),
+      lots: [...new Set(lines.flatMap((l) => (l.lot_no ? [l.lot_no] : [])))],
+      serials: (entry?.moves ?? []).flatMap((m) => (m.serial ? [m.serial.serial] : [])),
+    }
+  }))
+})
+
+// Mark defective: `quantity` of a merged row (`unit_ids`, from `lot` when given) or `serial_ids`, with a `reason`.
+app.post('/api/departments/:id/hw/defects', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const { unit_ids, quantity, serial_ids, lot, reason } = req.body ?? {}
+  const units = textList(unit_ids)
+  const serials = textList(serial_ids)
+  if ((!units.length && !serials.length) || units.length > maxReleaseLines || serials.length > maxReleaseLines || units.some((u) => !u) || serials.some((s) => !s))
+    return res.status(400).json({ error: 'Choose what is defective.' })
+  if (!text(reason)) return res.status(400).json({ error: 'Choose the reason it’s defective.' })
+  const limits = await getSettings(req.params.id)
+  const bad = (serials.length ? null : amountError(num(quantity), limits.max_quantity, { what: 'the quantity' }))
+    ?? tooLong(['the reason', text(reason), limits.max_note_length], ['the lot', text(lot), limits.max_code_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('hw_mark_defective', {
+    p_dept: req.params.id, p_unit_ids: units, p_quantity: serials.length ? null : num(quantity), p_serial_ids: serials, p_lot: text(lot),
+    p_reason: text(reason), p_source: 'stock', p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
+// A defect of this department, or a 404 already sent.
+async function ownDefect(req: express.Request<{ id: string; did: string }>, res: express.Response) {
+  const { data } = await db.from('hw_defects').select('department_id').eq('id', req.params.did).maybeSingle()
+  if (data?.department_id === req.params.id) return true
+  res.status(404).json({ error: 'That defect no longer exists. Refresh the page and try again.' })
+  return false
+}
+
+// Closes a waiting defect: `status` written_off, supplier or repaired (back on the shelf), with an optional `note`.
+app.post('/api/departments/:id/hw/defects/:did/close', async (req, res) => {
+  if (!(await hardwareOnly(req, res)) || !(await ownDefect(req, res))) return
+  const { status, note } = req.body ?? {}
+  if (!['written_off', 'supplier', 'repaired'].includes(status)) return res.status(400).json({ error: 'Choose how this defect ended.' })
+  const long = tooLong(['the note', text(note), (await getSettings(req.params.id)).max_note_length])
+  if (long) return res.status(400).json({ error: long })
+  const { data, error } = await db.rpc('hw_close_defect', { p_defect: req.params.did, p_status: status, p_note: text(note), p_user: res.locals.userId }).setHeader(...actor(res))
+  send(res, { data: error ? null : { repair_entry_id: data }, error })
+})
+
+// Reopens a closed defect (a repaired one leaves the shelf again).
+app.post('/api/departments/:id/hw/defects/:did/reopen', async (req, res) => {
+  if (!(await hardwareOnly(req, res)) || !(await ownDefect(req, res))) return
+  const { error } = await db.rpc('hw_reopen_defect', { p_defect: req.params.did, p_user: res.locals.userId }).setHeader(...actor(res))
+  send(res, { data: error ? null : { ok: true }, error })
+})
+
+// For pick-up: newest first, each with its lines (without undone sales) and when each line was last picked up.
+type PickupRow = { lines: { cancelled: boolean; quantity: number; picked: number; moves: { created_at: string }[]; item: { brand: string; type: string; product_code: string | null } | null }[] }
+app.get('/api/departments/:id/hw/pickups', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const result = await db.from('hw_pickups')
+    .select('id, customer, phone, created_at, recorded_by:profiles(username), '
+      + 'lines:hw_pickup_lines(id, unit_id, quantity, picked, cancelled, item:items(brand, type, product_code), unit:item_units(name), moves:hw_pickup_moves(created_at))')
+    .eq('department_id', req.params.id).order('created_at', { ascending: false }).limit(await historyLimit())
+  if (result.error) return send(res, result)
+  res.json((result.data as unknown as PickupRow[]).map((p) => ({
+    ...p,
+    lines: p.lines.filter((l) => !l.cancelled).map(({ moves, item, ...l }) => ({
+      ...l, quantity: Number(l.quantity), picked: Number(l.picked),
+      name: item ? productName(item.brand, item.type) : '—', code: item?.product_code ?? null,
+      last_picked_at: moves.map((m) => m.created_at).sort().at(-1) ?? null,
+    })),
+  })).filter((p) => p.lines.length))
+})
+
+// A pick-up trip: `quantity` (empty = all that's left) of line `line_id`, or everything left of pick-up `pickup_id`.
+// Returns { ids } of the trips, for Undo.
+app.post('/api/departments/:id/hw/pickups/pick', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const { line_id, pickup_id, quantity } = req.body ?? {}
+  if (!text(line_id) && !text(pickup_id)) return res.status(400).json({ error: 'Choose what was picked up.' })
+  const all = quantity === undefined || quantity === null || quantity === ''
+  const bad = all ? null : amountError(num(quantity), (await getSettings(req.params.id)).max_quantity, { what: 'the quantity' })
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('hw_pick_up', {
+    p_dept: req.params.id, p_line: text(line_id), p_pickup: text(pickup_id), p_quantity: all ? null : num(quantity), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { ids: data }, error })
+})
+
+// Undoes pick-up trips (`move_ids`), from the message's Undo right after a wrong tap.
+app.post('/api/departments/:id/hw/pickups/undo', async (req, res) => {
+  if (!(await hardwareOnly(req, res))) return
+  const ids = textList(req.body?.move_ids)
+  if (!ids.length || ids.length > maxReleaseLines || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose what to undo.' })
+  const { error } = await db.rpc('hw_undo_pick_up', { p_dept: req.params.id, p_moves: ids }).setHeader(...actor(res))
+  send(res, { data: error ? null : { ok: true }, error })
 })
 
 // On Vercel the app runs as a serverless function (api/index.ts) instead of listening on a port.

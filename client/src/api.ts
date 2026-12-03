@@ -72,7 +72,20 @@ export type Department = {
   considerations: Consideration[]
   created_at: string
   releases: { count: number }[]
+  settings: DepartmentSettings | null // its own values for some Settings (null = none set)
 }
+
+// A department's own settings (department_settings): each replaces the global value; null = use the global one.
+// defect_reasons and pickup_wait_days are Hardware's.
+export type DepartmentSettings = {
+  low_stock_level: number | null
+  max_quantity: number | null
+  staff_undo_minutes: number | null
+  max_backdate_days: number | null
+  defect_reasons: string[] | null
+  pickup_wait_days: number | null
+}
+export const departmentOverrides = ['low_stock_level', 'max_quantity', 'staff_undo_minutes', 'max_backdate_days'] as const
 
 export type Account = { id: string; username: string; role: Role; active: boolean; department_id: string | null; department: { name: string } | null }
 
@@ -274,8 +287,21 @@ export const maxPassword = 72
 export const maxLogin = 254
 
 // Business values from the Settings page. App loads them right after sign-in, before any page renders,
-// and the Settings page updates this object when an admin saves.
+// and the Settings page updates this object when an admin saves (loadSettings). On a department's page it also holds that
+// department's own values (applyDepartmentSettings), so every page reads `settings` and gets the right ones.
 export const settings = {} as Settings
+const globalSettings = {} as Settings
+export function loadSettings(s: Settings) {
+  Object.assign(globalSettings, s)
+  Object.assign(settings, s)
+}
+// Called while rendering, where the page is chosen: App with null (global values) before every page, ModulePage with
+// its department's own values before its module. Synchronous, so the page rendering next reads the right values.
+// ponytail: one shared object switched per page; a React context if a screen ever shows two departments at once.
+export function applyDepartmentSettings(own: DepartmentSettings | null | undefined) {
+  Object.assign(settings, globalSettings)
+  for (const key of departmentOverrides) if (own?.[key] != null) settings[key] = own[key]
+}
 
 // "2026-12-03": the business's date (Settings' time zone, the one the database uses for expiry), `days` from today.
 // One formatter per time zone: building one each call cost ~0.1 ms, and expiry checks call this per batch per render.

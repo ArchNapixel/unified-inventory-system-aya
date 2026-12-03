@@ -48,7 +48,7 @@ export type StockRow = {
 // Something that changed this department's stock, with only its lines here.
 export type HistoryEntry = {
   id: string
-  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date' | 'accept'
+  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date' | 'accept' | 'defect' | 'repair' | 'lot'
   note: string | null
   reverses: string | null
   created_at: string
@@ -59,9 +59,9 @@ export type HistoryEntry = {
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set', accept: 'Received into stock' }
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set', accept: 'Received into stock', defect: 'Defective', repair: 'Repaired', lot: 'Lot set' }
 // What the Reverse dialog calls each kind, and what reversing it does (anything else goes back to central).
-const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date', accept: 'receipt' }
+const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date', accept: 'receipt', defect: 'defect', repair: 'repair', lot: 'lot' }
 const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   open: 'The packs come back and the pieces are taken away, if they’re all still here.',
   sale: 'The stock comes back to this department.',
@@ -70,9 +70,12 @@ const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   adjust: 'The stock goes back to what it was before the count.',
   date: 'The stock goes back to the expiry date and lot it had before.',
   accept: 'The stock goes back to Receiving, if it’s all still here.',
+  defect: 'The stock comes back from Defects to the shelf.',
+  repair: 'The stock goes back to Defects, if it’s all still here.',
+  lot: 'The stock goes back to the lot it had before.',
 }
 // Staff undo their own sales, uses, returns and openings for Settings' minutes after typing them in (the server checks too).
-const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date', 'accept']
+const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair', 'lot']
 const canUndo = (e: HistoryEntry) => !e.reverses && !e.reversal && staffUndoable.includes(e.kind)
   && e.recorded_by?.username === savedSession()?.username
   && Date.now() - new Date(e.recorded_at ?? e.created_at).getTime() < settings.staff_undo_minutes * 60_000
@@ -87,6 +90,18 @@ const productName = (e: HistoryEntry) => {
 function changes(e: HistoryEntry) {
   if (e.kind === 'accept') {
     return e.lines.filter((l) => l.quantity > 0).map((l) => `+${qty(l.quantity)} ${l.unit?.name ?? ''} · ${l.expires_on ? `exp ${l.expires_on}` : 'no expiry'}${l.lot_no ? ` · lot ${l.lot_no}` : ''}`).join(' · ')
+  }
+  // Hardware's lots: "40 box: no lot → lot A".
+  if (e.kind === 'lot' || (e.kind === 'reverse' && e.lines.length === 2 && e.lines[0].unit_id === e.lines[1].unit_id && e.lines[0].expires_on === e.lines[1].expires_on && e.lines[0].lot_no !== e.lines[1].lot_no)) {
+    const sums = new Map<string, { unit: string; from: string | null; to: string | null; quantity: number }>()
+    for (let i = 0; i + 1 < e.lines.length; i += 2) {
+      const [a, b] = e.lines[i].quantity < 0 ? [e.lines[i], e.lines[i + 1]] : [e.lines[i + 1], e.lines[i]]
+      const key = `${a.unit?.name}|${a.lot_no}|${b.lot_no}`
+      const x = sums.get(key) ?? { unit: a.unit?.name ?? '', from: a.lot_no, to: b.lot_no, quantity: 0 }
+      x.quantity += b.quantity
+      sums.set(key, x)
+    }
+    return [...sums.values()].map((x) => `${qty(x.quantity)} ${x.unit}: ${x.from ? `lot ${x.from}` : 'no lot'} → ${x.to ? `lot ${x.to}` : 'no lot'}`).join(' · ')
   }
   const [from, to] = e.lines
   if (e.lines.length === 2 && from.unit_id === to.unit_id && from.quantity < 0 && from.quantity === -to.quantity) {
@@ -192,15 +207,35 @@ function unitTotals(rows: StockRow[]) {
 }
 export const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
 
+// What a module adds to this page (Hardware): its own Sell tab in place of this one, tabs after Sell, actions in each
+// stock row's ⋮ menu, its forms (rendered here, so they share the page's message and Undo), a note under each
+// product's name and a note in Count. Each gets the page's context.
+export type PageContext = {
+  stock: StockRow[] | null // every row, as the Sell tab gets it
+  products: Product[] // what's on the shelf, one per brand + type
+  departmentName: string
+  // A save's message; `undo` is what its Undo reverses: entry ids (the department's Undo) or the module's own undo.
+  onDone: (message: string, undo?: string[] | (() => Promise<unknown>) | null) => void
+}
+export type ModuleParts = {
+  sell?: (ctx: PageContext) => ReactNode
+  tabs?: [label: string, content: (ctx: PageContext) => ReactNode][]
+  rowActions?: (p: Product) => MenuItem[]
+  forms?: (ctx: PageContext) => ReactNode
+  productNote?: (p: Product) => ReactNode
+  countNote?: (row: StockRow) => ReactNode
+}
+
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
 // can both open packs and record sales and use; only admins reverse entries. `extraTabs`: a module's own tabs, shown
 // first, the first open by default (Pharmacy's Queue and Receiving). `expiryTab`: a module's Expiry tracking tab, shown after
-// them when the department tracks expiry; the Expiring soon card opens it on expired and expiring stock.
-export default function SchoolSupplies({ id, staff = false, extraTabs = [], expiryTab: ExpiryTab }: {
+// them when the department tracks expiry; the Expiring soon card opens it on expired and expiring stock. `parts`: see ModuleParts.
+export default function SchoolSupplies({ id, staff = false, extraTabs = [], expiryTab: ExpiryTab, parts = {} }: {
   id: string
   staff?: boolean
   extraTabs?: [label: string, content: ReactNode][]
   expiryTab?: ComponentType<{ departmentId: string; status: string }>
+  parts?: ModuleParts
 }) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
@@ -210,7 +245,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   const [counting, setCounting] = useState<Product | null>(null)
   const [dating, setDating] = useState<Product | null>(null) // Set expiry
   const [asking, setAsking] = useState(false) // the Request stock form
-  const [undoIds, setUndoIds] = useState<string[] | null>(null) // what the message's Undo reverses
+  const [undoIds, setUndoIds] = useState<string[] | (() => Promise<unknown>) | null>(null) // what the message's Undo reverses
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
@@ -250,7 +285,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
     if (tab === 'history') api<HistoryEntry[]>(`/departments/${id}/history`).then(setHistory, (e) => setError(e.message))
   }, [id, refresh, tab])
 
-  function changed(message: string, undo: string[] | null = null) {
+  function changed(message: string, undo: string[] | (() => Promise<unknown>) | null = null) {
     setOpening(null)
     setCounting(null)
     setDating(null)
@@ -268,8 +303,9 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
     setUndoIds(null)
     setDone('')
     try {
-      await post(`/departments/${id}/undo`, { entry_ids: ids, reason: 'Undone right after recording' })
-      changed('Undone. The stock is back as it was.')
+      if (typeof ids === 'function') await ids()
+      else await post(`/departments/${id}/undo`, { entry_ids: ids, reason: 'Undone right after recording' })
+      changed(typeof ids === 'function' ? 'Undone.' : 'Undone. The stock is back as it was.')
     } catch (err) {
       setError((err as Error).message)
     }
@@ -312,7 +348,8 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   // The status Expiry tracking opens with ('' = all); n remounts it when the card is clicked again.
   const [expiryStart, setExpiryStart] = useState({ status: '', n: 0 })
   const openTab = (t: string) => { setTab(t); setExpiryStart((x) => ({ ...x, status: '' })) }
-  const pageTabs: [string, string][] = [...extraTabs.map(([label]): [string, string] => [label, label]), ...(expiryTabOn ? [['expiry', 'Expiry tracking'] as [string, string]] : []), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
+  const pageTabs: [string, string][] = [...extraTabs.map(([label]): [string, string] => [label, label]), ...(expiryTabOn ? [['expiry', 'Expiry tracking'] as [string, string]] : []), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ...(parts.tabs ?? []).map(([label]): [string, string] => [label, label]), ['requests', 'Requests'], ['history', 'History']]
+  const ctx: PageContext = { stock, products: allProducts, departmentName: department?.name ?? '…', onDone: changed }
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -439,6 +476,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
                     <div className="font-mono text-xs text-slate-500">{distinct(p.rows.flatMap((r) => r.codes)).join(', ')}</div>
                     {serialsOn && serial && <span className={`${pill} mt-1 mr-1 inline-block border-slate-500 bg-slate-50 text-slate-700`}>Serial numbers</span>}
                     {restricts && p.rows.some((r) => r.restricted) && <span className={`${pill} mt-1 inline-block border-violet-700 bg-violet-50 text-violet-800`}>Restricted</span>}
+                    {parts.productNote?.(p)}
                   </td>
                   <td className={`${cell} whitespace-nowrap`}><span className={status.badge}>{status.label}</span></td>
                   <td className={`${cell} text-right whitespace-nowrap`}>
@@ -476,6 +514,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
                         { text: 'Use', onClick: () => setSelling({ product: p, kind: 'use' }) },
                         { text: 'Open packs', onClick: () => setOpening(p), disabled: !openable, title: openable ? undefined : serial ? 'Items tracked by serial number can’t be opened' : 'The owner hasn’t set what a pack holds or priced the smaller unit yet' },
                         { text: 'Count', onClick: () => setCounting(p), disabled: serial, title: serial ? 'Items tracked by serial number change only with their serial numbers' : 'Record a count of what’s actually here' },
+                        ...(parts.rowActions?.(p) ?? []),
                       ]} />
                     </div>
                   </td>
@@ -507,7 +546,8 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
 
       {tab === 'requests' && <Requests departmentId={id} products={shelf ? allProducts : null} asking={asking} setAsking={setAsking} onDone={changed} />}
 
-      {tab === 'sell' && <Sell departmentId={id} departmentName={name} stock={stock} onDone={changed} />}
+      {tab === 'sell' && (parts.sell ? parts.sell(ctx) : <Sell departmentId={id} departmentName={name} stock={stock} onDone={changed} />)}
+      {parts.tabs?.find(([label]) => label === tab)?.[1](ctx)}
 
       {tab === 'history' && (<>
       {history?.length === 0 ? (
@@ -517,7 +557,9 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ...(receives ? [['accept', 'Received into stock'] as [string, string]] : []), ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ...(receives ? [['accept', 'Received into stock'] as [string, string]] : []),
+              // Hardware's kinds, listed once the history has one
+              ...(['defect', 'repair', 'lot'] as const).filter((k) => history?.some((e) => e.kind === k)).map((k): [string, string] => [k, what[k]]), ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />
@@ -535,7 +577,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
                 return (
                   <tr key={e.id} className="border-t border-navy-50">
                     <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums">{day(e.created_at)} {at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}{e.kind === 'adjust' && e.note ? <span className="block text-xs text-slate-500">{e.note}</span> : null}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{what[e.kind]}{(e.kind === 'adjust' || e.kind === 'defect') && e.note ? <span className="block text-xs text-slate-500">{e.note}</span> : null}</td>
                     <td className="px-3 py-2 font-semibold">{productName(e) ?? '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap tabular-nums">{changes(e)}<ReversalTag m={e} /></td>
                     <td className="px-3 py-2">{e.recorded_by?.username ?? '—'}</td>
@@ -579,8 +621,9 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
         via={isAdmin || !reversing ? undefined : undoBy(reversing)}
       />
       <Modal open={!!counting} onClose={() => setCounting(null)} title={`Count ${counting?.name ?? ''}`} description={`${counting ? totalText(counting.rows) : ''} on record at ${name}. Enter what’s actually here: the difference is saved with your reason.`}>
-        {counting && <CountForm departmentId={id} departmentName={name} rows={counting.rows} onDone={changed} onCancel={() => setCounting(null)} />}
+        {counting && <CountForm departmentId={id} departmentName={name} rows={counting.rows} note={parts.countNote} onDone={changed} onCancel={() => setCounting(null)} />}
       </Modal>
+      {parts.forms?.(ctx)}
       <Modal open={!!dating} onClose={() => setDating(null)} title={`Set expiry: ${dating?.name ?? ''}`} description={`Date stock that arrived without an expiry date, or correct one. Date part of it to split a delivery with two dates.`}>
         {dating && <ExpiryForm departmentId={id} departmentName={name} rows={dating.rows} lots={lotsOn} onDone={changed} onCancel={() => setDating(null)} />}
       </Modal>
@@ -591,7 +634,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
 // `rows`: the product's units the form can act on (bulk first); with more than one, a Unit dropdown picks which.
 // A row's other actions behind ⋮. Placed fixed from the button, so the table's scroll box doesn't clip it (and above the
 // button near the bottom of the screen); closes on Escape, a click elsewhere or scrolling.
-type MenuItem = { text: string; onClick: () => void; disabled?: boolean; title?: string; danger?: boolean } // danger: red, for a delete
+export type MenuItem = { text: string; onClick: () => void; disabled?: boolean; title?: string; danger?: boolean } // danger: red, for a delete
 export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   const [at, setAt] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   useEffect(() => {
@@ -837,7 +880,7 @@ export function ExpiryForm({ departmentId, departmentName, rows, lots, start: ch
 
 // A physical count of one unit of a product here (staff and admins): what was found and why it differs. The difference
 // from the stock on record is saved as a Count entry in History (count_department_stock); admins can reverse it.
-function CountForm({ departmentId, departmentName, rows, onDone, onCancel }: FormProps) {
+function CountForm({ departmentId, departmentName, rows, note, onDone, onCancel }: FormProps & { note?: (row: StockRow) => ReactNode }) {
   const { row, picker } = useUnitChoice(rows)
   const { unit } = row
   // What was typed, for the unit it was typed for; another unit starts from its own stock on record.
@@ -867,6 +910,7 @@ function CountForm({ departmentId, departmentName, rows, onDone, onCancel }: For
       {picker}
       <label className="mb-4 block text-sm font-semibold">
         {unit.name} found <span className="font-normal text-slate-500">(on record: {qty(row.quantity)})</span>
+        {note?.(row)}
         <input name="counted" type="number" required min={0} max={settings.max_quantity} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={counted} onChange={(e) => setCounted(e.target.value)} autoFocus className={field} />
       </label>
       <label className="mb-4 block text-sm font-semibold">

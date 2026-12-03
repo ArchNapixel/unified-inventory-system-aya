@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
-import { api, maxPassword, post, saveSession, savedSession, settings, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType, useChanges } from './api'
+import { api, applyDepartmentSettings, loadSettings, maxPassword, post, saveSession, savedSession, signedInAgain, signInPrompt, type Department, type Session, type Settings as SettingsType, useChanges } from './api'
 import Login from './Login'
 import Modal, { field, primaryButton, secondaryButton } from './Modal'
 import Dashboard from './Dashboard'
@@ -152,7 +152,7 @@ function useActiveDepartments(enabled: boolean) {
 function useSettings() {
   const [state, setState] = useState<'loading' | 'ready' | string>('loading')
   useEffect(() => {
-    api<SettingsType>('/settings').then((s) => { Object.assign(settings, s); setState('ready') }, (e) => setState(e.message))
+    api<SettingsType>('/settings').then((s) => { loadSettings(s); setState('ready') }, (e) => setState(e.message))
   }, [])
   return state
 }
@@ -170,6 +170,8 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const inDepartment = route.startsWith('#/departments/')
   const visible = pages.filter((p) => isAdmin || p.href === '#/supply-in')
   const groups = [...new Set(visible.map((p) => p.group))]
+  // Every page starts from the global Settings; a department's page (ModulePage) then applies its own.
+  applyDepartmentSettings(null)
 
   return (
     <div className="min-h-screen bg-navy-50 text-navy-900 md:flex">

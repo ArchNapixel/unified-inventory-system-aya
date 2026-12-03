@@ -1,5 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { api, money, settings, type Settings as SettingsType } from './api'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { api, type Department, type DepartmentSettings, loadSettings, money, settings, type Settings as SettingsType } from './api'
 import { field, numberKeys, primaryButton, Toast } from './Modal'
 
 type Row = { name: keyof SettingsType; label: string; hint?: string; input: (props: { defaultValue: string }) => ReactNode }
@@ -116,7 +116,11 @@ export default function Settings() {
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
   const [busy, setBusy] = useState(false)
-  const category = categories.find((c) => c.id === active)!
+  // Each department also gets a section for its own values (department_settings).
+  const [departments, setDepartments] = useState<Department[]>([])
+  useEffect(() => { api<Department[]>('/departments').then(setDepartments, (e) => setError(e.message)) }, [])
+  const department = departments.find((d) => `dept:${d.id}` === active)
+  const category = categories.find((c) => c.id === active) ?? categories[0]
 
   function open(id: string) {
     setActive(id)
@@ -134,7 +138,7 @@ export default function Settings() {
       if (typeof body[key] === 'string') body[key] = body[key].split(',').map((u) => u.trim()).filter(Boolean)
     }
     try {
-      Object.assign(settings, await api<SettingsType>('/settings', { method: 'PATCH', body: JSON.stringify(body) }))
+      loadSettings(await api<SettingsType>('/settings', { method: 'PATCH', body: JSON.stringify(body) }))
       setDone(`${category.title} settings saved. They apply everywhere right away.`)
     } catch (err) {
       setError((err as Error).message)
@@ -149,7 +153,7 @@ export default function Settings() {
       <div className="grid gap-6 md:grid-cols-[12rem_1fr] md:items-start">
         {/* Side menu on desktop; a scrolling row of categories on phones. */}
         <nav aria-label="Settings categories" className="-mx-4 flex overflow-x-auto px-4 md:mx-0 md:flex-col md:border-l md:border-navy-100 md:px-0">
-          {categories.map((c) => (
+          {[...categories, ...departments.map((d) => ({ id: `dept:${d.id}`, title: d.name }))].map((c) => (
             <button
               key={c.id}
               onClick={() => open(c.id)}
@@ -161,8 +165,15 @@ export default function Settings() {
           ))}
         </nav>
 
+        {department && (
+          <DepartmentForm
+            key={department.id}
+            department={department}
+            onSaved={(own) => setDepartments((list) => list.map((d) => (d.id === department.id ? { ...d, settings: own } : d)))}
+          />
+        )}
         {/* Keyed by category so each form starts from the saved values. */}
-        <form key={category.id} onSubmit={save} className="min-w-0 rounded-lg border border-navy-100 bg-white">
+        {!department && <form key={category.id} onSubmit={save} className="min-w-0 rounded-lg border border-navy-100 bg-white">
           <h2 className="px-6 py-3 font-display text-xl font-bold">{category.title}</h2>
 
           {category.rows.map((r) => r.name === 'currency' ? <CurrencyRow key={r.name} /> : (
@@ -180,7 +191,7 @@ export default function Settings() {
             <Toast message={done} onClose={() => setDone('')} />
             <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save changes'}</button>
           </div>
-        </form>
+        </form>}
       </div>
     </section>
   )
@@ -199,5 +210,76 @@ function CurrencyRow() {
       </label>
       <input id="currency" name="currency" required maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} autoCapitalize="characters" className={`${field} uppercase sm:mt-0`} />
     </div>
+  )
+}
+
+// A department's own values: each one left empty uses the global setting (shown as its placeholder). Hardware also sets
+// its defect reasons and when a pick-up is waiting long.
+const departmentRows: [key: keyof DepartmentSettings & keyof SettingsType, label: string, hint: string, min: number, max: number][] = [
+  ['low_stock_level', 'Low stock level', 'Its products get a LOW tag at or below this count, unless an item has its own level.', 0, 1_000_000],
+  ['max_quantity', 'Largest quantity per entry', 'The most one sale, use, opening or count here can record.', 1, 1_000_000_000],
+  ['staff_undo_minutes', 'Minutes staff can undo their own entries', '0 turns it off.', 0, 1_440],
+  ['max_backdate_days', 'Days a sale can be dated back', '0 keeps every sale dated today.', 0, 31],
+]
+function DepartmentForm({ department, onSaved }: { department: Department; onSaved: (own: DepartmentSettings) => void }) {
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+  const [busy, setBusy] = useState(false)
+  const own = department.settings
+  const hardware = department.code === 'hardware'
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setDone('')
+    const body: Record<string, unknown> = Object.fromEntries(new FormData(e.currentTarget))
+    if (typeof body.defect_reasons === 'string') body.defect_reasons = body.defect_reasons.split(',').map((r) => r.trim()).filter(Boolean)
+    try {
+      onSaved(await api<DepartmentSettings>(`/departments/${department.id}/settings`, { method: 'PATCH', body: JSON.stringify(body) }))
+      setDone(`${department.name} settings saved.`)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <form onSubmit={save} className="min-w-0 rounded-lg border border-navy-100 bg-white">
+      <h2 className="px-6 pt-3 font-display text-xl font-bold">{department.name}</h2>
+      <p className="px-6 pb-3 text-sm text-slate-500">Only for {department.name}. Leave a field empty to use the global setting.</p>
+      {departmentRows.map(([key, label, hint, min, max]) => (
+        <div key={key} className={rowClass}>
+          <label htmlFor={key} className={labelClass}>
+            {label}
+            <span className={hintClass}>{hint} {range(min, max)}</span>
+          </label>
+          <input id={key} name={key} type="number" min={min} max={max} step={1} inputMode="numeric" onKeyDown={numberKeys}
+            defaultValue={own?.[key] ?? ''} placeholder={`Global: ${(settings[key] as number).toLocaleString('en-US')}`} className={`${field} sm:mt-0`} />
+        </div>
+      ))}
+      {hardware && (<>
+        <div className={rowClass}>
+          <label htmlFor="defect_reasons" className={labelClass}>
+            Defect reasons
+            <span className={hintClass}>Offered when stock is marked defective, separated by commas. Empty: staff type the reason.</span>
+          </label>
+          <input id="defect_reasons" name="defect_reasons" maxLength={50 * (settings.max_name_length + 2)} defaultValue={own?.defect_reasons?.join(', ') ?? ''} className={`${field} sm:mt-0`} />
+        </div>
+        <div className={rowClass}>
+          <label htmlFor="pickup_wait_days" className={labelClass}>
+            Days before a pick-up is waiting long
+            <span className={hintClass}>For pick-up tags a customer’s goods still here after this many days. {range(1, 365)}</span>
+          </label>
+          <input id="pickup_wait_days" name="pickup_wait_days" type="number" min={1} max={365} step={1} inputMode="numeric" onKeyDown={numberKeys}
+            defaultValue={own?.pickup_wait_days ?? ''} placeholder="Not set: no tag" className={`${field} sm:mt-0`} />
+        </div>
+      </>)}
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-navy-100 bg-navy-50/60 px-6 py-4">
+        {error && <p role="alert" className="mr-auto text-sm text-red-600">{error}</p>}
+        <Toast message={done} onClose={() => setDone('')} />
+        <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save changes'}</button>
+      </div>
+    </form>
   )
 }

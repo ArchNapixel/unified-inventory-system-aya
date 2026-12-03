@@ -38,6 +38,21 @@ const cases: [method: string, path: string, allowed: boolean][] = [
   ['POST', '/api/departments/d2/requests/r1/cancel', false],
   ['POST', '/api/departments/d1/requests/r1/cancel/x', false],
   ['GET', '/api/requests', false], // every department's requests: admins
+  // Hardware's own routes (index.ts also refuses them for a department that isn't Hardware)
+  ['POST', '/api/departments/d1/hw/sell', true],
+  ['POST', '/api/departments/d2/hw/sell', false],
+  ['POST', '/api/departments/d1/hw/lot', true],
+  ['GET', '/api/departments/d1/hw/defects', true],
+  ['POST', '/api/departments/d1/hw/defects', true],
+  ['POST', '/api/departments/d1/hw/defects/x1/close', true],
+  ['POST', '/api/departments/d1/hw/defects/x1/reopen', true],
+  ['POST', '/api/departments/d2/hw/defects/x1/close', false],
+  ['POST', '/api/departments/d1/hw/defects/x1/close/y', false],
+  ['GET', '/api/departments/d1/hw/pickups', true],
+  ['GET', '/api/departments/d2/hw/pickups', false],
+  ['POST', '/api/departments/d1/hw/pickups/pick', true],
+  ['POST', '/api/departments/d1/hw/pickups/undo', true],
+  ['PATCH', '/api/departments/d1/settings', false], // its own settings: admins
   ['POST', '/api/requests/seen', false],
   ['GET', '/api/supply-out', false], // central releases
   ['GET', '/api/departments/d1', false],
