@@ -1620,10 +1620,11 @@ app.get('/api/departments/:id/hw/defects', async (req, res) => {
   }))
 })
 
-// Mark defective: `quantity` of a merged row (`unit_ids`, from `lot` when given) or `serial_ids`, with a `reason`.
+// Mark defective: `quantity` of a merged row (`unit_ids`, from `lot` when given, or the stock with no lot when `no_lot`)
+// or `serial_ids`, with a `reason`.
 app.post('/api/departments/:id/hw/defects', async (req, res) => {
   if (!(await hardwareOnly(req, res))) return
-  const { unit_ids, quantity, serial_ids, lot, reason } = req.body ?? {}
+  const { unit_ids, quantity, serial_ids, lot, no_lot, reason } = req.body ?? {}
   const units = textList(unit_ids)
   const serials = textList(serial_ids)
   if ((!units.length && !serials.length) || units.length > maxReleaseLines || serials.length > maxReleaseLines || units.some((u) => !u) || serials.some((s) => !s))
@@ -1634,7 +1635,7 @@ app.post('/api/departments/:id/hw/defects', async (req, res) => {
     ?? tooLong(['the reason', text(reason), limits.max_note_length], ['the lot', text(lot), limits.max_code_length])
   if (bad) return res.status(400).json({ error: bad })
   const { data, error } = await db.rpc('hw_mark_defective', {
-    p_dept: req.params.id, p_unit_ids: units, p_quantity: serials.length ? null : num(quantity), p_serial_ids: serials, p_lot: text(lot),
+    p_dept: req.params.id, p_unit_ids: units, p_quantity: serials.length ? null : num(quantity), p_serial_ids: serials, p_lot: no_lot === true ? '' : text(lot),
     p_reason: text(reason), p_source: 'stock', p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { id: data }, error })

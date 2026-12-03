@@ -673,7 +673,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
 
 type FormProps = { departmentId: string; departmentName: string; rows: StockRow[]; onDone: (message: string, undo?: string[]) => void; onCancel: () => void }
 
-function useUnitChoice(rows: StockRow[]) {
+export function useUnitChoice(rows: StockRow[]) {
   const [key, setKey] = useState(rows[0].key)
   const row = rows.find((r) => r.key === key) ?? rows[0]
   const picker = rows.length > 1 && (

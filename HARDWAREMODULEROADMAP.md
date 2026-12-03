@@ -61,14 +61,17 @@ Progress: ✅ done · 🟡 database and server done, screen not built yet · ⬜
     the shelf. A returned serial item is found by typing or scanning its serial number.
   - **Customer picks up later** on a sale: customer's name (phone optional). See Phase 4.
 
-### 🟡 Phase 2: Defects
-- 🟡 Stock row ⋮ → **Mark defective**: quantity (or serial numbers) and a reason picked from Settings' list. The stock
-  leaves the shelf and waits in Defects.
-- 🟡 Defects tab: what's waiting, where it came from (shelf or customer return), reason, who, when. Has a search bar and filters.
-- 🟡 Each defect ends one of three ways: **Write off**, **Back to supplier**, or **Repaired: back to stock** (the stock comes back
-  to the shelf). A closed defect can be reopened. Repaired stock comes back with its lot.
+### ✅ Phase 2: Defects
+- ✅ Stock row ⋮ → **Mark defective**: quantity (or serial numbers) and a reason picked from Settings' list (picked for you
+  when the list has one). Asks which lot only when the row has more than one, as Sell does; "No lot" takes only stock
+  without a lot (`migrate-hardware-defect-no-lot.sql`). The stock leaves the shelf and waits in Defects; Undo on the message.
+- ✅ Defects tab: what's waiting, where it came from (shelf or customer return), reason, who, when, and its value at
+  today's price. Search bar and filters (status, from, reason, who, date); opens on Waiting.
+- ✅ Each defect ends one of three ways, each one tap: **Write off**, **Back to supplier**, or **Repaired** (the stock
+  comes back to the shelf, with its lot). A closed defect can be reopened. Undo on the message reverses either.
 - ✅ In the ledger: a `defect` entry takes the stock off and a `repair` entry brings it back, so History, counts and Undo
   all stay right.
+- Not yet tried in a running app.
 
 ### 🟡 Phase 3: Hardware's own lots
 - 🟡 Stock row ⋮ → **Set lot**: give some or all of the stock a lot (shade or batch), or change it. A `lot` entry in the

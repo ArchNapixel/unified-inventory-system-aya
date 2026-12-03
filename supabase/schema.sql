@@ -1975,7 +1975,7 @@ begin
       perform serial_move(v_entry, v_serial, 'defect', p_dept);
     end loop;
   else
-    perform hw_take(v_entry, p_dept, p_unit_ids, p_quantity, nullif(upper(trim(p_lot)), ''), false);
+    perform hw_take(v_entry, p_dept, p_unit_ids, p_quantity, case when p_lot = '' then '' else nullif(upper(trim(p_lot)), '') end, false);
   end if;
   insert into hw_defects (department_id, entry_id, source, reason, created_by, created_at)
     values (p_dept, v_entry, p_source, trim(p_reason), p_user, coalesce(p_at, now()));

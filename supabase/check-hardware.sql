@@ -43,6 +43,10 @@ begin
   ids := hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 1, 'no_lot', true)), null, null, null, null);
   assert (select lot_no from stock_lines where entry_id = ids[1]) is null, 'a no-lot sale takes stock without a lot';
   assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 6, 'and leaves lot A alone';
+  -- Mark defective with lot '' takes only stock without a lot too.
+  e := hw_mark_defective(hw, array[kg], 1, null, '', 'Rusty', 'stock', null);
+  assert (select lot_no from stock_lines where entry_id = e) is null, 'a no-lot defect takes stock without a lot';
+  assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 6, 'and leaves lot A alone';
 
   -- Mark 3 kg defective, then repair: off the shelf and back.
   here := (select sum(quantity) from stock_balances where department_id = hw and unit_id = kg);
