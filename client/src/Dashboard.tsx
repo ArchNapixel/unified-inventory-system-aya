@@ -152,7 +152,7 @@ export default function Dashboard() {
       </dl>
       </div>
 
-      <aside aria-label="Needs attention" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:max-h-[calc(100vh-2.5rem)] xl:self-start xl:overflow-y-auto">
+      <aside aria-label="Needs attention" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:max-h-[calc(100vh-2.5rem)] xl:self-start xl:overflow-y-auto no-scrollbar">
         <Notifications requests={requests} notReady={notReady} departments={departments ?? []} onError={setError} />
         <WaitingAtCentral overview={overview} />
         <RunningLowList overview={overview} />

@@ -32,3 +32,5 @@ input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; marg
 /* Tables still scroll (wheel, touch, keyboard) but show no scroll bar, so the header spans the full width. */
 div:has(> table) { scrollbar-width: none; }
 div:has(> table)::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
