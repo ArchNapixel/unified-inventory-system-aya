@@ -25,7 +25,7 @@ export type Item = {
   low_stock_level: number | null // reorder level; null = use the low stock level in Settings
   has_expiry: boolean // its stock comes with expiry dates (shared by the brand + type group)
   has_serials: boolean // each unit is tracked by serial number (shared by the group; can't change while it has stock)
-  restricted: boolean // sales and use need a reference in departments with that consideration (shared by the group)
+  restricted: boolean // a Restricted tag in departments with that consideration (shared by the group); a label only
   units: Unit[]
   created_at: string
   added_by: { username: string } | null
@@ -264,6 +264,7 @@ export type Settings = {
   staff_undo_minutes: number // department staff undo their own sales, uses, returns and openings for this long (0 = never)
   max_backdate_days: number // a department's sale, use or return can be dated this many days back (0 = today only)
   cover_days: number // Master Dashboard: days of sales and uses that estimate how long a LOW product lasts
+  queue_wait_minutes: number // Pharmacy queue: a ticket waiting longer than this is tagged "Waiting long"
 }
 
 // Fixed by Supabase Auth and email, not settings: the sign-in screen shows before settings load.

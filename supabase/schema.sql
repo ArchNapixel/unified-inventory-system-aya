@@ -26,8 +26,8 @@ create table items (
   -- Stock of this item carries an expiry date (batches, see stock_lines.expires_on). Shared by the brand + type group
   -- (items_take_group_expiry, items_share_expiry). Departments with the 'expiry' consideration show it; others never do.
   has_expiry boolean not null default false,
-  -- Restricted (e.g. prescription-only): departments with the 'restricted' consideration must give a reference
-  -- (the note) when selling or using it. Shared by the brand + type group like has_expiry.
+  -- Restricted (e.g. prescription-only): departments with the 'restricted' consideration show a Restricted tag on it.
+  -- A label only: selling it needs nothing extra. Shared by the brand + type group like has_expiry.
   restricted boolean not null default false,
   -- Tracked by serial number: every unit in stock is a unit_serials row (received with its serial, released and sold by
   -- picking serials). Shared by the brand + type group; can't change while the item has stock (items_guard_serials).
@@ -125,7 +125,7 @@ create table departments (
   -- in client/src/api.ts (Consideration); add a key to both places together. Set per module by migration.
   --   expiry      expiry dates on stock (items.has_expiry, stock_lines.expires_on)
   --   lots        lot numbers on stock (stock_lines.lot_no)
-  --   restricted  restricted items (items.restricted) need a reference when sold or used
+  --   restricted  restricted items (items.restricted, such as prescription-only medicines) carry a Restricted tag
   --   serials     items tracked by serial number (items.has_serials, unit_serials): serials are picked on release and sale
   considerations text[] not null default '{}' check (considerations <@ array['expiry', 'lots', 'restricted', 'serials']),
   created_by uuid references profiles(id),
@@ -138,6 +138,7 @@ create trigger departments_audit after insert or update or delete on departments
 
 -- Departments are fixed, coded modules (client/src/modules), not added in the app: seed one row per module here.
 insert into departments (name, code, considerations) values ('School Supplies', 'school-supplies', '{}');
+insert into departments (name, code, considerations) values ('Pharmacy', 'pharmacy', '{expiry,lots,restricted}');
 
 -- Department staff belong to exactly one department; admins and encoders to none.
 -- (Added here because profiles is created before departments.)
@@ -1236,9 +1237,6 @@ begin
     raise exception 'That department no longer exists. Refresh the page and try again.';
   end if;
   perform check_not_serial(unit.item_id);
-  if department_has(p_department_id, 'restricted') and (select restricted from items where id = unit.item_id) and coalesce(trim(p_note), '') = '' then
-    raise exception 'Enter a reference (such as a prescription number): % is a restricted item.', (select name from items where id = unit.item_id);
-  end if;
   if p_kind = 'sale' then
     v_price := unit.price;
     if v_price is null then
@@ -1302,9 +1300,6 @@ begin
     v_take := least(v_have, v_left);
     continue when v_take <= 0;
     perform check_not_serial(v_unit.item_id);
-    if department_has(p_department_id, 'restricted') and (select restricted from items where id = v_unit.item_id) and coalesce(trim(p_note), '') = '' then
-      raise exception 'Enter a reference (such as a prescription number): % is a restricted item.', (select name from items where id = v_unit.item_id);
-    end if;
     if p_kind = 'sale' and v_unit.price is null then
       raise exception '% (%) has no price yet. Ask the owner to set one before selling it.', (select name from items where id = v_unit.item_id), v_unit.name;
     end if;
@@ -1434,8 +1429,7 @@ begin
 end $$;
 
 -- A department sells (p_kind 'sale') or uses ('use') the chosen serial numbers of serial items: one entry, a line per unit
--- (like record_sale), the serials marked sold. Same rules as record_sale: a sale needs a
--- price, a restricted item needs a reference (p_note). Returns the entry id.
+-- (like record_sale), the serials marked sold. Same rule as record_sale: a sale needs a price. Returns the entry id.
 create function record_sale_serials(p_department_id uuid, p_serial_ids uuid[], p_kind text, p_note text, p_user uuid)
 returns uuid language plpgsql as $$
 declare
@@ -1456,10 +1450,6 @@ begin
   end if;
   select serial into v_bad from unit_serials where id = any(p_serial_ids) and not (state = 'stock' and department_id is not distinct from p_department_id) limit 1;
   if v_bad is not null then raise exception 'Serial number % isn''t in stock here.', v_bad; end if;
-  if department_has(p_department_id, 'restricted') and coalesce(trim(p_note), '') = ''
-     and exists (select 1 from unit_serials u join items i on i.id = u.item_id where u.id = any(p_serial_ids) and i.restricted) then
-    raise exception 'Enter a reference (such as a prescription number): a restricted item is included.';
-  end if;
   insert into stock_entries (kind, department_id, note, created_by)
     values (p_kind, p_department_id, nullif(trim(p_note), ''), p_user) returning id into v_entry;
   for v_unit in select * from item_units where id in (select unit_id from unit_serials where id = any(p_serial_ids)) loop
@@ -1544,6 +1534,59 @@ create table stock_request_lines (
 );
 create index stock_request_lines_request_idx on stock_request_lines (request_id);
 alter table stock_request_lines enable row level security;
+
+-- Pharmacy's customer queue: staff issue numbered tickets, call the next one, and mark it done or skipped. Numbers
+-- start again from 1 each day (the day in the counter's time zone). One customer is served at a time per department.
+create table queue_tickets (
+  id uuid primary key default gen_random_uuid(),
+  department_id uuid not null references departments(id) on delete restrict,
+  day date not null,
+  number integer not null check (number > 0),
+  customer text, -- optional name, called out with the number
+  status text not null default 'waiting' check (status in ('waiting', 'serving', 'done', 'skipped')),
+  created_by uuid references profiles(id),
+  created_at timestamptz not null default now(),
+  called_at timestamptz,
+  closed_at timestamptz,
+  unique (department_id, day, number)
+);
+alter table queue_tickets enable row level security;
+
+-- A new ticket: the day's next number at this department. Returns the number.
+create function issue_ticket(p_department_id uuid, p_customer text, p_tz text, p_user uuid)
+returns integer language plpgsql as $$
+declare
+  v_day date := (now() at time zone p_tz)::date;
+  v_number integer;
+begin
+  if not exists (select 1 from departments where id = p_department_id) then
+    raise exception 'That department no longer exists. Refresh the page and try again.';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('queue:' || p_department_id)); -- two counters never get the same number
+  select coalesce(max(number), 0) + 1 into v_number from queue_tickets where department_id = p_department_id and day = v_day;
+  insert into queue_tickets (department_id, day, number, customer, created_by)
+    values (p_department_id, v_day, v_number, nullif(trim(p_customer), ''), p_user);
+  return v_number;
+end $$;
+
+-- Call next: the ticket being served is done, and today's lowest waiting number is served. Returns its number, or null
+-- when no one is waiting.
+create function call_next_ticket(p_department_id uuid, p_tz text)
+returns integer language plpgsql as $$
+declare
+  v_number integer;
+begin
+  perform pg_advisory_xact_lock(hashtext('queue:' || p_department_id));
+  update queue_tickets set status = 'done', closed_at = now() where department_id = p_department_id and status = 'serving';
+  update queue_tickets set status = 'serving', called_at = now()
+    where id = (select id from queue_tickets
+                where department_id = p_department_id and day = (now() at time zone p_tz)::date and status = 'waiting'
+                order by number limit 1)
+    returning number into v_number;
+  return v_number;
+end $$;
+revoke execute on function issue_ticket(uuid, text, text, uuid) from public, anon, authenticated;
+revoke execute on function call_next_ticket(uuid, text) from public, anon, authenticated;
 
 -- Master Dashboard: central stock value and one summary per active department, the same for every department.
 -- Stock value is on hand × the unit's current price (unpriced units count as 0). A product is a brand + type, as on
@@ -1694,6 +1737,8 @@ create table settings (
   max_backdate_days integer not null default 1 check (max_backdate_days between 0 and 31),
   -- Master Dashboard: days of sales and uses that estimate how long a LOW product's stock lasts.
   cover_days integer not null default 30 check (cover_days between 7 and 365),
+  -- Pharmacy queue: a ticket waiting longer than this many minutes is tagged "Waiting long".
+  queue_wait_minutes integer not null default 15 check (queue_wait_minutes between 1 and 240),
   constraint settings_health_order_check check (health_watch_pct < health_warn_pct and health_warn_pct < health_critical_pct)
 );
 alter table settings enable row level security;

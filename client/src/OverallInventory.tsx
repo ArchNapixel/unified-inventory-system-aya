@@ -325,7 +325,7 @@ function EditItemForm({ item, priceUnitId, others, onSaved, onCancel }: { item: 
         {showRestricted && (
           <label className="flex items-start gap-2 text-sm sm:col-span-2">
             <input name="restricted" type="checkbox" defaultChecked={item.restricted} className="mt-0.5 size-4" />
-            <span><span className="font-semibold">Restricted item</span><br /><span className="text-slate-500">Departments that track restricted items must give a reference (such as a prescription number) to sell or use it. Applies to every item of this brand and type.</span></span>
+            <span><span className="font-semibold">Restricted item</span><br /><span className="text-slate-500">Shows a Restricted tag at departments that track restricted items, such as prescription-only medicines. Applies to every item of this brand and type.</span></span>
           </label>
         )}
         {joins && <p className="text-sm text-amber-900 sm:col-span-2">Saving joins the other {brandBox.name.trim()} {typeBox.name.trim()} items: this item takes their prices and pack contents.</p>}

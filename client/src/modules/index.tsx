@@ -1,11 +1,13 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { api, type Department } from '../api'
 import SchoolSupplies from './school-supplies/SchoolSupplies'
+import Pharmacy from './pharmacy/Pharmacy'
 
 // Every module has a folder here and a row in `departments` with the same code, seeded by a migration.
 // To add one: a folder, a line below, and a seed migration.
 const modules: Record<string, ComponentType<{ id: string; staff?: boolean }>> = {
   'school-supplies': SchoolSupplies,
+  pharmacy: Pharmacy,
 }
 
 export default function ModulePage({ id, staff = false }: { id: string; staff?: boolean }) {

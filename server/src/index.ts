@@ -63,11 +63,12 @@ type Settings = {
   staff_undo_minutes: number
   max_backdate_days: number
   cover_days: number
+  queue_wait_minutes: number
 }
 const settingsColumns = 'low_stock_level, units, default_unit, default_inner_unit, decimal_units, recent_deliveries, history_limit, page_size, min_password_length, session_hours, currency, '
   + 'max_quantity, max_price, max_contents, max_name_length, max_code_length, max_unit_length, max_supplier_length, max_note_length, '
   + 'max_search_length, login_max_attempts, login_lockout_minutes, '
-  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days'
+  + 'health_watch_pct, health_warn_pct, health_critical_pct, expiry_warn_days, staff_undo_minutes, max_backdate_days, cover_days, queue_wait_minutes'
 // Read per request so a change on the Settings page applies right away.
 async function getSettings() {
   const { data, error } = await db.from('settings').select(settingsColumns).single()
@@ -791,6 +792,50 @@ app.post('/api/departments/:id/requests/:rid/cancel', async (req, res) => {
   send(res, { data: { id: req.params.rid }, error: null })
 })
 
+// Pharmacy's customer queue (staff and admins). `tz` is the browser's time zone: numbers start from 1 each day there.
+const today = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()) // yyyy-mm-dd
+const badZone = 'Your device’s time zone wasn’t recognised. Check its date and time settings.'
+const queueOnly = 'Only admins and the department’s own staff can use its queue.'
+
+// Today's tickets, by number.
+app.get('/api/departments/:id/queue', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: queueOnly })
+  if (!validZone(req.query.tz)) return res.status(400).json({ error: badZone })
+  send(res, await db.from('queue_tickets').select('id, number, customer, status, created_at, called_at, closed_at')
+    .eq('department_id', req.params.id).eq('day', today(req.query.tz)).order('number'))
+})
+
+// Issues the next ticket, with an optional `customer` name. Returns { number }.
+app.post('/api/departments/:id/queue', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: queueOnly })
+  const { customer, tz } = req.body ?? {}
+  if (!validZone(tz)) return res.status(400).json({ error: badZone })
+  const long = tooLong(['the customer’s name', text(customer), (await getSettings()).max_name_length])
+  if (long) return res.status(400).json({ error: long })
+  const { data, error } = await db.rpc('issue_ticket', { p_department_id: req.params.id, p_customer: text(customer), p_tz: tz, p_user: res.locals.userId })
+  send(res, { data: { number: data }, error })
+})
+
+// Finishes the ticket being served and calls the next one waiting. Returns { number }, null when no one is waiting.
+app.post('/api/departments/:id/queue/next', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: queueOnly })
+  if (!validZone(req.body?.tz)) return res.status(400).json({ error: badZone })
+  const { data, error } = await db.rpc('call_next_ticket', { p_department_id: req.params.id, p_tz: req.body.tz })
+  send(res, { data: { number: data }, error })
+})
+
+// Done: the customer being served is finished. Skip: a waiting or called customer isn't there.
+const closeTicket = (done: boolean) => async (req: express.Request<{ id: string; tid: string }>, res: express.Response) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: queueOnly })
+  const result = await db.from('queue_tickets').update({ status: done ? 'done' : 'skipped', closed_at: new Date().toISOString() })
+    .eq('id', req.params.tid).eq('department_id', req.params.id).in('status', done ? ['serving'] : ['waiting', 'serving']).select('id')
+  if (result.error) return send(res, result)
+  if (!result.data.length) return res.status(400).json({ error: 'That ticket has already moved on. Refresh the page to see it.' })
+  send(res, { data: { id: req.params.tid }, error: null })
+}
+app.post('/api/departments/:id/queue/:tid/done', closeTicket(true))
+app.post('/api/departments/:id/queue/:tid/skip', closeTicket(false))
+
 // Admins: every open request, oldest first (the first asked is filled first).
 app.get('/api/requests', async (_req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can see stock requests.' })
@@ -1292,6 +1337,7 @@ const settingRanges = {
   staff_undo_minutes: ['Minutes staff can undo their own entries', 0, 1_440],
   max_backdate_days: ['Days a sale can be dated back', 0, 31],
   cover_days: ['Days of sales for days left', 7, 365],
+  queue_wait_minutes: ['Minutes before a ticket is waiting long', 1, 240],
 } as const
 
 // Validates the settings sent in `body` against the `current` ones; returns only the sent fields, or an error message.

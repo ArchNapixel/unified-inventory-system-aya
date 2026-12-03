@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, hasConsideration, money, post, savedSession, settings, type Department, useChanges } from '../../api'
 import { Price } from '../../ItemTable'
 import SerialPicker, { type SerialRow } from '../../SerialPicker'
@@ -27,7 +27,7 @@ export type StockRow = {
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
   expires_on: string | null // the nearest expiry date among its batches in stock; null = none has a date
   lots: string[] // lot numbers in stock, nearest expiry first
-  restricted: boolean // sales and use need a reference (when the department has that consideration)
+  restricted: boolean // shown as a Restricted tag (when the department has that consideration)
   has_serials: boolean // tracked by serial number: sold and used by choosing serials; packs can't be opened
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
   // The smaller unit this one opens into, its price here and its units (one per merged item); null until the admin sets
@@ -169,8 +169,9 @@ function unitTotals(rows: StockRow[]) {
 export const totalText = (rows: StockRow[]) => unitTotals(rows).map(({ unit, n }) => `${qty(n)} ${unit}`).join(' · ')
 
 // `staff`: shown to the department's own staff, without links and actions only admins have. Admins and staff
-// can both open packs and record sales and use; only admins reverse entries.
-export default function SchoolSupplies({ id, staff = false }: { id: string; staff?: boolean }) {
+// can both open packs and record sales and use; only admins reverse entries. `extraTab`: a module's own tab, shown
+// first and open by default (Pharmacy's Queue).
+export default function SchoolSupplies({ id, staff = false, extraTab }: { id: string; staff?: boolean; extraTab?: [label: string, content: ReactNode] }) {
   const isAdmin = !staff
   const [department, setDepartment] = useState<Department | null | undefined>(undefined)
   const [stock, setStock] = useState<StockRow[] | null>(null)
@@ -271,8 +272,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
     && (!hf.kind || (hf.kind === 'reverse' ? !!e.reverses : !e.reverses && e.kind === hf.kind))
     && inDateRange(e.created_at, hf.from, hf.to))
   const historyPage = usePage(historyShown, hf)
-  const [tab, setTab] = useState<'stock' | 'catalog' | 'sell' | 'requests' | 'history'>('stock')
-  const pageTabs: [typeof tab, string][] = [['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
+  const [tab, setTab] = useState<'extra' | 'stock' | 'catalog' | 'sell' | 'requests' | 'history'>(extraTab ? 'extra' : 'stock')
+  const pageTabs: [typeof tab, string][] = [...(extraTab ? [['extra', extraTab[0]] as [typeof tab, string]] : []), ['stock', 'Stock'], ['catalog', 'Catalog'], ['sell', 'Sell'], ['requests', 'Requests'], ['history', 'History']]
   const cell = 'px-3 py-2'
   const focus = 'focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
   // A column title that sorts by it: click again to flip the order.
@@ -330,6 +331,8 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
 
       <Toast message={done} onClose={() => { setDone(''); setUndoIds(null) }} action={undoIds ? { label: 'Undo', onClick: () => void undo() } : undefined} />
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+
+      {tab === 'extra' && extraTab?.[1]}
 
       {tab === 'stock' && (<>
       <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
@@ -519,7 +522,6 @@ export default function SchoolSupplies({ id, staff = false }: { id: string; staf
         {selling && (
           <SaleForm
             departmentId={id} departmentName={name} kind={selling.kind} onDone={changed} onCancel={() => setSelling(null)}
-            reference={restricts && selling.product.rows.some((r) => r.restricted)}
             rows={selling.kind === 'sale' ? selling.product.rows.filter((r) => r.unit.price !== null) : selling.product.rows}
           />
         )}
@@ -617,8 +619,7 @@ function OpenForm({ departmentId, departmentName, rows, onDone, onCancel }: Form
 }
 
 // Selling (at the price that applies here, which staff can't change) or using up stock. The server records the price.
-// `reference`: a restricted item, so a reference (such as a prescription number) is required and saved as the note.
-function SaleForm({ departmentId, departmentName, rows, kind, reference, onDone, onCancel }: FormProps & { kind: 'sale' | 'use'; reference: boolean }) {
+function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }: FormProps & { kind: 'sale' | 'use' }) {
   const { row, picker } = useUnitChoice(rows)
   const { unit } = row
   const [quantity, setQuantity] = useState('1')
@@ -663,12 +664,6 @@ function SaleForm({ departmentId, departmentName, rows, kind, reference, onDone,
         <input name="quantity" type="number" required min={unit.decimals ? 0.001 : 1} max={Math.min(row.quantity, settings.max_quantity)} onKeyDown={numberKeys} step={unit.decimals ? 'any' : 1} inputMode={unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
       </label>
       </>)}
-      {reference && (
-        <label className="mb-4 block text-sm font-semibold">
-          Reference <span className="font-normal text-amber-800">(required: restricted item)</span>
-          <input name="note" required maxLength={settings.max_note_length} placeholder="e.g. prescription no. 1234" className={field} />
-        </label>
-      )}
       {kind === 'sale' && unit.price !== null && (
         <p className="mb-5 text-sm text-slate-600">
           {qty(n)} {unit.name} × {money(unit.price)} = <span className="font-bold tabular-nums">{money(n * unit.price)}</span>
