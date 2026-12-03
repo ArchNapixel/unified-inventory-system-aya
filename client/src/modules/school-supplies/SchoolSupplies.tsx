@@ -214,7 +214,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'product', desc: false })
   const [reversing, setReversing] = useState<HistoryEntry | null>(null)
-  const filter = useFilters({ q: '', stock: '', price: '', expiry: '', brand: '', type: '', from: '', to: '' })
+  const filter = useFilters({ q: '', stock: '', expiry: '', brand: '', type: '', from: '', to: '' })
   const historyFilter = useFilters({ q: '', kind: '', from: '', to: '' })
   const hf = historyFilter.filters
   const { filters: f, clear } = filter
@@ -282,9 +282,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   const shownRows = shelf?.filter((r) =>
     matches(f.q, r.name, r.item?.name, ...r.codes)
     && (!f.brand || r.item?.brand === f.brand)
-    && (!f.type || r.item?.type === f.type)
-    && (!f.price || (f.price === 'none') === (r.unit.price === null))
-    && inDateRange(r.last_received_at ?? '', f.from, f.to))
+    && (!f.type || r.item?.type === f.type)    && inDateRange(r.last_received_at ?? '', f.from, f.to))
   const allProducts = shelf ? toProducts(shelf) : []
   const productCount = allProducts.length
   const expiryView = (p: Product, view: string) => {
@@ -295,14 +293,14 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
   const products = sortProducts(toProducts(shownRows ?? []).filter((p) => (!f.stock || statusOf(p) === f.stock) && (!track || !f.expiry || expiryView(p, f.expiry))), sort)
   const expiringCount = allProducts.filter((p) => expiryOf(productExpiry(p))).length
   const lowCount = allProducts.filter((p) => statusOf(p) === 'low').length
-  // Quick views above the table: each sets the Stock and Price filters, so they show as chips like any filter.
-  const showView = (stockView: string, price: string, expiry = '') => filter.setFilters((x) => ({ ...x, stock: stockView, price, expiry }))
-  const views: [label: string, count: number, stock: string, price: string, expiry: string][] = [
-    ['All', productCount, '', '', ''],
-    ['Low', lowCount, 'low', '', ''],
-    ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', '', ''],
-    ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none', ''],
-    ...(askDates ? [['Needs expiry date', allProducts.filter(undated).length, '', '', 'undated'] as [string, number, string, string, string]] : []),
+  // Quick views above the table: each sets the Stock and Expiry filters, so they show as chips like any filter.
+  // No price view: stock reaches a department only once it's priced.
+  const showView = (stockView: string, expiry = '') => filter.setFilters((x) => ({ ...x, stock: stockView, expiry }))
+  const views: [label: string, count: number, stock: string, expiry: string][] = [
+    ['All', productCount, '', ''],
+    ['Low', lowCount, 'low', ''],
+    ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
+    ...(askDates ? [['Needs expiry date', allProducts.filter(undated).length, '', 'undated'] as [string, number, string, string]] : []),
   ]
   const lastDelivery = shelf?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const historyShown = history?.filter((e) =>
@@ -351,14 +349,14 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
       <div className={`mb-3 grid gap-3 ${track ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
         <div className={card}>{stat('Products', stock ? `${productCount.toLocaleString('en-US')} product${productCount === 1 ? '' : 's'}` : '…')}</div>
         {/* Clicking it shows just the low products in the Stock tab. */}
-        <button onClick={() => { setTab('stock'); showView('low', '') }} title="Show low stock" className={`${card} hover:border-slate-400 ${focus}`}>
+        <button onClick={() => { setTab('stock'); showView('low') }} title="Show low stock" className={`${card} hover:border-slate-400 ${focus}`}>
           {stat('Low stock',stock ? lowCount.toLocaleString('en-US') : '…')}
         </button>
         {track && (
           <button
             onClick={() => {
               if (expiryTabOn) { setTab('expiry'); setExpiryStart((x) => ({ status: 'expiring', n: x.n + 1 })) }
-              else { setTab('stock'); filter.setFilters((x) => ({ ...x, stock: '', price: '', expiry: 'expiring' })) }
+              else { setTab('stock'); filter.setFilters((x) => ({ ...x, stock: '', expiry: 'expiring' })) }
             }}
             title="Show expired and expiring stock"
             className={`${card} hover:border-slate-400 ${focus}`}>
@@ -384,11 +382,11 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
 
       {tab === 'stock' && (<>
       <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
-        {views.map(([label, n, stockView, price, expiryView]) => (
+        {views.map(([label, n, stockView, expiryView]) => (
           <button
             key={label}
-            onClick={() => showView(stockView, price, expiryView)}
-            aria-pressed={f.stock === stockView && f.price === price && f.expiry === expiryView}
+            onClick={() => showView(stockView, expiryView)}
+            aria-pressed={f.stock === stockView && f.expiry === expiryView}
             className={`rounded-full border border-slate-300 bg-white px-3 py-1 text-sm font-semibold hover:border-slate-400 aria-pressed:border-navy-900 aria-pressed:bg-navy-900 aria-pressed:text-white ${focus}`}
           >
             {label} <span className="ml-1 font-normal tabular-nums opacity-75">{stock ? n.toLocaleString('en-US') : '…'}</span>
@@ -405,9 +403,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
         fields={[
           { key: 'stock', label: 'Stock', options: [['low', 'Low'],['out', 'No Stock'], ['ok', 'Available']] },
           { key: 'brand', label: 'Brand', options: distinct(shelf?.map((r) => r.item?.brand) ?? []) },
-          { key: 'type', label: 'Type', options: distinct(shelf?.map((r) => r.item?.type) ?? []) },
-          { key: 'price', label: 'Price', options: [['priced', 'Priced'], ['none', 'Needs price']] },
-          ...expiryField,
+          { key: 'type', label: 'Type', options: distinct(shelf?.map((r) => r.item?.type) ?? []) },          ...expiryField,
           { from: 'from', to: 'to', label: 'Last received' },
         ]}
       />
@@ -595,8 +591,8 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
 // `rows`: the product's units the form can act on (bulk first); with more than one, a Unit dropdown picks which.
 // A row's other actions behind ⋮. Placed fixed from the button, so the table's scroll box doesn't clip it (and above the
 // button near the bottom of the screen); closes on Escape, a click elsewhere or scrolling.
-type MenuItem = { text: string; onClick: () => void; disabled?: boolean; title?: string }
-function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
+type MenuItem = { text: string; onClick: () => void; disabled?: boolean; title?: string; danger?: boolean } // danger: red, for a delete
+export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
   const [at, setAt] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   useEffect(() => {
     if (!at) return
@@ -611,7 +607,7 @@ function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
     const right = innerWidth - r.right
     setAt(r.bottom + 150 > innerHeight ? { bottom: innerHeight - r.top + 4, right } : { top: r.bottom + 4, right })
   }
-  const item = 'block w-full px-3 py-1.5 text-left text-sm font-semibold text-blue-700 hover:bg-navy-50 focus-visible:bg-navy-50 focus-visible:outline-none disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent'
+  const item = 'block w-full px-3 py-1.5 text-left text-sm font-semibold hover:bg-navy-50 focus-visible:bg-navy-50 focus-visible:outline-none disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent'
   return (
     <span onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setAt(null) }} onKeyDown={(e) => { if (e.key === 'Escape') setAt(null) }}>
       <button
@@ -624,7 +620,7 @@ function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
       {at && (
         <span role="menu" style={at} className="fixed z-30 w-36 overflow-hidden rounded-md border border-navy-100 bg-white py-1 text-left shadow-md">
           {items.map((i) => (
-            <button key={i.text} role="menuitem" disabled={i.disabled} title={i.title} onClick={() => { setAt(null); i.onClick() }} className={item}>{i.text}</button>
+            <button key={i.text} role="menuitem" disabled={i.disabled} title={i.title} onClick={() => { setAt(null); i.onClick() }} className={`${item} ${i.danger ? 'text-red-700' : 'text-blue-700'}`}>{i.text}</button>
           ))}
         </span>
       )}

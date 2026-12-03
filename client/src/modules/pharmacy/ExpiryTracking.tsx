@@ -3,7 +3,7 @@ import { api, businessDay, hasConsideration, post, settings, type Department, us
 import { distinct, FilterBar, matches, NoMatches, Pager, useFilters, usePage } from '../../Filters'
 import Modal, { dangerButton, rowButton, secondaryButton, Toast } from '../../Modal'
 import { qty } from '../../units'
-import { ExpiryForm, expiryOf, expiryStyle, type StockRow } from '../school-supplies/SchoolSupplies'
+import { ExpiryForm, expiryOf, expiryStyle, RowMenu, type StockRow } from '../school-supplies/SchoolSupplies'
 
 // One row per product code (items of the same brand + type share a row on the Stock tab, but each has its own code).
 // Its batches (expiry date + lot) stack inside the row, nearest expiry first; a batch holds the code's units of that
@@ -223,10 +223,14 @@ export default function ExpiryTracking({ departmentId, status = '' }: { departme
                   {g.batches.map((b) => { const s = statusStyle[statusOf(b)]; return <div key={b.key} className={line}><span className={s.badge}>{s.label}</span></div> })}
                 </td>
                 <td className={`${cell} text-right whitespace-nowrap`}>
+                  {/* Every batch is dated in Receiving, so correcting a date is rare: it sits behind ⋮. */}
                   {g.batches.map((b) => (
                     <div key={b.key} className={`${line} justify-end gap-1`}>
-                      <button onClick={() => setDating({ group: g, batch: b })} title="Correct this batch’s expiry date or lot" className={`${rowButton} py-1 text-blue-700`}>Set expiry</button>
                       {statusOf(b) === 'expired' && <button onClick={() => setRemoving({ group: g, batch: b })} className={`${rowButton} py-1 text-red-700`}>Remove expired</button>}
+                      <RowMenu
+                        label={`${g.name}, ${b.expires_on ?? 'no expiry date'}${b.lot_no ? `, lot ${b.lot_no}` : ''}`}
+                        items={[{ text: 'Correct expiry', onClick: () => setDating({ group: g, batch: b }), title: 'Correct this batch’s expiry date or lot, or date part of it' }]}
+                      />
                     </div>
                   ))}
                 </td>
@@ -241,7 +245,7 @@ export default function ExpiryTracking({ departmentId, status = '' }: { departme
       </div>
       {groups && <Pager pager={page} total={groups.length} noun={['product code', 'product codes']} />}
 
-      <Modal open={!!dating} onClose={() => setDating(null)} title={`Set expiry: ${dating?.group.name ?? ''}`} description="Correct this batch’s expiry date or lot. Date part of it to split it.">
+      <Modal open={!!dating} onClose={() => setDating(null)} title={`Correct expiry: ${dating?.group.name ?? ''}`} description="Correct this batch’s expiry date or lot. Date part of it to split it.">
         {dating && (
           <ExpiryForm
             departmentId={departmentId} departmentName={departmentName} lots={lots}

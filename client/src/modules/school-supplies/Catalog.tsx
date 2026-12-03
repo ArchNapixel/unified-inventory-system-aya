@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { api, post, settings, useChanges } from '../../api'
 import { distinct, FilterBar, matches, useFilters } from '../../Filters'
 import Modal, { ConfirmDelete, field, primaryButton, rowButton, secondaryButton, Toast } from '../../Modal'
-import { type Product } from './SchoolSupplies'
+import { type Product, RowMenu } from './SchoolSupplies'
 
 // The product catalog: what the business sells, as categories ("Erasers") holding types ("Dust-Free Eraser"). A
 // catalog item is a central type, so its card shows every brand of that type in this department's stock. Types in
@@ -16,6 +16,7 @@ type Card = { id: string | null; category_id: string | null; name: string; produ
 
 const NONE = 'none' // the Category filter's "Not in catalog"
 const toolButton = 'inline-flex shrink-0 items-center rounded-sm border border-slate-400 bg-white px-4 py-2 text-sm font-bold hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
+const addButton = 'rounded-sm bg-blue-700 px-4 py-1.5 text-sm font-bold text-white hover:bg-blue-800 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none'
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
 // `products`: the department's stock as the Stock tab groups it (null while loading).
@@ -127,10 +128,13 @@ export default function Catalog({ departmentId, products }: { departmentId: stri
                   <h2 className="font-display text-lg font-bold">{category?.name ?? 'Not in catalog'}</h2>
                   <span className="text-sm text-slate-500">{count(list.length, 'type')}</span>
                   {category ? (
-                    <div className="ml-auto flex gap-1 text-sm">
-                      <button onClick={() => setEditingItem({ category_id: category.id, type: '' })} className={`${rowButton} py-1 text-blue-700`}>Add item</button>
-                      <button onClick={() => setEditingCategory(category)} className={`${rowButton} py-1 text-blue-700`}>Rename</button>
-                      <button onClick={() => setDeleting({ kind: 'category', id: category.id, name: category.name, items: cards.filter((x) => x.category_id === category.id).length })} className={`${rowButton} py-1 text-red-700`}>Delete</button>
+                    // Add item is the category's main action; Rename and Delete sit behind ⋮.
+                    <div className="ml-auto flex items-center gap-1">
+                      <button onClick={() => setEditingItem({ category_id: category.id, type: '' })} className={addButton}>+ Add item</button>
+                      <RowMenu label={`category ${category.name}`} items={[
+                        { text: 'Rename', onClick: () => setEditingCategory(category) },
+                        { text: 'Delete', danger: true, onClick: () => setDeleting({ kind: 'category', id: category.id, name: category.name, items: cards.filter((x) => x.category_id === category.id).length }) },
+                      ]} />
                     </div>
                   ) : <span className="text-sm text-slate-500">In stock here but not filed under a category yet.</span>}
                 </div>
@@ -217,7 +221,6 @@ function ItemCard({ card, onEdit, onDelete, canFile }: { card: Card; onEdit: () 
       <div className="flex items-start justify-between gap-2">
         <h3 className="font-bold">{card.name}</h3>
         <span className="flex shrink-0 items-start gap-1">
-          <span className="text-xs text-slate-500">{card.products.length ? count(card.products.length, 'brand') : ''}</span>
           {onDelete && (
             // Closes when focus leaves the menu (click outside, Tab away) or on Escape.
             <span
