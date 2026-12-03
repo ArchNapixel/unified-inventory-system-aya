@@ -1,7 +1,7 @@
 -- One-time cleanup: wipes every bit of data except accounts. Run once in the Supabase SQL editor.
 -- THIS DELETES DATA AND CAN'T BE UNDONE.
 -- Deletes: items and their units, serials, the whole stock ledger and balances, stock requests, catalog categories and
--- items, brands, types, login attempts, and the audit log.
+-- items, brands, types, queue tickets, login attempts, and the audit log.
 -- Keeps: accounts (auth.users and profiles), departments (coded modules; profiles point at them) and Settings.
 -- One transaction: if anything fails, nothing is deleted.
 
@@ -22,6 +22,7 @@ delete from catalog_items;
 delete from items;  -- its units go with it (on delete cascade)
 delete from brands;
 delete from types;
+delete from queue_tickets;
 delete from login_attempts;
 
 -- Last, so it also takes the entries the deletes above just logged. The append-only guard is off only for this statement.
@@ -42,6 +43,7 @@ select
   (select count(*) from catalog_items) as catalog_items,
   (select count(*) from brands) as brands,
   (select count(*) from types) as types,
+  (select count(*) from queue_tickets) as queue_tickets,
   (select count(*) from audit_log) as audit_log,
   (select count(*) from profiles) as profiles_kept,
   (select count(*) from departments) as departments_kept,
