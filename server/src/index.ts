@@ -858,14 +858,21 @@ app.get('/api/requests', async (_req, res) => {
   send(res, requestList(await db.from('stock_requests').select(requestColumns).eq('status', 'open').order('created_at')))
 })
 
-// Admins mark an open request read (the department sees it as seen).
-app.post('/api/requests/:rid/seen', async (req, res) => {
+// Admins mark open requests read (the department sees them as seen): `ids`, a department's requests on the dashboard.
+// Only those ids, so a request that came in after the page loaded stays unread. 150 ids an update keeps each URL short.
+app.post('/api/requests/seen', async (req, res) => {
   if (res.locals.role !== 'admin') return res.status(403).json({ error: 'Only admins can mark stock requests read.' })
-  const result = await db.from('stock_requests').update({ status: 'seen', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
-    .eq('id', req.params.rid).eq('status', 'open').select('id')
-  if (result.error) return send(res, result)
-  if (!result.data.length) return res.status(400).json({ error: 'That request isn’t open any more. Refresh the page to see it.' })
-  send(res, { data: { id: req.params.rid }, error: null })
+  const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).map(text) : []
+  if (!ids.length || ids.length > 1000 || ids.some((id) => !id)) return res.status(400).json({ error: 'Choose the requests to mark read.' })
+  const marked: string[] = []
+  for (let i = 0; i < ids.length; i += 150) {
+    const result = await db.from('stock_requests').update({ status: 'seen', closed_by: res.locals.userId, closed_at: new Date().toISOString() })
+      .in('id', ids.slice(i, i + 150)).eq('status', 'open').select('id')
+    if (result.error) return send(res, result)
+    marked.push(...result.data.map((r) => r.id as string))
+  }
+  if (!marked.length) return res.status(400).json({ error: 'Those requests aren’t open any more. Refresh the page to see them.' })
+  send(res, { data: { ids: marked }, error: null })
 })
 
 // A physical count of one product's unit at a department (staff and admins): `unit_ids` is the merged row, `counted`

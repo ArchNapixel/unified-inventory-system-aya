@@ -262,30 +262,39 @@ export default function Dashboard() {
   )
 }
 
-// Everything that wants the owner's attention, in one place: departments' stock requests (read, then marked read),
-// items that need setup, and expiring stock at departments that track expiry. Says "Nothing new" when there's nothing,
-// so the side column doesn't jump.
+// One department's notifications: its unread stock requests merged (each product once) and its expiring stock.
+type Notice = { id: string; name: string; requests: StockRequest[]; products: string[]; latest: string | null; expiring: number; expired: number }
+
+// Everything that wants the owner's attention, one block per department, so the list grows with departments and not
+// with requests: items that need setup first, then departments with expired stock, then the newest requests.
+// Says "Nothing new" when there's nothing, so the side column doesn't jump.
 function Notifications({ requests, notReady, departments, onError }: {
   requests: StockRequest[]
   notReady: number
   departments: DepartmentSummary[]
   onError: (message: string) => void
 }) {
-  const [busy, setBusy] = useState('')
-  const expiring = departments.filter((d) => d.considerations.includes('expiry') && d.expiring > 0)
-  const total = requests.length + (notReady > 0 ? 1 : 0) + expiring.length
-
-  async function markRead(r: StockRequest) {
-    setBusy(r.id)
-    try {
-      await post(`/requests/${r.id}/seen`, {})
-    } catch (err) {
-      onError((err as Error).message)
-    }
-    setBusy('')
+  const notices = new Map<string, Notice>()
+  const noticeOf = (id: string, name: string) => {
+    const n = notices.get(id) ?? { id, name, requests: [], products: [], latest: null, expiring: 0, expired: 0 }
+    notices.set(id, n)
+    return n
   }
+  for (const r of requests) {
+    const n = noticeOf(r.department_id, r.department?.name ?? 'A department')
+    n.requests.push(r)
+    n.products = [...new Set([...n.products, ...requestedProducts(r)])]
+    if (!n.latest || r.created_at > n.latest) n.latest = r.created_at
+  }
+  for (const d of departments) {
+    if (!d.considerations.includes('expiry') || d.expiring <= 0) continue
+    Object.assign(noticeOf(d.id, d.name), { name: d.name, expiring: d.expiring, expired: d.expired })
+  }
+  const list = [...notices.values()].sort((a, b) =>
+    Number(b.expired > 0) - Number(a.expired > 0) || (b.latest ?? '').localeCompare(a.latest ?? '') || a.name.localeCompare(b.name))
+  const total = list.length + (notReady > 0 ? 1 : 0)
 
-  const row = 'flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-navy-100 px-5 py-3 text-sm first:border-t-0'
+  const row = 'border-t border-navy-100 px-5 py-3 text-sm first:border-t-0'
   return (
     <section aria-labelledby="notifications" className={card}>
       <h2 id="notifications" className="flex items-center gap-2 border-b border-navy-100 px-5 py-2.5 font-display text-lg font-bold">
@@ -294,41 +303,88 @@ function Notifications({ requests, notReady, departments, onError }: {
       </h2>
       {!total && <p className="px-5 py-4 text-sm text-slate-500">Nothing new.</p>}
       <ul>
-        {requests.map((r) => (
-          <li key={r.id} className={`${row} items-start`}>
-            <div className="min-w-0 flex-1">
-              <p><span className="font-bold">{r.department?.name ?? 'A department'}</span> needs:</p>
-              <ul className="mt-1 list-disc pl-5 font-semibold">
-                {requestedProducts(r).map((name) => <li key={name}>{name}</li>)}
-              </ul>
-            </div>
-            <div className="flex flex-col items-end gap-2">
-              <time dateTime={r.created_at} title={new Date(r.created_at).toLocaleString('en-CA', { dateStyle: 'short', timeStyle: 'short' })} className="text-xs font-semibold text-slate-500 tabular-nums">
-                {age(r.created_at)}
-              </time>
-              <button onClick={() => void markRead(r)} disabled={busy === r.id} className="rounded-sm border border-slate-400 bg-white px-3 py-1.5 font-bold whitespace-nowrap hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60">
-                {busy === r.id ? 'Marking…' : 'Mark as read'}
-              </button>
-            </div>
-          </li>
-        ))}
         {notReady > 0 && (
-          <li className={row}>
+          <li className={`${row} flex flex-wrap items-center gap-x-4 gap-y-1`}>
             <p className="min-w-0 flex-1"><span className="font-bold">{plural(notReady)} {notReady === 1 ? 'needs' : 'need'} setup.</span> A unit without a price can’t be released, and a pack without its contents can’t be opened or sold by the piece.</p>
             <a href="#/inventory" className={link}>Go to Central Inventory</a>
           </li>
         )}
-        {expiring.map((d) => (
-          <li key={d.id} className={row}>
-            <p className="min-w-0 flex-1">
-              <span className="font-bold">{d.name}:</span> {count(d.expiring)} product{d.expiring === 1 ? '' : 's'} expire within {count(settings.expiry_warn_days)} days
-              {d.expired > 0 && <>, <span className="font-bold text-red-700">{count(d.expired)} already expired</span></>}.
-            </p>
-            <a href={`#/departments/${d.id}`} className={link}>Open {d.name}</a>
-          </li>
-        ))}
+        {list.map((n) => <li key={n.id} className={row}><DepartmentNotice notice={n} onError={onError} /></li>)}
       </ul>
     </section>
+  )
+}
+
+const shownProducts = 3 // product names a closed block shows
+
+// A department's block: closed, a one-line summary and the first few products; open, every product and the expiry line.
+// Mark as read marks the requests shown here, not any that came in since.
+function DepartmentNotice({ notice: n, onError }: { notice: Notice; onError: (message: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const more = n.products.length - shownProducts
+
+  async function markRead() {
+    setBusy(true)
+    try {
+      await post('/requests/seen', { ids: n.requests.map((r) => r.id) })
+    } catch (err) {
+      onError((err as Error).message)
+    }
+    setBusy(false)
+  }
+
+  const summary = [
+    n.products.length > 0 && `${count(n.products.length)} product${n.products.length === 1 ? '' : 's'} requested`,
+    n.expiring > 0 && `${count(n.expiring)} expiring soon`,
+  ].filter(Boolean).join(' · ')
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3">
+        <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 items-center gap-1.5 rounded-sm text-left font-bold hover:underline focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none">
+          <svg aria-hidden viewBox="0 0 24 24" className={`size-4 shrink-0 fill-none stroke-current stroke-2 ${open ? 'rotate-90' : ''}`}><path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          {n.name}
+        </button>
+        {n.latest && (
+          <time dateTime={n.latest} title={new Date(n.latest).toLocaleString('en-CA', { dateStyle: 'short', timeStyle: 'short' })} className="shrink-0 text-xs font-semibold text-slate-500 tabular-nums">
+            {age(n.latest)}
+          </time>
+        )}
+      </div>
+      <p className="mt-0.5 pl-5.5 text-slate-600">
+        {summary}
+        {n.expired > 0 && <>{' · '}<span className="font-bold text-red-700">{count(n.expired)} expired</span></>}
+      </p>
+
+      {!open && n.products.length > 0 && (
+        <p className="mt-1 pl-5.5 font-semibold">
+          {n.products.slice(0, shownProducts).join(', ')}
+          {more > 0 && <>{' '}<button onClick={() => setOpen(true)} className={`${link} font-normal`}>+{count(more)} more</button></>}
+        </p>
+      )}
+      {open && n.products.length > 0 && (
+        <div className="mt-2 pl-5.5">
+          <p className="text-xs font-semibold text-slate-500">Requested · {count(n.products.length)} product{n.products.length === 1 ? '' : 's'} from {count(n.requests.length)} request{n.requests.length === 1 ? '' : 's'}</p>
+          <ul className="mt-1 list-disc pl-5 font-semibold">{n.products.map((name) => <li key={name}>{name}</li>)}</ul>
+        </div>
+      )}
+      {open && n.expiring > 0 && (
+        <p className="mt-2 pl-5.5">
+          <span className="text-xs font-semibold text-slate-500">Expiry · </span>
+          {count(n.expiring)} product{n.expiring === 1 ? '' : 's'} expire within {count(settings.expiry_warn_days)} days
+          {n.expired > 0 && <>, <span className="font-bold text-red-700">{count(n.expired)} already expired</span></>}.
+        </p>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-3 pl-5.5">
+        {n.expiring > 0 && <a href={`#/departments/${n.id}`} className={link}>Open {n.name}</a>}
+        {n.requests.length > 0 && (
+          <button onClick={() => void markRead()} disabled={busy} className="rounded-sm border border-slate-400 bg-white px-3 py-1.5 font-bold whitespace-nowrap hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60">
+            {busy ? 'Marking…' : 'Mark as read'}
+          </button>
+        )}
+      </div>
+    </>
   )
 }
 
