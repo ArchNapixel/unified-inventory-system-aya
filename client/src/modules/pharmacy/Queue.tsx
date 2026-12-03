@@ -73,17 +73,17 @@ export default function Queue({ departmentId }: { departmentId: string }) {
   const serving = tickets?.find((t) => t.status === 'serving')
   const waiting = tickets?.filter((t) => t.status === 'waiting') ?? []
   const cell = 'px-3 py-2'
-  const card = 'rounded-lg border border-navy-100 bg-white px-4 py-3'
+  const card = 'flex flex-col rounded-lg border border-navy-100 bg-white px-4 py-3'
 
   return (
     <>
       <Toast message={done} onClose={() => setDone('')} />
-      <div className="mb-4 grid gap-3 sm:grid-cols-[2fr_1fr]">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <div className={card}>
           <span className="block text-sm text-slate-500">Now serving</span>
           <span aria-live="polite" className="block font-display text-5xl font-bold tabular-nums">{serving ? `#${serving.number.toLocaleString('en-US')}` : '—'}</span>
           {serving?.customer && <span className="block text-slate-600">{serving.customer}</span>}
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-auto flex flex-wrap gap-2 pt-3">
             <button disabled={busy || !waiting.length} onClick={() => void act(`${base}/next`, { tz: timeZone }, ({ number }) => `Now serving #${number!.toLocaleString('en-US')}.`)} className={primaryButton}>
               Call next{waiting.length ? ` (#${waiting[0].number.toLocaleString('en-US')})` : ''}
             </button>
@@ -94,12 +94,12 @@ export default function Queue({ departmentId }: { departmentId: string }) {
         <div className={card}>
           <span className="block text-sm text-slate-500">Waiting</span>
           <span className="block font-display text-5xl font-bold tabular-nums">{tickets ? waiting.length.toLocaleString('en-US') : '…'}</span>
-          <form onSubmit={issue} className="mt-3">
-            <label className="block text-sm font-semibold">
+          <form onSubmit={issue} className="mt-auto flex items-end gap-2 pt-3">
+            <label className="min-w-0 flex-1 text-sm font-semibold">
               Customer name <span className="font-normal text-slate-500">(optional)</span>
               <input value={customer} onChange={(e) => setCustomer(e.target.value)} maxLength={settings.max_name_length} className={field} />
             </label>
-            <button disabled={busy} className={`${primaryButton} mt-2 w-full`}>Issue ticket</button>
+            <button disabled={busy} className={`${primaryButton} shrink-0`}>Issue ticket</button>
           </form>
         </div>
       </div>
