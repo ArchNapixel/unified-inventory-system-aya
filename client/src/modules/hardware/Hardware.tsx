@@ -6,8 +6,8 @@ import HardwareSell from './HardwareSell'
 import { DefectsTab, MarkDefective } from './Defects'
 
 // Hardware (HARDWAREMODULEROADMAP.md): the shared department page (stock, catalog, requests, history) with Hardware's
-// own Sell, its Defects tab and Mark defective in each stock row's ⋮ menu. Set lot and For pick-up screens come next
-// (their server routes are ready).
+// own Sell, its Defects tab and Mark defective in each stock row's ⋮ menu. The For pick-up screen comes next (its server
+// routes are ready).
 export default function Hardware({ id, staff = false }: { id: string; staff?: boolean }) {
   // Its defect reasons (department_settings), offered on defective returns and Mark defective.
   const [reasons, setReasons] = useState<string[]>([])

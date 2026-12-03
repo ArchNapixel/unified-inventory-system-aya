@@ -22,9 +22,8 @@ fits better; it doesn't have to reuse other modules' (see CLAUDE.md).
 | Sizes and variants | The size goes in the type: "Common Nail 2 in", "PVC Pipe ¾ in". Catalog categories ("Nails", "PVC Pipes") group them. No separate size field. |
 | Pricing | One central price per unit, set by the owner. **No price tiers** (retail, contractor, wholesale). |
 | Selling by length or weight | Uses the existing decimal units (m, ft, kg) and pack contents ("1 roll holds 100 m"). |
-| Sell list | Hardware has **its own** sell list, with serial items, lots, pick-up later and defective returns in it. |
+| Sell list | Hardware has **its own** sell list, with serial items, pick-up later and defective returns in it. |
 | Defects | Hardware's **own Defects table**. Stock moves there from the shelf or from a customer return. |
-| Lots | Hardware's **own lots** (tile shade, paint batch), with no expiry dates. Pharmacy's lots aren't reused. |
 | Pay now, pick up later | Built: **For pick-up**. |
 | Settings | Settings per department: Hardware can have its own limits without changing the other businesses. |
 
@@ -35,6 +34,8 @@ fits better; it doesn't have to reuse other modules' (see CLAUDE.md).
 - Quantity estimator (wall area → blocks, cement and sand).
 - Price tiers, credit accounts (utang), quotations, delivery orders, tool rental, kits and bundles, BIR receipts and VAT.
 - Expiry dates for cement, sealants and paint.
+- Lots (tile shade, paint batch). Built at first and removed on 2026-12-03 (`migrate-hardware-remove-lots.sql`): Sell
+  never asks which lot. Pharmacy's lot numbers are separate and unchanged.
 
 ## Phases
 
@@ -56,30 +57,22 @@ Progress: ✅ done · 🟡 database and server done, screen not built yet · ⬜
   its own tabs and row actions.
 - Hardware Sell (one list per customer, kept in the browser like the other modules):
   - Serial items go on the list like anything else: tick the serial numbers on the line.
-  - When a product has more than one lot in stock, the line asks which lot. Otherwise it doesn't ask.
   - Sell, Use and Return. A returned line can be ticked **Defective**, and it goes straight to Defects, not back on
     the shelf. A returned serial item is found by typing or scanning its serial number.
-  - **Customer picks up later** on a sale: customer's name (phone optional). See Phase 4.
+  - **Customer picks up later** on a sale: customer's name (phone optional). See Phase 3.
 
 ### ✅ Phase 2: Defects
 - ✅ Stock row ⋮ → **Mark defective**: quantity (or serial numbers) and a reason picked from Settings' list (picked for you
-  when the list has one). Asks which lot only when the row has more than one, as Sell does; "No lot" takes only stock
-  without a lot (`migrate-hardware-defect-no-lot.sql`). The stock leaves the shelf and waits in Defects; Undo on the message.
+  when the list has one). The stock leaves the shelf and waits in Defects; Undo on the message.
 - ✅ Defects tab: what's waiting, where it came from (shelf or customer return), reason, who, when, and its value at
   today's price. Search bar and filters (status, from, reason, who, date); opens on Waiting.
 - ✅ Each defect ends one of three ways, each one tap: **Write off**, **Back to supplier**, or **Repaired** (the stock
-  comes back to the shelf, with its lot). A closed defect can be reopened. Undo on the message reverses either.
+  comes back to the shelf). A closed defect can be reopened. Undo on the message reverses either.
 - ✅ In the ledger: a `defect` entry takes the stock off and a `repair` entry brings it back, so History, counts and Undo
   all stay right.
 - Not yet tried in a running app.
 
-### 🟡 Phase 3: Hardware's own lots
-- 🟡 Stock row ⋮ → **Set lot**: give some or all of the stock a lot (shade or batch), or change it. A `lot` entry in the
-  ledger, which can be undone.
-- ✅ Sell asks which lot only when there's more than one. One line comes from one lot, so a customer never gets mixed shades.
-- ✅ Stock arrives without a lot (central records none). Staff set it on the shelf when they need to.
-
-### 🟡 Phase 4: For pick-up (paid now, picked up later)
+### 🟡 Phase 3: For pick-up (paid now, picked up later)
 - ✅ The sale is recorded when the customer pays, at that day's price. The stock is taken off the record then, because it
   belongs to the customer.
 - 🟡 The For pick-up tab lists who has what waiting. **Picked up** on a line records each trip (all of it, or part). Its
@@ -92,7 +85,6 @@ Progress: ✅ done · 🟡 database and server done, screen not built yet · ⬜
 
 1. **Back to supplier**: Hardware sends defects back itself and only records it (default). Central has no path back to a supplier.
 2. **For pick-up payments**: always paid in full up front (default). Deposits would make this a payments feature.
-3. **When lots are set**: at Hardware, on the shelf (default), not at central's Supply In.
 
 ## Later ideas (not planned)
 

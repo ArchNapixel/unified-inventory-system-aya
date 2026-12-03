@@ -5,7 +5,6 @@ import { field, numberKeys, primaryButton, rowButton, secondaryButton } from '..
 import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { qty } from '../../units'
 import { type PageContext, type Product, useUnitChoice } from '../school-supplies/SchoolSupplies'
-import { lotsOf, noLot } from './hwSell'
 
 // Hardware's Defects (HARDWAREMODULEROADMAP.md, Phase 2): stock taken off the shelf (Mark defective) or brought back
 // defective by a customer waits here until it's written off, sent back to the supplier, or repaired (back on the shelf).
@@ -14,7 +13,7 @@ type Status = 'waiting' | 'written_off' | 'supplier' | 'repaired'
 type Defect = {
   id: string; source: 'stock' | 'return'; reason: string; status: Status; closed_note: string | null; closed_at: string | null; created_at: string
   recorded_by: { username: string } | null; closed_by_user: { username: string } | null
-  name: string; code: string | null; unit: string; quantity: number; value: number; lots: string[]; serials: string[]
+  name: string; code: string | null; unit: string; quantity: number; value: number; serials: string[]
 }
 
 const statusLabel: Record<Status, string> = { waiting: 'Waiting', written_off: 'Written off', supplier: 'Back to supplier', repaired: 'Repaired' }
@@ -44,7 +43,7 @@ export function DefectsTab({ departmentId, ctx }: { departmentId: string; ctx: P
   const f = filter.filters
   const all = defects ?? []
   const shown = defects?.filter((d) =>
-    matches(f.q, d.name, d.code, d.reason, ...d.lots, ...d.serials)
+    matches(f.q, d.name, d.code, d.reason, ...d.serials)
     && (!f.status || d.status === f.status) && (!f.source || d.source === f.source) && (!f.reason || d.reason === f.reason)
     && (!f.by || d.recorded_by?.username === f.by) && inDateRange(d.created_at, f.from, f.to))
   const page = usePage(shown, f)
@@ -75,7 +74,7 @@ export function DefectsTab({ departmentId, ctx }: { departmentId: string; ctx: P
     {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
     <FilterBar
       filter={filter}
-      search={{ key: 'q', label: 'Search defects', placeholder: 'Product, code, serial number, lot or reason' }}
+      search={{ key: 'q', label: 'Search defects', placeholder: 'Product, code, serial number or reason' }}
       fields={[
         { key: 'status', label: 'Status', options: Object.entries(statusLabel) },
         { key: 'source', label: 'From', options: Object.entries(sourceLabel) },
@@ -99,7 +98,6 @@ export function DefectsTab({ departmentId, ctx }: { departmentId: string; ctx: P
               <td className={cell}>
                 <span className="font-bold">{d.name}</span>
                 {d.code && <span className="block font-mono text-xs text-slate-500">{d.code}</span>}
-                {d.lots.length > 0 && <span className="block text-xs text-slate-500">Lot {d.lots.join(', ')}</span>}
                 {d.serials.length > 0 && <span className="block font-mono text-xs text-slate-500">{d.serials.join(', ')}</span>}
               </td>
               <td className={`${cell} text-right whitespace-nowrap tabular-nums`}>
@@ -141,18 +139,13 @@ export function DefectsTab({ departmentId, ctx }: { departmentId: string; ctx: P
   </>)
 }
 
-// Stock row ⋮ → Mark defective: serial numbers for a serial item, else a quantity (and which lot, when there's more than
-// one here). The reason comes from Settings' list. The message's Undo puts it back on the shelf.
+// Stock row ⋮ → Mark defective: serial numbers for a serial item, else a quantity. The reason comes from Settings' list. The message's Undo puts it back on the shelf.
 export function MarkDefective({ departmentId, departmentName, product, reasons, onDone, onCancel }: {
   departmentId: string; departmentName: string; product: Product; reasons: string[]
   onDone: PageContext['onDone']; onCancel: () => void
 }) {
   const serial = product.rows.some((r) => r.has_serials)
   const { row, picker } = useUnitChoice(product.rows)
-  const lots = lotsOf(row.batches)
-  const asksLot = !serial && lots.length > 1
-  const [chosenLot, setLot] = useState('')
-  const lot = lots.some((l) => (l.lot ?? noLot) === chosenLot) ? chosenLot : '' // a lot of another unit doesn't carry over
   const [quantity, setQuantity] = useState('1')
   const [reason, setReason] = useState(reasons.length === 1 ? reasons[0] : '')
   const [available, setAvailable] = useState<SerialRow[] | null>(null)
@@ -164,7 +157,6 @@ export function MarkDefective({ departmentId, departmentName, product, reasons, 
     const mine = new Set(product.rows.flatMap((r) => r.unit_ids))
     api<SerialRow[]>(`/departments/${departmentId}/serials`).then((all) => setAvailable(all.filter((s) => mine.has(s.unit_id))), (e) => setError(e.message))
   }, [serial, departmentId, product])
-  const reach = asksLot && lot ? lots.find((l) => (l.lot ?? noLot) === lot)?.quantity ?? 0 : row.quantity
   const n = serial ? picked.length : Number(quantity) || 0
   const unitName = serial ? product.rows[0].unit.name : row.unit.name
 
@@ -175,7 +167,7 @@ export function MarkDefective({ departmentId, departmentName, product, reasons, 
     try {
       const { id } = await post<{ id: string }>(`/departments/${departmentId}/hw/defects`, serial
         ? { serial_ids: picked, reason }
-        : { unit_ids: row.unit_ids, quantity, reason, ...(asksLot && (lot === noLot ? { no_lot: true } : { lot })) })
+        : { unit_ids: row.unit_ids, quantity, reason })
       onDone(`Marked ${qty(n)} ${unitName} of ${product.name} defective at ${departmentName}: it waits in Defects.`, [id])
     } catch (err) {
       setError((err as Error).message)
@@ -192,18 +184,9 @@ export function MarkDefective({ departmentId, departmentName, product, reasons, 
         </div>
       ) : (<>
         {picker}
-        {asksLot && (
-          <label className="mb-4 block text-sm font-semibold">
-            Lot
-            <select required value={lot} onChange={(e) => setLot(e.target.value)} className={field}>
-              <option value="">Choose…</option>
-              {lots.map((l) => <option key={l.lot ?? noLot} value={l.lot ?? noLot}>{l.lot ? `Lot ${l.lot}` : 'No lot'} · {qty(l.quantity)} here</option>)}
-            </select>
-          </label>
-        )}
         <label className="mb-4 block text-sm font-semibold">
           {row.unit.name} defective
-          <input type="number" required min={row.unit.decimals ? 0.001 : 1} max={Math.min(reach, settings.max_quantity)} onKeyDown={numberKeys} step={row.unit.decimals ? 'any' : 1} inputMode={row.unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
+          <input type="number" required min={row.unit.decimals ? 0.001 : 1} max={Math.min(row.quantity, settings.max_quantity)} onKeyDown={numberKeys} step={row.unit.decimals ? 'any' : 1} inputMode={row.unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus className={field} />
         </label>
       </>)}
       <label className="mb-5 block text-sm font-semibold">

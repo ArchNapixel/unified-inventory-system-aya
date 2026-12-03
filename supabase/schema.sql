@@ -665,8 +665,7 @@ create table stock_entries (
   -- date: a department set or corrected the expiry date of stock it holds (set_expiry)
   -- accept: a department took stock waiting in Receiving into its sellable stock, in batches (accept_stock)
   -- defect / repair: Hardware took stock off its shelf into Defects, or put repaired stock back (hw_defects)
-  -- lot: Hardware gave stock on its shelf a lot (hw_set_lot)
-  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust', 'return', 'date', 'accept', 'defect', 'repair', 'lot')),
+  kind text not null check (kind in ('receive', 'release', 'reverse', 'open', 'sale', 'use', 'adjust', 'return', 'date', 'accept', 'defect', 'repair')),
   department_id uuid references departments(id) on delete restrict,  -- the department a release (or its reversal) went to
   supplier text,  -- deliveries only
   note text,      -- on a reversal: the reason
@@ -677,7 +676,7 @@ create table stock_entries (
   check ((kind = 'reverse') = (reverses is not null)),
   check (kind <> 'reverse' or coalesce(trim(note), '') <> ''),
   check (kind <> 'release' or department_id is not null),
-  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use', 'return', 'accept', 'defect', 'repair', 'lot') or department_id is not null)
+  constraint stock_entries_department_check check (kind not in ('open', 'sale', 'use', 'return', 'accept', 'defect', 'repair') or department_id is not null)
 );
 create index stock_entries_created_at_idx on stock_entries (created_at desc);
 create index stock_entries_department_idx on stock_entries (department_id);
@@ -2087,38 +2086,6 @@ begin
     end if;
   end loop;
   return v_ids;
-end $$;
-
--- Hardware's lots (tile shade, paint batch): gives p_quantity of one unit's stock in lot p_from_lot (null = none) the
--- lot p_lot (empty = none), as one 'lot' entry (− old lot, + new lot, same expiry). Undone with reverse_entry.
-create function hw_set_lot(p_dept uuid, p_unit_id uuid, p_from_lot text, p_quantity numeric, p_lot text, p_user uuid)
-returns uuid language plpgsql as $$
-declare
-  v_lot text := nullif(upper(trim(p_lot)), '');
-  v_unit item_units;
-  v_left numeric := p_quantity;
-  v_take numeric;
-  v_entry uuid;
-  b record;
-begin
-  if p_quantity is null or p_quantity <= 0 then raise exception 'Enter a quantity above 0.'; end if;
-  if v_lot is not distinct from p_from_lot then raise exception 'That stock already has this lot.'; end if;
-  select * into v_unit from item_units where id = p_unit_id;
-  if not found then raise exception 'That item no longer exists. Refresh the page and try again.'; end if;
-  insert into stock_entries (kind, department_id, created_by) values ('lot', p_dept, p_user) returning id into v_entry;
-  for b in select s.expires_on, s.quantity from stock_balances s
-    where s.department_id = p_dept and s.unit_id = p_unit_id and s.lot_no is not distinct from p_from_lot and not s.held and s.quantity > 0
-    order by s.expires_on nulls last, s.id
-  loop
-    exit when v_left <= 0;
-    v_take := least(b.quantity, v_left);
-    insert into stock_lines (entry_id, item_id, unit_id, department_id, quantity, expires_on, lot_no)
-      values (v_entry, v_unit.item_id, p_unit_id, p_dept, -v_take, b.expires_on, p_from_lot),
-             (v_entry, v_unit.item_id, p_unit_id, p_dept, v_take, b.expires_on, v_lot);
-    v_left := v_left - v_take;
-  end loop;
-  if v_left > 0 then raise exception 'Not enough stock: only % % here%.', fmt_qty(p_quantity - v_left), v_unit.name, coalesce(' in lot ' || p_from_lot, ' without a lot'); end if;
-  return v_entry;
 end $$;
 
 -- Closes a waiting defect: 'written_off', 'supplier' (sent back), or 'repaired' (a 'repair' entry puts the same stock,

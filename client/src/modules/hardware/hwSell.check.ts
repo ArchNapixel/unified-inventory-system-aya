@@ -4,24 +4,18 @@ const assert = {
   equal: (got: unknown, want: unknown, label = '') => { if (got !== want) throw new Error(`${label}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`) },
   deepEqual: (got: unknown, want: unknown, label = '') => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${label}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`) },
 }
-import { addOne, asksLot, lineProblem, lineReady, listTotal, lotsOf, missing, newLine, noLot, toRequest, typedSerials, type HwRow } from './hwSell.ts'
+import { addOne, lineProblem, lineReady, listTotal, missing, newLine, toRequest, typedSerials, type HwRow } from './hwSell.ts'
 
-const tiles: HwRow = { key: 't', unit: 'box', stock: 10, price: 500, decimals: false, serial: false, lots: lotsOf([{ lot_no: 'A', quantity: 6 }, { lot_no: null, quantity: 1 }, { lot_no: 'B', quantity: 3 }]) }
-const nails: HwRow = { key: 'n', unit: 'kg', stock: 20, price: 80, decimals: true, serial: false, lots: lotsOf([{ lot_no: null, quantity: 20 }]) }
-const drill: HwRow = { key: 'd', unit: 'unit', stock: 2, price: 3500, decimals: false, serial: true, lots: [] }
-
-assert.deepEqual(tiles.lots.map((l) => l.lot), [null, 'A', 'B'], 'lots sorted, no lot first')
-assert.equal(asksLot(tiles, 'sale'), true, 'several lots: asks')
-assert.equal(asksLot(nails, 'sale'), false, 'one lot: never asks')
-assert.equal(asksLot(tiles, 'return'), false, 'returns never ask')
+const tiles: HwRow = { key: 't', unit: 'box', stock: 10, price: 500, decimals: false, serial: false }
+const nails: HwRow = { key: 'n', unit: 'kg', stock: 20, price: 80, decimals: true, serial: false }
+const drill: HwRow = { key: 'd', unit: 'unit', stock: 2, price: 3500, decimals: false, serial: true }
 
 const line = { ...newLine('t', false), quantity: '4' }
-assert.equal(lineReady(tiles, line, 'sale'), false, 'no lot chosen yet')
-assert.equal(missing(tiles, line, 'sale'), 'choose the lot')
-assert.equal(lineProblem(tiles, { ...line, lot: 'B' }, 'sale', 1000), 'Only 3 box here in this lot.')
-assert.equal(lineProblem(tiles, { ...line, lot: 'A' }, 'sale', 1000), null)
-assert.equal(lineReady(tiles, { ...line, lot: 'A' }, 'sale'), true)
-assert.deepEqual(toRequest({ unit_ids: ['u1'] }, tiles, { ...line, lot: noLot, quantity: '1' }, 'sale'), { unit_ids: ['u1'], quantity: 1, no_lot: true })
+assert.equal(lineReady(tiles, line, 'sale'), true, 'a quantity is all a line needs')
+assert.equal(missing(tiles, { ...line, quantity: '' }, 'sale'), 'enter a quantity')
+assert.equal(lineProblem(tiles, { ...line, quantity: '11' }, 'sale', 1000), 'Only 10 box here.')
+assert.equal(lineProblem(tiles, { ...line, quantity: '11' }, 'return', 1000), null, 'a return isn’t capped by stock')
+assert.deepEqual(toRequest({ unit_ids: ['u1'] }, tiles, line, 'sale'), { unit_ids: ['u1'], quantity: 4 })
 assert.deepEqual(toRequest({ unit_ids: ['u1'] }, nails, { ...newLine('n', false), quantity: '2.5' }, 'sale'), { unit_ids: ['u1'], quantity: 2.5 })
 assert.equal(lineProblem(nails, { ...newLine('n', false), quantity: '2.5' }, 'sale', 1000), null, 'kg allows decimals')
 

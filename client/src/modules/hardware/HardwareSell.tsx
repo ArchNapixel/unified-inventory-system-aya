@@ -6,7 +6,7 @@ import SerialPicker, { type SerialRow } from '../../SerialPicker'
 import { qty } from '../../units'
 import type { PageContext, StockRow } from '../school-supplies/SchoolSupplies'
 import { inReach, unitTag } from '../school-supplies/sellList'
-import { addOne, asksLot, type HwLine, type HwRow, type Kind, lineProblem, lineQuantity, lineReady, listTotal, lotsOf, missing, noLot, reachOf, toRequest } from './hwSell'
+import { addOne, type HwLine, type HwRow, type Kind, lineProblem, lineQuantity, lineReady, listTotal, missing, toRequest } from './hwSell'
 
 type Draft = { kind: Kind; note: string; lines: HwLine[]; later: boolean; customer: string; phone: string }
 const empty: Draft = { kind: 'sale', note: '', lines: [], later: false, customer: '', phone: '' }
@@ -16,9 +16,8 @@ const modes: [Kind, string, string][] = [['sale', 'Sell', 'Sold'], ['use', 'Use'
 const small = 'rounded-sm border border-slate-400 bg-white px-2 py-1 text-sm outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200'
 
 // Hardware's own sell list: one customer is one list. Unlike the other modules', serial items go on it (tick their serial
-// numbers on the line), a product with more than one lot asks which lot the line takes, a returned line can be ticked
-// Defective (it goes straight to Defects with its reason), and a sale can be picked up later (For pick-up). The list is
-// kept in this browser per user, so a reload doesn't lose it. Recording saves every line together or none, and the
+// numbers on the line), a returned line can be ticked Defective (it goes straight to Defects with its reason), and a sale
+// can be picked up later (For pick-up). The list is kept in this browser per user, so a reload doesn't lose it. Recording saves every line together or none, and the
 // message offers Undo.
 export default function HardwareSell({ departmentId, ctx, reasons }: { departmentId: string; ctx: PageContext; reasons: string[] }) {
   const { stock, departmentName, onDone } = ctx
@@ -46,7 +45,7 @@ export default function HardwareSell({ departmentId, ctx, reasons }: { departmen
   const all = stock ?? []
   const toHw = (r: StockRow): HwRow => ({
     key: r.key, unit: r.unit.name, price: r.unit.price, decimals: r.unit.decimals, serial: r.has_serials,
-    stock: r.has_serials ? r.quantity : inReach(r.quantity, r.packs), lots: lotsOf(r.batches),
+    stock: r.has_serials ? r.quantity : inReach(r.quantity, r.packs),
   })
   const hwRows = new Map(all.map((r) => [r.key, toHw(r)]))
   const byKey = new Map(all.map((r) => [r.key, r]))
@@ -132,7 +131,7 @@ export default function HardwareSell({ departmentId, ctx, reasons }: { departmen
                       <span className="min-w-0 flex-1">
                         <span className="font-bold">{r.name}</span>
                         <span className={unitTag}>{r.unit.name}</span>
-                        <span className="block text-xs text-slate-500">{qty(hw.stock)} here{hw.serial ? ' · serial numbers' : ''}{hw.lots.some((l) => l.lot) ? ` · ${hw.lots.length} lot${hw.lots.length === 1 ? '' : 's'}` : ''}</span>
+                        <span className="block text-xs text-slate-500">{qty(hw.stock)} here{hw.serial ? ' · serial numbers' : ''}</span>
                       </span>
                       {r.unit.price === null
                         ? <span className="rounded-sm border border-amber-700 bg-amber-50 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-amber-800">Needs price</span>
@@ -173,16 +172,6 @@ export default function HardwareSell({ departmentId, ctx, reasons }: { departmen
                         <td className={cell}>
                           <span className="font-bold">{l.row?.name ?? 'Item no longer here'}</span>
                           {l.row && <span className={unitTag}>{l.row.unit.name}</span>}
-                          {/* Several lots here: which one this line takes (one lot per line, so shades never mix). */}
-                          {hw && asksLot(hw, kind) && (
-                            <label className="mt-1 block text-xs font-semibold text-slate-600">
-                              Lot{' '}
-                              <select value={l.lot} onChange={(e) => setLine(l.key, { lot: e.target.value })} className={small} aria-invalid={!l.lot}>
-                                <option value="">Choose…</option>
-                                {hw.lots.map((x) => <option key={x.lot ?? noLot} value={x.lot ?? noLot}>{x.lot ? `Lot ${x.lot}` : 'No lot'} · {qty(x.quantity)} here</option>)}
-                              </select>
-                            </label>
-                          )}
                           {kind === 'return' && (
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                               <label className="inline-flex items-center gap-1.5 font-semibold">
@@ -209,11 +198,11 @@ export default function HardwareSell({ departmentId, ctx, reasons }: { departmen
                               <span className="sr-only">Quantity of {l.row?.name} in {l.row?.unit.name}</span>
                               <input
                                 type="number" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} placeholder="Qty"
-                                min={hw?.decimals ? 0.001 : 1} max={Math.min(kind === 'return' || !hw ? Infinity : reachOf(hw, l, kind), settings.max_quantity)} onKeyDown={numberKeys}
+                                min={hw?.decimals ? 0.001 : 1} max={Math.min(kind === 'return' || !hw ? Infinity : hw.stock, settings.max_quantity)} onKeyDown={numberKeys}
                                 step={hw?.decimals ? 'any' : 1} inputMode={hw?.decimals ? 'decimal' : 'numeric'} aria-invalid={!!l.problem}
                                 className="w-20 rounded-sm border border-slate-400 px-2 py-1 text-right tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200 aria-invalid:border-red-600"
                               />
-                              {kind !== 'return' && hw && <span className="text-slate-500">/ {qty(reachOf(hw, l, kind))}</span>}
+                              {kind !== 'return' && hw && <span className="text-slate-500">/ {qty(hw.stock)}</span>}
                             </label>
                           )}
                         </td>

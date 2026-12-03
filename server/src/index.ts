@@ -734,7 +734,7 @@ function backdated(raw: unknown, limits: Settings): string | null | { error: str
 // Undo: reverses entries of one department, last first, all or none (reverse_entries), with a required `reason`.
 // Admins undo any. Staff undo only their own sales, uses, returns and openings, within Settings' staff_undo_minutes of
 // typing them in (a backdated tally counts from when it was typed).
-const staffUndoable = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair', 'lot']
+const staffUndoable = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair']
 app.post('/api/departments/:id/undo', async (req, res) => {
   const { role, department, userId } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
@@ -1531,7 +1531,7 @@ app.patch('/api/departments/:id/settings', async (req, res) => {
     .setHeader(...actor(res)).select('low_stock_level, max_quantity, staff_undo_minutes, max_backdate_days, defect_reasons, pickup_wait_days').single())
 })
 
-// Hardware (client/src/modules/hardware, HARDWAREMODULEROADMAP.md): its sell list, lots, Defects and For pick-up. Admins
+// Hardware (client/src/modules/hardware, HARDWAREMODULEROADMAP.md): its sell list, Defects and For pick-up. Admins
 // and Hardware's own staff, on the Hardware department only.
 async function hardwareOnly(req: express.Request<{ id: string }>, res: express.Response) {
   if (!ownDepartment(res, req.params.id)) { res.status(403).json({ error: 'Only admins and the department’s own staff can do this.' }); return false }
@@ -1541,7 +1541,7 @@ async function hardwareOnly(req: express.Request<{ id: string }>, res: express.R
 }
 const textList = (v: unknown) => (Array.isArray(v) ? (v as unknown[]).map(text) : [])
 
-// The sell list: `kind` sale, use or return; `lines` [{ unit_ids, quantity, lot? or no_lot?, serial_ids?, serials?, defective?,
+// The sell list: `kind` sale, use or return; `lines` [{ unit_ids, quantity, serial_ids?, serials?, defective?,
 // reason? }]; `customer` (+ `phone`) on a sale the customer picks up later; `at` dates it back. hw_sell checks the
 // stock. Returns { count, ids } (ids for Undo).
 app.post('/api/departments/:id/hw/sell', async (req, res) => {
@@ -1556,14 +1556,14 @@ app.post('/api/departments/:id/hw/sell', async (req, res) => {
   const clean = []
   for (const l of lines as Record<string, unknown>[]) {
     const line = {
-      unit_ids: textList(l?.unit_ids), quantity: num(l?.quantity), lot: text(l?.lot), no_lot: l?.no_lot === true, serial_ids: textList(l?.serial_ids),
+      unit_ids: textList(l?.unit_ids), quantity: num(l?.quantity), serial_ids: textList(l?.serial_ids),
       serials: textList(l?.serials).filter(Boolean), defective: kind === 'return' && l?.defective === true, reason: text(l?.reason),
     }
     if (!line.unit_ids.length || line.unit_ids.length > maxReleaseLines || line.unit_ids.some((id) => !id) || line.serial_ids.some((id) => !id) || line.serial_ids.length > maxReleaseLines || line.serials.length > maxReleaseLines)
       return res.status(400).json({ error: 'An item on the list no longer exists. Refresh the page and try again.' })
     const bySerial = line.serial_ids.length > 0 || line.serials.length > 0
     const bad = (bySerial ? null : amountError(line.quantity, limits.max_quantity, { what: 'a quantity' }))
-      ?? tooLong(['the lot', line.lot, limits.max_code_length], ['the reason', line.reason, limits.max_note_length], ...line.serials.map((s) => ['a serial number', s, limits.max_code_length] as [string, string | null, number]))
+      ?? tooLong(['the reason', line.reason, limits.max_note_length], ...line.serials.map((s) => ['a serial number', s, limits.max_code_length] as [string, string | null, number]))
     if (bad) return res.status(400).json({ error: bad })
     if (line.defective && !line.reason) return res.status(400).json({ error: 'Choose the reason each defective return is defective.' })
     clean.push(line)
@@ -1576,31 +1576,16 @@ app.post('/api/departments/:id/hw/sell', async (req, res) => {
   send(res, { data: error ? null : { count: clean.length, ids: data }, error })
 })
 
-// Set lot: `quantity` of `unit_id` in lot `from_lot` (null = none) gets lot `lot` (empty = none). hw_set_lot checks the stock.
-app.post('/api/departments/:id/hw/lot', async (req, res) => {
-  if (!(await hardwareOnly(req, res))) return
-  const { unit_id, from_lot, quantity, lot } = req.body ?? {}
-  if (!text(unit_id)) return res.status(400).json({ error: 'Choose the stock to set a lot on.' })
-  const limits = await getSettings(req.params.id)
-  // No Settings cap: it's stock already here, and hw_set_lot refuses more than there is.
-  const bad = amountError(num(quantity), Number.MAX_SAFE_INTEGER, { what: 'the quantity' }) ?? tooLong(['the lot', text(lot), limits.max_code_length])
-  if (bad) return res.status(400).json({ error: bad })
-  const { data, error } = await db.rpc('hw_set_lot', {
-    p_dept: req.params.id, p_unit_id: text(unit_id), p_from_lot: text(from_lot), p_quantity: num(quantity), p_lot: text(lot), p_user: res.locals.userId,
-  }).setHeader(...actor(res))
-  send(res, { data: error ? null : { id: data }, error })
-})
-
 // Defects: newest first, without undone ones. Each with what was taken (its defect entry's lines and serial numbers).
 type DefectRow = {
-  entry: { lines: { quantity: number; unit_id: string; lot_no: string | null; item: { name: string; brand: string; type: string; product_code: string | null } | null; unit: { name: string; price: number | null } | null }[]; moves: { serial: { serial: string } | null }[] } | null
+  entry: { lines: { quantity: number; unit_id: string; item: { name: string; brand: string; type: string; product_code: string | null } | null; unit: { name: string; price: number | null } | null }[]; moves: { serial: { serial: string } | null }[] } | null
 }
 app.get('/api/departments/:id/hw/defects', async (req, res) => {
   if (!(await hardwareOnly(req, res))) return
   const result = await db.from('hw_defects')
     .select('id, source, reason, status, closed_note, closed_at, created_at, repair_entry_id, '
       + 'recorded_by:profiles!hw_defects_created_by_fkey(username), closed_by_user:profiles!hw_defects_closed_by_fkey(username), '
-      + 'entry:stock_entries!hw_defects_entry_id_fkey(lines:stock_lines(quantity, unit_id, lot_no, item:items(name, brand, type, product_code), unit:item_units(name, price)), moves:serial_moves(serial:unit_serials(serial)))')
+      + 'entry:stock_entries!hw_defects_entry_id_fkey(lines:stock_lines(quantity, unit_id, item:items(name, brand, type, product_code), unit:item_units(name, price)), moves:serial_moves(serial:unit_serials(serial)))')
     .eq('department_id', req.params.id).neq('status', 'undone').order('created_at', { ascending: false }).limit(await historyLimit())
   if (result.error) return send(res, result)
   res.json((result.data as unknown as DefectRow[]).map(({ entry, ...d }) => {
@@ -1614,17 +1599,15 @@ app.get('/api/departments/:id/hw/defects', async (req, res) => {
       unit_ids: [...new Set(lines.map((l) => l.unit_id))],
       quantity: lines.reduce((sum, l) => sum - Number(l.quantity), 0),
       value: lines.reduce((sum, l) => sum - Number(l.quantity) * Number(l.unit?.price ?? 0), 0),
-      lots: [...new Set(lines.flatMap((l) => (l.lot_no ? [l.lot_no] : [])))],
       serials: (entry?.moves ?? []).flatMap((m) => (m.serial ? [m.serial.serial] : [])),
     }
   }))
 })
 
-// Mark defective: `quantity` of a merged row (`unit_ids`, from `lot` when given, or the stock with no lot when `no_lot`)
-// or `serial_ids`, with a `reason`.
+// Mark defective: `quantity` of a merged row (`unit_ids`) or `serial_ids`, with a `reason`.
 app.post('/api/departments/:id/hw/defects', async (req, res) => {
   if (!(await hardwareOnly(req, res))) return
-  const { unit_ids, quantity, serial_ids, lot, no_lot, reason } = req.body ?? {}
+  const { unit_ids, quantity, serial_ids, reason } = req.body ?? {}
   const units = textList(unit_ids)
   const serials = textList(serial_ids)
   if ((!units.length && !serials.length) || units.length > maxReleaseLines || serials.length > maxReleaseLines || units.some((u) => !u) || serials.some((s) => !s))
@@ -1632,10 +1615,10 @@ app.post('/api/departments/:id/hw/defects', async (req, res) => {
   if (!text(reason)) return res.status(400).json({ error: 'Choose the reason it’s defective.' })
   const limits = await getSettings(req.params.id)
   const bad = (serials.length ? null : amountError(num(quantity), limits.max_quantity, { what: 'the quantity' }))
-    ?? tooLong(['the reason', text(reason), limits.max_note_length], ['the lot', text(lot), limits.max_code_length])
+    ?? tooLong(['the reason', text(reason), limits.max_note_length])
   if (bad) return res.status(400).json({ error: bad })
   const { data, error } = await db.rpc('hw_mark_defective', {
-    p_dept: req.params.id, p_unit_ids: units, p_quantity: serials.length ? null : num(quantity), p_serial_ids: serials, p_lot: no_lot === true ? '' : text(lot),
+    p_dept: req.params.id, p_unit_ids: units, p_quantity: serials.length ? null : num(quantity), p_serial_ids: serials, p_lot: null,
     p_reason: text(reason), p_source: 'stock', p_user: res.locals.userId,
   }).setHeader(...actor(res))
   send(res, { data: error ? null : { id: data }, error })

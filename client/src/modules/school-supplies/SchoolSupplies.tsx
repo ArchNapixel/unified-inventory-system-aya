@@ -48,7 +48,7 @@ export type StockRow = {
 // Something that changed this department's stock, with only its lines here.
 export type HistoryEntry = {
   id: string
-  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date' | 'accept' | 'defect' | 'repair' | 'lot'
+  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date' | 'accept' | 'defect' | 'repair'
   note: string | null
   reverses: string | null
   created_at: string
@@ -59,9 +59,9 @@ export type HistoryEntry = {
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set', accept: 'Received into stock', defect: 'Defective', repair: 'Repaired', lot: 'Lot set' }
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set', accept: 'Received into stock', defect: 'Defective', repair: 'Repaired' }
 // What the Reverse dialog calls each kind, and what reversing it does (anything else goes back to central).
-const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date', accept: 'receipt', defect: 'defect', repair: 'repair', lot: 'lot' }
+const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date', accept: 'receipt', defect: 'defect', repair: 'repair' }
 const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   open: 'The packs come back and the pieces are taken away, if they’re all still here.',
   sale: 'The stock comes back to this department.',
@@ -72,10 +72,9 @@ const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   accept: 'The stock goes back to Receiving, if it’s all still here.',
   defect: 'The stock comes back from Defects to the shelf.',
   repair: 'The stock goes back to Defects, if it’s all still here.',
-  lot: 'The stock goes back to the lot it had before.',
 }
 // Staff undo their own sales, uses, returns and openings for Settings' minutes after typing them in (the server checks too).
-const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair', 'lot']
+const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date', 'accept', 'defect', 'repair']
 const canUndo = (e: HistoryEntry) => !e.reverses && !e.reversal && staffUndoable.includes(e.kind)
   && e.recorded_by?.username === savedSession()?.username
   && Date.now() - new Date(e.recorded_at ?? e.created_at).getTime() < settings.staff_undo_minutes * 60_000
@@ -91,8 +90,8 @@ function changes(e: HistoryEntry) {
   if (e.kind === 'accept') {
     return e.lines.filter((l) => l.quantity > 0).map((l) => `+${qty(l.quantity)} ${l.unit?.name ?? ''} · ${l.expires_on ? `exp ${l.expires_on}` : 'no expiry'}${l.lot_no ? ` · lot ${l.lot_no}` : ''}`).join(' · ')
   }
-  // Hardware's lots: "40 box: no lot → lot A".
-  if (e.kind === 'lot' || (e.kind === 'reverse' && e.lines.length === 2 && e.lines[0].unit_id === e.lines[1].unit_id && e.lines[0].expires_on === e.lines[1].expires_on && e.lines[0].lot_no !== e.lines[1].lot_no)) {
+  // Undoing a Set expiry that changed only the lot: "40 box: no lot → lot A".
+  if (e.kind === 'reverse' && e.lines.length === 2 && e.lines[0].unit_id === e.lines[1].unit_id && e.lines[0].expires_on === e.lines[1].expires_on && e.lines[0].lot_no !== e.lines[1].lot_no) {
     const sums = new Map<string, { unit: string; from: string | null; to: string | null; quantity: number }>()
     for (let i = 0; i + 1 < e.lines.length; i += 2) {
       const [a, b] = e.lines[i].quantity < 0 ? [e.lines[i], e.lines[i + 1]] : [e.lines[i + 1], e.lines[i]]
@@ -559,7 +558,7 @@ export default function SchoolSupplies({ id, staff = false, extraTabs = [], expi
           fields={[
             { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ...(receives ? [['accept', 'Received into stock'] as [string, string]] : []),
               // Hardware's kinds, listed once the history has one
-              ...(['defect', 'repair', 'lot'] as const).filter((k) => history?.some((e) => e.kind === k)).map((k): [string, string] => [k, what[k]]), ['reverse', 'Reversal']] },
+              ...(['defect', 'repair'] as const).filter((k) => history?.some((e) => e.kind === k)).map((k): [string, string] => [k, what[k]]), ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />

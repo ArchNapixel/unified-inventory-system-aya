@@ -1,4 +1,4 @@
--- Self-check for the Hardware module (Defects, lots, For pick-up, its sell list) and settings per department.
+-- Self-check for the Hardware module (Defects, For pick-up, its sell list) and settings per department.
 -- Changes nothing: it runs inside a transaction that is rolled back. Run it after migrate-hardware.sql. It ends with the
 -- notice "hardware check passed", or stops at the first failure with an error saying which one.
 
@@ -20,33 +20,19 @@ begin
   assert hw is not null, 'the Hardware department is seeded';
   assert (select pickup_wait_days from department_settings where department_id = hw) = 14, 'Hardware has its own settings';
 
-  -- 50 kg of nails at Hardware; 10 go into lot A.
+  -- 50 kg of nails at Hardware; a sale records the price and can't take more than is here.
   e := receive_stock(null, '__hw nail', '__HW-1', '__Check', 'Common Nail 2 In', 'kg', true, null, null, null, 50, null, null, null);
   select item_id, unit_id into nail, kg from stock_lines where entry_id = e;
   update item_units set price = 80 where id = kg;
   perform release_stock(kg, 50, hw, null, null);
-  e := hw_set_lot(hw, kg, null, 10, ' a ', null);
-  assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 10, 'set lot moves 10 into lot A';
-
-  -- Selling 4 from lot A takes only from lot A; 2.5 without a lot takes the no-lot stock first.
-  ids := hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 4, 'lot', 'a')), null, null, null, null);
-  assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 6, 'a lot sale takes from that lot';
-  assert (select price from stock_lines where entry_id = ids[1]) = 80, 'a lot sale records the price';
+  ids := hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 4)), null, null, null, null);
+  assert (select price from stock_lines where entry_id = ids[1]) = 80, 'a sale records the price';
   begin
-    perform hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 7, 'lot', 'A')), null, null, null, null);
-    raise exception 'selling more than the lot holds should fail';
+    perform hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 47)), null, null, null, null);
+    raise exception 'selling more than is here should fail';
   exception when raise_exception then
-    if sqlerrm not like '%Not enough stock in lot A: only 6 here.' then raise; end if;
+    if sqlerrm not like '%Not enough stock: only 46 here.' then raise; end if;
   end;
-
-  -- no_lot sells only stock without a lot.
-  ids := hw_sell(hw, 'sale', jsonb_build_array(jsonb_build_object('unit_ids', array[kg], 'quantity', 1, 'no_lot', true)), null, null, null, null);
-  assert (select lot_no from stock_lines where entry_id = ids[1]) is null, 'a no-lot sale takes stock without a lot';
-  assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 6, 'and leaves lot A alone';
-  -- Mark defective with lot '' takes only stock without a lot too.
-  e := hw_mark_defective(hw, array[kg], 1, null, '', 'Rusty', 'stock', null);
-  assert (select lot_no from stock_lines where entry_id = e) is null, 'a no-lot defect takes stock without a lot';
-  assert (select quantity from stock_balances where department_id = hw and unit_id = kg and lot_no = 'A') = 6, 'and leaves lot A alone';
 
   -- Mark 3 kg defective, then repair: off the shelf and back.
   here := (select sum(quantity) from stock_balances where department_id = hw and unit_id = kg);
