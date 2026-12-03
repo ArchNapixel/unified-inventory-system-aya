@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, money, plural, post, productName, requestSummary, settings, type Item, type StockRequest, useChanges } from './api'
+import { api, money, plural, post, productName, requestedProducts, settings, type Item, type StockRequest, useChanges } from './api'
 import { healthOf, lowShare, type Health } from './health'
 import { AddItemButton } from './ItemTable'
 import { inStock, isReady, qty } from './units'
@@ -53,6 +53,14 @@ const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const daysAgo = (iso: string) => {
   const n = Math.round((midnight(0).getTime() - new Date(new Date(iso).setHours(0, 0, 0, 0)).getTime()) / 86_400_000)
   return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${count(n)} days ago`
+}
+// How long a notification has been up: "Just now", "25m", "3h", "2d".
+const age = (iso: string) => {
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${count(minutes)}m`
+  if (minutes < 1440) return `${count(Math.floor(minutes / 60))}h`
+  return `${count(Math.floor(minutes / 1440))}d`
 }
 
 // How the department cards are ordered; the choice is remembered in this browser. Ties keep the server's name order.
@@ -287,15 +295,21 @@ function Notifications({ requests, notReady, departments, onError }: {
       {!total && <p className="px-5 py-4 text-sm text-slate-500">Nothing new.</p>}
       <ul>
         {requests.map((r) => (
-          <li key={r.id} className={row}>
+          <li key={r.id} className={`${row} items-start`}>
             <div className="min-w-0 flex-1">
-              <p><span className="font-bold">{r.department?.name ?? 'A department'}</span> asked for {requestSummary(r)}</p>
-              {r.note && <p className="text-slate-600">“{r.note}”</p>}
-              <p className="text-slate-500 tabular-nums">{r.requested_by?.username ?? '—'} · {new Date(r.created_at).toLocaleString('en-CA', { dateStyle: 'short', timeStyle: 'short' })}</p>
+              <p><span className="font-bold">{r.department?.name ?? 'A department'}</span> needs:</p>
+              <ul className="mt-1 list-disc pl-5 font-semibold">
+                {requestedProducts(r).map((name) => <li key={name}>{name}</li>)}
+              </ul>
             </div>
-            <button onClick={() => void markRead(r)} disabled={busy === r.id} className="rounded-sm border border-slate-400 bg-white px-3 py-1.5 font-bold whitespace-nowrap hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60">
-              {busy === r.id ? 'Marking…' : 'Mark as read'}
-            </button>
+            <div className="flex flex-col items-end gap-2">
+              <time dateTime={r.created_at} title={new Date(r.created_at).toLocaleString('en-CA', { dateStyle: 'short', timeStyle: 'short' })} className="text-xs font-semibold text-slate-500 tabular-nums">
+                {age(r.created_at)}
+              </time>
+              <button onClick={() => void markRead(r)} disabled={busy === r.id} className="rounded-sm border border-slate-400 bg-white px-3 py-1.5 font-bold whitespace-nowrap hover:bg-navy-50 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none disabled:opacity-60">
+                {busy === r.id ? 'Marking…' : 'Mark as read'}
+              </button>
+            </div>
           </li>
         ))}
         {notReady > 0 && (

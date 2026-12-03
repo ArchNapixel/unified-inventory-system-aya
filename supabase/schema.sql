@@ -1514,7 +1514,7 @@ begin
   return v_entry;
 end $$;
 
--- A department tells central what stock it needs: staff send a list of products and quantities, which reaches the owner
+-- A department tells central what stock it needs: staff send a list of products (no quantities), which reaches the owner
 -- as a notification on the Master Dashboard. Requests never change stock. status: open, seen (the owner marked it read)
 -- or cancelled (by the department); done and declined are kept for requests from before requests became notifications.
 create table stock_requests (
@@ -1540,7 +1540,7 @@ create table stock_request_lines (
   brand text not null,
   type text not null,
   unit text not null,
-  quantity numeric(14,3) not null check (quantity > 0)
+  quantity numeric(14,3) check (quantity > 0) -- only on requests from before they named products alone
 );
 create index stock_request_lines_request_idx on stock_request_lines (request_id);
 alter table stock_request_lines enable row level security;

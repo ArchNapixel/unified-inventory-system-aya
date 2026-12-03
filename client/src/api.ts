@@ -215,13 +215,14 @@ export type StockRequest = {
   department: { name: string } | null
   requested_by: { username: string } | null
   closed_by_user: { username: string } | null
-  lines: { id: number; brand: string; type: string; unit: string; quantity: number }[]
+  lines: { id: number; brand: string; type: string; unit: string; quantity: number | null }[] // quantity: old requests only
 }
 // A product + unit as Release stock keys its rows ("faber-castell|dust-free eraser|box").
 export const productKey = (brand: string, type: string, unit: string) => `${brand}|${type}|${unit}`.toLowerCase()
-// "10 box Faber-Castell Dust-Free Eraser · 2 ream Bond Paper"
-export const requestSummary = (r: StockRequest) =>
-  r.lines.map((l) => `${l.quantity.toLocaleString('en-US', { maximumFractionDigits: 3 })} ${l.unit} ${productName(l.brand, l.type)}`).join(' · ')
+// The products asked for, by name only, each once ("Faber-Castell Dust-Free Eraser", "Bond Paper").
+export const requestedProducts = (r: StockRequest) => [...new Set(r.lines.map((l) => productName(l.brand, l.type)))]
+// "Faber-Castell Dust-Free Eraser (box) · Bond Paper (ream)"
+export const requestSummary = (r: StockRequest) => r.lines.map((l) => `${productName(l.brand, l.type)} (${l.unit})`).join(' · ')
 
 // The brand for items that have none (manila paper, loose pens). Product names leave it out ("Manila Paper", not
 // "No Brand Manila Paper"); the server's productName does the same.

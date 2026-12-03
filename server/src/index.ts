@@ -744,9 +744,9 @@ app.post('/api/departments/:id/undo', async (req, res) => {
 const requestColumns = 'id, department_id, note, status, created_at, closed_at, closed_note, department:departments(name), '
   + 'requested_by:profiles!stock_requests_created_by_fkey(username), closed_by_user:profiles!stock_requests_closed_by_fkey(username), '
   + 'lines:stock_request_lines(id, brand, type, unit, quantity)'
-type RequestRow = { lines: { id: number; quantity: number }[] }
+type RequestRow = { lines: { id: number; quantity: number | null }[] }
 const requestList = (result: { data: unknown; error: DbError | null }) => result.error ? result : {
-  data: (result.data as RequestRow[]).map((r) => ({ ...r, lines: r.lines.sort((a, b) => a.id - b.id).map((l) => ({ ...l, quantity: Number(l.quantity) })) })),
+  data: (result.data as RequestRow[]).map((r) => ({ ...r, lines: r.lines.sort((a, b) => a.id - b.id).map((l) => ({ ...l, quantity: l.quantity == null ? null : Number(l.quantity) })) })),
   error: null,
 }
 const ownDepartment = (res: express.Response, id: string) =>
@@ -758,19 +758,18 @@ app.get('/api/departments/:id/requests', async (req, res) => {
   send(res, requestList(await db.from('stock_requests').select(requestColumns).eq('department_id', req.params.id).order('created_at', { ascending: false }).limit(await historyLimit())))
 })
 
-// Sends a request: `lines` [{ brand, type, unit, quantity }], one per product, and an optional `note`.
+// Sends a request: `lines` [{ brand, type, unit }], one per product (what's needed, not how many), and an optional `note`.
 app.post('/api/departments/:id/requests', async (req, res) => {
   if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can request stock for it.' })
   const { lines, note } = req.body ?? {}
   if (!Array.isArray(lines) || !lines.length) return res.status(400).json({ error: 'Add at least one product to the request.' })
   if (lines.length > maxReleaseLines) return res.status(400).json({ error: `Request up to ${n(maxReleaseLines)} products at a time.` })
   const limits = await getSettings()
-  const clean = lines.map((l) => ({ brand: text(l?.brand), type: text(l?.type), unit: text(l?.unit), quantity: num(l?.quantity) }))
+  const clean = lines.map((l) => ({ brand: text(l?.brand), type: text(l?.type), unit: text(l?.unit) }))
   if (clean.some((l) => !l.brand || !l.type || !l.unit)) return res.status(400).json({ error: 'A product on the request no longer exists. Refresh the page and try again.' })
   const keys = clean.map((l) => `${l.brand}|${l.type}|${l.unit}`.toLowerCase())
   if (new Set(keys).size < keys.length) return res.status(400).json({ error: 'A product is on the request twice. Refresh the page and try again.' })
-  const bad = clean.map((l) => amountError(l.quantity, limits.max_quantity, { what: 'a quantity' })).find(Boolean)
-    ?? tooLong(['the note', text(note), limits.max_note_length], ...clean.flatMap((l) => [['the brand', l.brand, limits.max_name_length], ['the type', l.type, limits.max_name_length], ['the unit', l.unit, limits.max_unit_length]] as [string, string, number][]))
+  const bad = tooLong(['the note', text(note), limits.max_note_length], ...clean.flatMap((l) => [['the brand', l.brand, limits.max_name_length], ['the type', l.type, limits.max_name_length], ['the unit', l.unit, limits.max_unit_length]] as [string, string, number][]))
   if (bad) return res.status(400).json({ error: bad })
   const made = await db.from('stock_requests').insert({ department_id: req.params.id, note: text(note), created_by: res.locals.userId }).select('id').single()
   if (made.error) return send(res, made)

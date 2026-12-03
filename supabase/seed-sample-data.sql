@@ -157,10 +157,10 @@ begin
   -- ---- An open stock request from the department ----
   insert into stock_requests (department_id, note, created_by)
     values (v_dept, 'Running out before school opening', v_staff) returning id into v_req;
-  insert into stock_request_lines (request_id, brand, type, unit, quantity) values
-    (v_req, 'Maped', 'Scissors', 'box', 3),
-    (v_req, 'Elmer''s', 'School Glue', 'box', 4),
-    (v_req, 'Kokuyo', 'Correction Tape', 'box', 2);
+  insert into stock_request_lines (request_id, brand, type, unit) values
+    (v_req, 'Maped', 'Scissors', 'box'),
+    (v_req, 'Elmer''s', 'School Glue', 'box'),
+    (v_req, 'Kokuyo', 'Correction Tape', 'box');
 end $$;
 
 -- Check: what was made.

@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, post, productKey, requestSummary, settings, type StockRequest, useChanges } from '../../api'
+import { api, post, productKey, requestSummary, type StockRequest, useChanges } from '../../api'
 import { FilterBar, inDateRange, matches, NoMatches, Pager, useFilters, usePage } from '../../Filters'
-import Modal, { field, numberKeys, primaryButton, rowButton, secondaryButton } from '../../Modal'
-import { qty, restockQty } from '../../units'
-import { levelOf, type Product, statusOf } from './SchoolSupplies'
+import Modal, { primaryButton, rowButton, secondaryButton } from '../../Modal'
+import { qty } from '../../units'
+import { type Product, statusOf } from './SchoolSupplies'
 import { unitTag } from './sellList'
 
 const pill = 'rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap'
@@ -100,40 +100,27 @@ export default function Requests({ departmentId, products, asking, setAsking, on
       </div>
       {requests && <Pager pager={page} total={requests.length} noun={['request', 'requests']} />}
 
-      <Modal open={asking} onClose={() => setAsking(false)} wide title="Request stock" description="Tick what you need from central and how many. Low products are ticked already.">
+      <Modal open={asking} onClose={() => setAsking(false)} wide title="Request stock" description="Tick what you need from central. Low products are ticked already.">
         {products && <RequestForm departmentId={departmentId} products={products} onDone={onDone} onCancel={() => setAsking(false)} />}
       </Modal>
     </>
   )
 }
 
-// What can be asked for: each product here in each of its units. Low products start ticked in their largest unit,
-// with enough to get back above their reorder level.
+// What can be asked for: each product here in each of its units. Low products start ticked in their largest unit.
+// A request names what's needed, not how many.
 function RequestForm({ departmentId, products, onDone, onCancel }: { departmentId: string; products: Product[]; onDone: (message: string) => void; onCancel: () => void }) {
   const choices = products.flatMap((p) => p.rows.map((row) => ({ key: productKey(p.brand, p.type, row.unit.name), product: p, row })))
   const byKey = new Map(choices.map((c) => [c.key, c]))
-  const [picked, setPicked] = useState<Record<string, string>>(() => Object.fromEntries(products
-    .filter((p) => statusOf(p) === 'low')
-    .map((p) => [productKey(p.brand, p.type, p.rows[0].unit.name), String(restockQty(p.rows[0].quantity, levelOf(p), Infinity) ?? 1)])))
-  const [note, setNote] = useState('')
+  const [picked, setPicked] = useState(() => new Set(products.filter((p) => statusOf(p) === 'low').map((p) => productKey(p.brand, p.type, p.rows[0].unit.name))))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const filter = useFilters({ q: '', stock: '' })
   const f = filter.filters
   const shown = choices.filter((c) => matches(f.q, c.product.name, c.product.brand, c.product.type, c.row.unit.name) && (!f.stock || statusOf(c.product) === f.stock))
 
-  const problem = (key: string) => {
-    const typed = picked[key]
-    if (typed === undefined || typed.trim() === '') return null
-    const n = Number(typed)
-    const { unit } = byKey.get(key)!.row
-    if (!Number.isFinite(n) || n <= 0) return 'Enter a quantity above 0.'
-    if (!unit.decimals && n !== Math.trunc(n)) return `${unit.name} can’t be split. Enter a whole number.`
-    if (n > settings.max_quantity) return `Up to ${qty(settings.max_quantity)} at a time (Settings).`
-    return null
-  }
-  const keys = Object.keys(picked).filter((k) => byKey.has(k))
-  const ready = keys.length > 0 && keys.every((k) => picked[k].trim() !== '' && !problem(k))
+  const keys = [...picked].filter((k) => byKey.has(k))
+  const ready = keys.length > 0
 
   async function send(e: FormEvent) {
     e.preventDefault()
@@ -141,10 +128,9 @@ function RequestForm({ departmentId, products, onDone, onCancel }: { departmentI
     setError('')
     try {
       await post(`/departments/${departmentId}/requests`, {
-        note,
         lines: keys.map((k) => {
           const { product, row } = byKey.get(k)!
-          return { brand: product.brand, type: product.type, unit: row.unit.name, quantity: Number(picked[k]) }
+          return { brand: product.brand, type: product.type, unit: row.unit.name }
         }),
       })
       onDone(`Sent a request for ${keys.length.toLocaleString('en-US')} product${keys.length === 1 ? '' : 's'} to central.`)
@@ -155,8 +141,10 @@ function RequestForm({ departmentId, products, onDone, onCancel }: { departmentI
   }
 
   const toggle = (key: string, on: boolean) => setPicked((x) => {
-    const { [key]: _, ...rest } = x // eslint-disable-line @typescript-eslint/no-unused-vars
-    return on ? { ...x, [key]: '1' } : rest
+    const next = new Set(x)
+    if (on) next.add(key)
+    else next.delete(key)
+    return next
   })
 
   return (
@@ -166,10 +154,9 @@ function RequestForm({ departmentId, products, onDone, onCancel }: { departmentI
         search={{ key: 'q', label: 'Search products', placeholder: 'Name, brand, type or unit' }}
         fields={[{ key: 'stock', label: 'Stock', options: [['low', 'Low'], ['ok', 'Available']] }]}
       />
-      <ul className="max-h-[calc(100vh-26rem)] min-h-40 overflow-y-auto rounded-lg border border-navy-900 bg-white text-sm">
+      <ul className="mb-4 max-h-[calc(100vh-22rem)] min-h-40 overflow-y-auto rounded-lg border border-navy-900 bg-white text-sm">
         {shown.map(({ key, product, row }) => {
-          const on = picked[key] !== undefined
-          const bad = on && problem(key)
+          const on = picked.has(key)
           return (
             <li key={key} className="flex flex-wrap items-center gap-3 border-t border-navy-100 px-3 py-2 first:border-t-0">
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
@@ -181,27 +168,11 @@ function RequestForm({ departmentId, products, onDone, onCancel }: { departmentI
                 </span>
               </label>
               <span className="text-slate-500 tabular-nums">{qty(row.quantity)} here</span>
-              {on && (
-                <label className="flex items-center gap-2">
-                  <span className="sr-only">How many {row.unit.name} of {product.name}</span>
-                  <input
-                    type="number" value={picked[key]} onChange={(e) => setPicked((x) => ({ ...x, [key]: e.target.value }))} placeholder="Qty"
-                    min={row.unit.decimals ? 0.001 : 1} max={settings.max_quantity} step={row.unit.decimals ? 'any' : 1} onKeyDown={numberKeys}
-                    inputMode={row.unit.decimals ? 'decimal' : 'numeric'} aria-invalid={!!bad}
-                    className="w-20 rounded-sm border border-slate-400 px-2 py-1 text-right tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200 aria-invalid:border-red-600"
-                  />
-                </label>
-              )}
-              {bad && <span role="alert" className="basis-full text-xs text-red-600">{bad}</span>}
             </li>
           )
         })}
-        {!shown.length && <li className="px-4 py-6 text-center text-slate-500">{choices.length ? 'No products match these filters.' : 'Nothing in stock here yet. Say what you need in the note.'}</li>}
+        {!shown.length && <li className="px-4 py-6 text-center text-slate-500">{choices.length ? 'No products match these filters.' : 'Nothing in stock here yet.'}</li>}
       </ul>
-      <label className="mt-4 mb-4 block text-sm font-semibold">
-        Note <span className="font-normal text-slate-500">(optional; also for anything not listed, such as products you’ve run out of)</span>
-        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={settings.max_note_length} className={field} />
-      </label>
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || !ready} className={primaryButton}>{busy ? 'Sending…' : `Send request (${keys.length.toLocaleString('en-US')})`}</button>
