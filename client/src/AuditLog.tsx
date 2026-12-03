@@ -37,6 +37,7 @@ const sold = { label: 'Sold', className: 'border-emerald-700 bg-emerald-50 text-
 const used = { label: 'Used', className: 'border-slate-500 bg-slate-50 text-slate-700' }
 const returned = { label: 'Returned', className: 'border-emerald-700 bg-white text-emerald-800' }
 const adjusted = { label: 'Adjusted', className: 'border-violet-700 bg-violet-50 text-violet-800' }
+const dated = { label: 'Expiry set', className: 'border-amber-700 bg-white text-amber-800' }
 const stockTables =['stock_entries', 'stock_movements']
 
 // Ledger entries say kind (receive/release/reverse/open/sale/use); movements from before the ledger say direction.
@@ -48,6 +49,7 @@ const badge = (e: AuditEntry) =>
     : e.after?.kind === 'use' ? used
     : e.after?.kind === 'return' ? returned
     : e.after?.kind === 'adjust' ? adjusted
+    : e.after?.kind === 'date' ? dated
     : movementActions[e.after?.direction === 'in' || e.after?.kind === 'receive' ? 'in' : 'out']
 
 const show = (v: unknown) =>
@@ -130,7 +132,7 @@ export default function AuditLog() {
             label: 'Type',
             options: [['items', 'Items'], ['item_units', 'Units and prices'], ['stock_entries', 'Stock in and out'], ['stock_movements', 'Stock movements (before units)'], ['departments', 'Departments'], ['settings', 'Settings'], ['brands', 'Brands'], ['types', 'Types'], ['catalog_categories', 'Catalog categories'], ['catalog_items', 'Catalog items']],
           },
-          { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['adjust', 'Adjusted'], ['reverse', 'Reversal']] },
+          { key: 'action', label: 'Action', options: [['insert', 'Added'], ['update', 'Edited'], ['delete', 'Deleted'], ['in', 'Stock in'], ['out', 'Released'], ['open', 'Opened'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['adjust', 'Adjusted'], ['date', 'Expiry set'], ['reverse', 'Reversal']] },
           { key: 'user', label: 'User', options: users },
           { from: 'from', to: 'to', label: 'Date' },
         ]}

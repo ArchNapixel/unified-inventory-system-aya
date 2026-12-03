@@ -27,6 +27,7 @@ export type StockRow = {
   last_received_at: string | null // null: the stock came from opening packs, not a delivery
   expires_on: string | null // the nearest expiry date among its batches in stock; null = none has a date
   lots: string[] // lot numbers in stock, nearest expiry first
+  batches: { unit_id: string; expires_on: string | null; lot_no: string | null; quantity: number }[] // one per unit, date and lot
   restricted: boolean // shown as a Restricted tag (when the department has that consideration)
   has_serials: boolean // tracked by serial number: sold and used by choosing serials; packs can't be opened
   item: { id: string; name: string; product_code: string | null; brand: string; type: string } | null
@@ -47,29 +48,30 @@ export type StockRow = {
 // Something that changed this department's stock, with only its lines here.
 export type HistoryEntry = {
   id: string
-  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust'
+  kind: 'release' | 'open' | 'reverse' | 'receive' | 'sale' | 'use' | 'return' | 'adjust' | 'date'
   note: string | null
   reverses: string | null
   created_at: string
   recorded_at: string | null // when it was typed in, if dated earlier; null = created_at
   recorded_by: { username: string } | null
-  lines: { id: number; quantity: number; price: number | null; unit_id: string; item: { name: string; product_code: string | null; brand: string | null; type: string | null } | null; unit: { name: string } | null }[]
+  lines: { id: number; quantity: number; price: number | null; unit_id: string; expires_on: string | null; lot_no: string | null; item: { name: string; product_code: string | null; brand: string | null; type: string | null } | null; unit: { name: string } | null }[]
   reversal: { note: string | null; created_at: string; recorded_by: { username: string } | null } | null
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count' }
+const what = { release: 'Delivery from central', open: 'Opened', reverse: 'Reversal', receive: 'Delivery', sale: 'Sold', use: 'Used', return: 'Returned', adjust: 'Count', date: 'Expiry set' }
 // What the Reverse dialog calls each kind, and what reversing it does (anything else goes back to central).
-const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count' }
+const noun = { release: 'delivery', receive: 'delivery', open: 'opening', sale: 'sale', use: 'use', reverse: 'reversal', return: 'return', adjust: 'count', date: 'expiry date' }
 const undoes: Partial<Record<HistoryEntry['kind'], string>> = {
   open: 'The packs come back and the pieces are taken away, if they’re all still here.',
   sale: 'The stock comes back to this department.',
   use: 'The stock comes back to this department.',
   return: 'The returned stock comes off this department again.',
   adjust: 'The stock goes back to what it was before the count.',
+  date: 'The stock goes back to the expiry date and lot it had before.',
 }
 // Staff undo their own sales, uses, returns and openings for Settings' minutes after typing them in (the server checks too).
-const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open']
+const staffUndoable: HistoryEntry['kind'][] = ['sale', 'use', 'return', 'open', 'date']
 const canUndo = (e: HistoryEntry) => !e.reverses && !e.reversal && staffUndoable.includes(e.kind)
   && e.recorded_by?.username === savedSession()?.username
   && Date.now() - new Date(e.recorded_at ?? e.created_at).getTime() < settings.staff_undo_minutes * 60_000
@@ -79,8 +81,12 @@ const productName = (e: HistoryEntry) => {
   return item?.brand && item.type ? `${item.brand} ${item.type}` : item?.name
 }
 // "−1 box · +50 pc"; a sale adds its amount: "−3 pc · ₱30.00". Lines of the same unit and direction are added up, so a
-// sale taken from two merged items reads as one.
+// sale taken from two merged items reads as one. A re-dating (or its reversal) reads "40 box: no date → 2027-03-01 · lot X".
 function changes(e: HistoryEntry) {
+  const [from, to] = e.lines
+  if (e.lines.length === 2 && from.unit_id === to.unit_id && from.quantity < 0 && from.quantity === -to.quantity) {
+    return `${qty(to.quantity)} ${to.unit?.name ?? ''}: ${from.expires_on ?? 'no date'} → ${to.expires_on ?? 'no date'}${to.lot_no ? ` · lot ${to.lot_no}` : ''}`
+  }
   const sums = new Map<string, { quantity: number; amount: number | null }>()
   for (const l of e.lines) {
     const key = `${l.quantity < 0 ? '−' : '+'} ${l.unit?.name ?? ''}`
@@ -135,6 +141,8 @@ const dayOffset = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleD
 type Expiry = 'expired' | 'soon'
 const expiryOf = (date: string | null): Expiry | null =>
   !date ? null : date < dayOffset(0) ? 'expired' : date <= dayOffset(settings.expiry_warn_days) ? 'soon' : null
+// Some of its stock here has no expiry date yet (Set expiry).
+const undated = (p: Product) => p.rows.some((r) => r.batches.some((b) => !b.expires_on))
 const productExpiry = (p: Product) => p.rows.map((r) => r.expires_on).filter((d): d is string => !!d).sort()[0] ?? null
 const expiryStyle: Record<Expiry, { label: string; badge: string }> = {
   expired: { label: 'Expired', badge: `${pill} border-red-700 bg-red-50 text-red-700` },
@@ -178,6 +186,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [opening, setOpening] = useState<Product | null>(null)
   const [counting, setCounting] = useState<Product | null>(null)
+  const [dating, setDating] = useState<Product | null>(null) // Set expiry
   const [asking, setAsking] = useState(false) // the Request stock form
   const [undoIds, setUndoIds] = useState<string[] | null>(null) // what the message's Undo reverses
   const [selling, setSelling] = useState<{ product: Product; kind: 'sale' | 'use' } | null>(null)
@@ -193,12 +202,12 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   const track = hasConsideration(department, 'expiry')
   // Typed on its own so the spread below keeps each key exact (an inline spread widens it to string).
   const expiryField: FilterField<typeof f>[] = track
-    ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon']] }]
+    ? [{ key: 'expiry', label: 'Expiry', options: [['expiring', 'Expired or expiring soon'], ['expired', 'Expired'], ['soon', 'Expires soon'], ['undated', 'No expiry date']] }]
     : []
   const lotsOn = hasConsideration(department, 'lots')
   const restricts = hasConsideration(department, 'restricted')
   const serialsOn = hasConsideration(department, 'serials')
-  const cols = 6 + (track ? 1 : 0) + (lotsOn ? 1 : 0)
+  const cols = 6 + (track ? 1 : 0)
   // Stock and history change together (an opening touches both), so they're always reloaded together.
   function load() {
     const fail = (e: Error) => setError(e.message)
@@ -217,6 +226,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   function changed(message: string, undo: string[] | null = null) {
     setOpening(null)
     setCounting(null)
+    setDating(null)
     setAsking(false)
     setUndoIds(undo)
     setSelling(null)
@@ -252,6 +262,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   const allProducts = shelf ? toProducts(shelf) : []
   const productCount = allProducts.length
   const expiryView = (p: Product, view: string) => {
+    if (view === 'undated') return undated(p)
     const e = expiryOf(productExpiry(p))
     return view === 'expiring' ? !!e : e === view
   }
@@ -259,12 +270,13 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
   const expiringCount = allProducts.filter((p) => expiryOf(productExpiry(p))).length
   const lowCount = allProducts.filter((p) => statusOf(p) === 'low').length
   // Quick views above the table: each sets the Stock and Price filters, so they show as chips like any filter.
-  const showView = (stockView: string, price: string) => filter.setFilters((x) => ({ ...x, stock: stockView, price }))
-  const views: [label: string, count: number, stock: string, price: string][] = [
-    ['All', productCount, '', ''],
-    ['Low', lowCount, 'low', ''],
-    ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', ''],
-    ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none'],
+  const showView = (stockView: string, price: string, expiry = '') => filter.setFilters((x) => ({ ...x, stock: stockView, price, expiry }))
+  const views: [label: string, count: number, stock: string, price: string, expiry: string][] = [
+    ['All', productCount, '', '', ''],
+    ['Low', lowCount, 'low', '', ''],
+    ['No Stock', allProducts.filter((p) => statusOf(p) === 'out').length, 'out', '', ''],
+    ['Needs price', allProducts.filter((p) => p.rows.some((r) => r.unit.price === null)).length, '', 'none', ''],
+    ...(track ? [['Needs expiry date', allProducts.filter(undated).length, '', '', 'undated'] as [string, number, string, string, string]] : []),
   ]
   const lastDelivery = shelf?.reduce<string | null>((max, r) => (r.last_received_at && (!max || r.last_received_at > max) ? r.last_received_at : max), null)
   const historyShown = history?.filter((e) =>
@@ -336,11 +348,11 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
 
       {tab === 'stock' && (<>
       <div role="group" aria-label="Quick views" className="mb-3 flex flex-wrap items-center gap-2">
-        {views.map(([label, n, stockView, price]) => (
+        {views.map(([label, n, stockView, price, expiryView]) => (
           <button
             key={label}
-            onClick={() => showView(stockView, price)}
-            aria-pressed={f.stock === stockView && f.price === price}
+            onClick={() => showView(stockView, price, expiryView)}
+            aria-pressed={f.stock === stockView && f.price === price && f.expiry === expiryView}
             className={`rounded-full border border-slate-300 bg-white px-3 py-1 text-sm font-semibold hover:border-slate-400 aria-pressed:border-navy-900 aria-pressed:bg-navy-900 aria-pressed:text-white ${focus}`}
           >
             {label} <span className="ml-1 font-normal tabular-nums opacity-75">{stock ? n.toLocaleString('en-US') : '…'}</span>
@@ -375,7 +387,6 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
               <th className={`${cell} text-right font-bold`}>Price</th>
               {sortHead('last', 'Last received')}
               {track && sortHead('expiry', 'Expires')}
-              {lotsOn && <th className={`${cell} font-bold`}>Lot</th>}
               <th className={cell}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -412,27 +423,17 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
                   {track && (
                     <td className={`${cell} whitespace-nowrap tabular-nums`}>
                       {expires ?? '—'} {expiry && <span className={expiryStyle[expiry].badge}>{expiryStyle[expiry].label}</span>}
+                      {undated(p) && <span className={`${pill} mt-1 block w-fit border-slate-500 bg-slate-50 text-slate-700`}>No expiry date</span>}
                     </td>
                   )}
-                  {lotsOn && (() => {
-                    const lots = [...new Set(p.rows.flatMap((r) => r.lots))]
-                    return <td className={`${cell} font-mono text-[13px]`} title={lots.join(', ')}>{lots.length ? `${lots.slice(0, 2).join(', ')}${lots.length > 2 ? ` +${lots.length - 2}` : ''}` : '—'}</td>
-                  })()}
                   <td className={`${cell} text-right whitespace-nowrap`}>
-                    <div className="-my-1 flex justify-end gap-1">
-                      <button onClick={() => setSelling({ product: p, kind: 'use' })} className={`${rowButton} py-1 text-blue-700`}>Use</button>
-                      <button
-                        onClick={() => setOpening(p)}
-                        disabled={!openable}
-                        title={openable ? undefined : serial ? 'Items tracked by serial number can’t be opened' : 'The owner hasn’t set what a pack holds or priced the smaller unit yet'}
-                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
-                      >Open packs</button>
-                      <button
-                        onClick={() => setCounting(p)}
-                        disabled={serial}
-                        title={serial ? 'Items tracked by serial number change only with their serial numbers' : 'Record a count of what’s actually here'}
-                        className={`${rowButton} py-1 text-blue-700 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent`}
-                      >Count</button>
+                    <div className="-my-1 flex items-center justify-end gap-1">
+                      {track && <button onClick={() => setDating(p)} title="Enter or correct the expiry date of stock here" className={`${rowButton} py-1 text-blue-700`}>Set expiry</button>}
+                      <RowMenu label={p.name} items={[
+                        { text: 'Use', onClick: () => setSelling({ product: p, kind: 'use' }) },
+                        { text: 'Open packs', onClick: () => setOpening(p), disabled: !openable, title: openable ? undefined : serial ? 'Items tracked by serial number can’t be opened' : 'The owner hasn’t set what a pack holds or priced the smaller unit yet' },
+                        { text: 'Count', onClick: () => setCounting(p), disabled: serial, title: serial ? 'Items tracked by serial number change only with their serial numbers' : 'Record a count of what’s actually here' },
+                      ]} />
                     </div>
                   </td>
                 </tr>
@@ -473,7 +474,7 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
           filter={historyFilter}
           search={{ key: 'q', label: 'Search this department’s history', placeholder: 'Item or code' }}
           fields={[
-            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ['reverse', 'Reversal']] },
+            { key: 'kind', label: 'What', options: [['release', 'Delivery from central'], ['sale', 'Sold'], ['use', 'Used'], ['return', 'Returned'], ['open', 'Opened'], ['adjust', 'Count'], ...(track ? [['date', 'Expiry set'] as [string, string]] : []), ['reverse', 'Reversal']] },
             { from: 'from', to: 'to', label: 'Date' },
           ]}
         />
@@ -536,11 +537,53 @@ export default function SchoolSupplies({ id, staff = false, extraTab }: { id: st
       <Modal open={!!counting} onClose={() => setCounting(null)} title={`Count ${counting?.name ?? ''}`} description={`${counting ? totalText(counting.rows) : ''} on record at ${name}. Enter what’s actually here: the difference is saved with your reason.`}>
         {counting && <CountForm departmentId={id} departmentName={name} rows={counting.rows} onDone={changed} onCancel={() => setCounting(null)} />}
       </Modal>
+      <Modal open={!!dating} onClose={() => setDating(null)} title={`Set expiry: ${dating?.name ?? ''}`} description={`Date stock that arrived without an expiry date, or correct one. Date part of it to split a delivery with two dates.`}>
+        {dating && <ExpiryForm departmentId={id} departmentName={name} rows={dating.rows} lots={lotsOn} onDone={changed} onCancel={() => setDating(null)} />}
+      </Modal>
     </section>
   )
 }
 
 // `rows`: the product's units the form can act on (bulk first); with more than one, a Unit dropdown picks which.
+// A row's other actions behind ⋮. Placed fixed from the button, so the table's scroll box doesn't clip it (and above the
+// button near the bottom of the screen); closes on Escape, a click elsewhere or scrolling.
+type MenuItem = { text: string; onClick: () => void; disabled?: boolean; title?: string }
+function RowMenu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [at, setAt] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
+  useEffect(() => {
+    if (!at) return
+    const close = () => setAt(null)
+    addEventListener('scroll', close, true)
+    addEventListener('resize', close)
+    return () => { removeEventListener('scroll', close, true); removeEventListener('resize', close) }
+  }, [at])
+  function toggle(button: HTMLElement) {
+    if (at) return setAt(null)
+    const r = button.getBoundingClientRect()
+    const right = innerWidth - r.right
+    setAt(r.bottom + 150 > innerHeight ? { bottom: innerHeight - r.top + 4, right } : { top: r.bottom + 4, right })
+  }
+  const item = 'block w-full px-3 py-1.5 text-left text-sm font-semibold text-blue-700 hover:bg-navy-50 focus-visible:bg-navy-50 focus-visible:outline-none disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent'
+  return (
+    <span onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setAt(null) }} onKeyDown={(e) => { if (e.key === 'Escape') setAt(null) }}>
+      <button
+        onClick={(e) => toggle(e.currentTarget)}
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        aria-label={`More actions for ${label}`}
+        className="rounded-sm px-2 py-0.5 text-lg leading-none font-bold text-slate-600 hover:bg-navy-50 hover:text-navy-900 focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:outline-none"
+      >⋮</button>
+      {at && (
+        <span role="menu" style={at} className="fixed z-30 w-36 overflow-hidden rounded-md border border-navy-100 bg-white py-1 text-left shadow-md">
+          {items.map((i) => (
+            <button key={i.text} role="menuitem" disabled={i.disabled} title={i.title} onClick={() => { setAt(null); i.onClick() }} className={item}>{i.text}</button>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
 type FormProps = { departmentId: string; departmentName: string; rows: StockRow[]; onDone: (message: string, undo?: string[]) => void; onCancel: () => void }
 
 function useUnitChoice(rows: StockRow[]) {
@@ -673,6 +716,69 @@ function SaleForm({ departmentId, departmentName, rows, kind, onDone, onCancel }
       {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
         <button disabled={busy || (serial && n === 0)} className={primaryButton}>{busy ? 'Saving…' : `${kind === 'sale' ? 'Sell' : 'Use'} ${qty(n)} ${unit.name}`}</button>
+        <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+// Set expiry: moves some or all of one batch (a unit with its date and lot) to a new expiry date and lot, saved as an
+// Expiry set entry. Starts on the first stock with no date. `lots`: the department tracks lot numbers.
+function ExpiryForm({ departmentId, departmentName, rows, lots, onDone, onCancel }: FormProps & { lots: boolean }) {
+  const batches = rows.flatMap((r) => r.batches.map((b) => ({ ...b, row: r })))
+  const start = Math.max(0, batches.findIndex((b) => !b.expires_on))
+  const [index, setIndex] = useState(start)
+  const batch = batches[index]
+  const [quantity, setQuantity] = useState(String(batch.quantity))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const label = (b: typeof batch) => `${qty(b.quantity)} ${b.row.unit.name} · ${b.expires_on ?? 'No expiry date'}${b.lot_no ? ` · lot ${b.lot_no}` : ''}`
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const form = Object.fromEntries(new FormData(e.currentTarget))
+      const { id } = await post<{ id: string }>(`/departments/${departmentId}/expiry`, {
+        unit_id: batch.unit_id, from_expires: batch.expires_on, from_lot: batch.lot_no, quantity, expires_on: form.expires_on, lot_no: form.lot_no ?? batch.lot_no,
+      })
+      onDone(`Set ${qty(Number(quantity))} ${batch.row.unit.name} of ${batch.row.name} at ${departmentName} to expire ${form.expires_on}.`, [id])
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  // key: choosing other stock starts its date and lot fields over from what it has.
+  return (
+    <form onSubmit={save} key={index}>
+      {batches.length > 1 && (
+        <label className="mb-4 block text-sm font-semibold">
+          Stock
+          <select value={index} onChange={(e) => { const i = Number(e.target.value); setIndex(i); setQuantity(String(batches[i].quantity)) }} className={field}>
+            {batches.map((b, i) => <option key={i} value={i}>{label(b)}</option>)}
+          </select>
+        </label>
+      )}
+      {batches.length === 1 && <p className="mb-4 text-sm text-slate-600">{label(batch)}</p>}
+      <label className="mb-4 block text-sm font-semibold">
+        {batch.row.unit.name} to date
+        <input type="number" required min={batch.row.unit.decimals ? 0.001 : 1} max={batch.quantity} step={batch.row.unit.decimals ? 'any' : 1} onKeyDown={numberKeys} inputMode={batch.row.unit.decimals ? 'decimal' : 'numeric'} value={quantity} onChange={(e) => setQuantity(e.target.value)} className={field} />
+      </label>
+      <label className="mb-4 block text-sm font-semibold">
+        Expiry date
+        <input name="expires_on" type="date" required defaultValue={batch.expires_on ?? ''} autoFocus className={field} />
+      </label>
+      {lots && (
+        <label className="mb-4 block text-sm font-semibold">
+          Lot number <span className="font-normal text-slate-500">(optional)</span>
+          <input name="lot_no" maxLength={settings.max_code_length} defaultValue={batch.lot_no ?? ''} className={`${field} uppercase`} />
+        </label>
+      )}
+      {error && <p role="alert" className="mb-2 text-sm text-red-600">{error}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Set expiry date'}</button>
         <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
       </div>
     </form>

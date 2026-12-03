@@ -715,7 +715,7 @@ app.post('/api/departments/:id/sales/many', async (req, res) => {
 // Undo: reverses entries of one department, last first, all or none (reverse_entries), with a required `reason`.
 // Admins undo any. Staff undo only their own sales, uses, returns and openings, within Settings' staff_undo_minutes of
 // typing them in (a backdated tally counts from when it was typed).
-const staffUndoable = ['sale', 'use', 'return', 'open']
+const staffUndoable = ['sale', 'use', 'return', 'open', 'date']
 app.post('/api/departments/:id/undo', async (req, res) => {
   const { role, department, userId } = res.locals
   if (role !== 'admin' && !(role === 'department' && department === req.params.id))
@@ -882,6 +882,26 @@ app.post('/api/departments/:id/count', async (req, res) => {
   send(res, { data: error ? null : { id: data }, error })
 })
 
+// Dates stock at a department that tracks expiry dates (staff and admins): `quantity` of `unit_id` moves from the batch
+// `from_expires` + `from_lot` (null = no date or lot) to `expires_on` + `lot_no`. set_expiry checks the rest.
+app.post('/api/departments/:id/expiry', async (req, res) => {
+  if (!ownDepartment(res, req.params.id)) return res.status(403).json({ error: 'Only admins and the department’s own staff can set its expiry dates.' })
+  const { unit_id, from_expires, from_lot, quantity, expires_on, lot_no } = req.body ?? {}
+  if (!text(unit_id)) return res.status(400).json({ error: 'Choose the stock to date.' })
+  if (typeof expires_on !== 'string' || !plainDate(expires_on)) return res.status(400).json({ error: 'Enter the expiry date.' })
+  if (from_expires != null && (typeof from_expires !== 'string' || !plainDate(from_expires))) return res.status(400).json({ error: 'Choose the stock to date.' })
+  const limits = await getSettings()
+  const amount = num(quantity)
+  // No Settings cap: it's stock already here, and set_expiry refuses more than the batch holds.
+  const bad = amountError(amount, Number.MAX_SAFE_INTEGER, { what: 'the quantity' }) ?? tooLong(['the lot number', text(lot_no), limits.max_code_length])
+  if (bad) return res.status(400).json({ error: bad })
+  const { data, error } = await db.rpc('set_expiry', {
+    p_department_id: req.params.id, p_unit_id: text(unit_id), p_from_expires: from_expires ?? null, p_from_lot: text(from_lot),
+    p_quantity: amount, p_expires_on: expires_on, p_lot_no: text(lot_no), p_user: res.locals.userId,
+  }).setHeader(...actor(res))
+  send(res, { data: error ? null : { id: data }, error })
+})
+
 // The in-stock serial numbers of a place (null = central), all of them: read in pages of 1,000, the most the database returns.
 async function serialsAt(department: string | null) {
   const rows: { id: string; serial: string; unit_id: string; item_id: string }[] = []
@@ -943,7 +963,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
       last_received_at: !d.last_received_at || entry.created_at > d.last_received_at ? entry.created_at : d.last_received_at,
     })
   }
-  type Batch = { expires_on: string | null; lot_no: string | null; quantity: number }
+  type Batch = { unit_id: string; expires_on: string | null; lot_no: string | null; quantity: number }
   type Row = {
     item_id: string; unit_id: string; quantity: number; expires_on: string | null; lot_no: string | null; batches: Batch[]
     item: { name: string; product_code: string | null; brand: string | null; type: string | null; low_stock_level: number | null; has_expiry: boolean; restricted: boolean; has_serials: boolean; created_at: string; units: { id: string; name: string; price: number | null; decimals: boolean; contains: number | null; contains_unit_id: string | null }[] } | null
@@ -953,7 +973,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
   // One row per unit: its batches (one balance row each, by expiry date) added up.
   const perUnit = new Map<string, Row>()
   for (const b of stock.data as unknown as Row[]) {
-    const batch = { expires_on: b.expires_on, lot_no: b.lot_no, quantity: Number(b.quantity) }
+    const batch = { unit_id: b.unit_id, expires_on: b.expires_on, lot_no: b.lot_no, quantity: Number(b.quantity) }
     const have = perUnit.get(b.unit_id)
     if (!have) perUnit.set(b.unit_id, { ...b, quantity: batch.quantity, batches: [batch] })
     else { have.quantity += batch.quantity; have.batches.push(batch) }
@@ -1028,7 +1048,7 @@ app.get('/api/departments/:id/stock', async (req, res) => {
 // ponytail: newest `history_limit` rows only (Settings); add paging when history outgrows that.
 app.get('/api/departments/:id/history', async (req, res) => {
   const result = await db.from('stock_entries')
-    .select('id, kind, note, reverses, created_at, recorded_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, item:items(name, product_code, brand, type), unit:item_units(name))')
+    .select('id, kind, note, reverses, created_at, recorded_at, recorded_by:profiles(username), lines:stock_lines!inner(id, quantity, price, unit_id, expires_on, lot_no, item:items(name, product_code, brand, type), unit:item_units(name))')
     .eq('lines.department_id', req.params.id)
     .order('created_at', { ascending: false }).order('id', { referencedTable: 'lines' }).limit(await historyLimit())
   if (result.error) return send(res, result)
@@ -1200,7 +1220,7 @@ app.get('/api/audit-log', async (req, res) => {
     query = query.in('table_name', stockTables).eq('action', 'insert').is('after->>reverses', null)
       .or(`after->>direction.eq.${action},after->>kind.eq.${entryKinds[action]}`)
   } else if (action === 'reverse') query = query.in('table_name', stockTables).eq('action', 'insert').not('after->>reverses', 'is', null)
-  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'return' || action === 'adjust') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
+  else if (action === 'open' || action === 'sale' || action === 'use' || action === 'return' || action === 'adjust' || action === 'date') query = query.eq('table_name', 'stock_entries').eq('action', 'insert').eq('after->>kind', action)
   else if (action === 'insert') query = query.eq('action', 'insert').not('table_name', 'in', `(${stockTables.join(',')})`)
   else if (action === 'update' || action === 'delete') query = query.eq('action', action)
   const term = typeof q === 'string' ? q.replace(/[,()*"\\]/g, '').trim() : ''
